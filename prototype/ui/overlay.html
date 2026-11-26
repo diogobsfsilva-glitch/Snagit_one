@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <title>Recorte - seleção</title>
+  <style>
+    * { margin: 0; box-sizing: border-box; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #000; cursor: crosshair; }
+    canvas { position: absolute; inset: 0; width: 100vw; height: 100vh; display: block; }
+    #help { position: absolute; top: 16px; left: 50%; transform: translateX(-50%);
+      background: rgba(10, 20, 18, .88); color: #e8f2f0; border-radius: 10px; padding: 8px 14px;
+      font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; pointer-events: none; white-space: nowrap; }
+    #help b { color: #5eead4; }
+  </style>
+</head>
+<body>
+  <canvas id="base"></canvas>
+  <canvas id="top"></canvas>
+  <div id="help"></div>
+  <script>
+    const { invoke, convertFileSrc } = window.__TAURI__.core;
+    const { listen } = window.__TAURI__.event;
+    const base = document.getElementById('base');
+    const top_ = document.getElementById('top');
+    const bctx = base.getContext('2d');
+    const tctx = top_.getContext('2d');
+    const help = document.getElementById('help');
+    const ACCENT = '#14b8a6';
+
+    let info = null;        // { seq, mode, width, height, windows, selftest }
+    let mouse = { x: 0, y: 0, inside: false };
+    let drag = null;        // { x0, y0 } enquanto arrasta
+    let sel = null;         // { x, y, w, h } seleção em curso ou terminada
+    let magnifier = true;
+    let raf = 0;
+
+    // Coordenadas do cliente → píxeis da imagem (a imagem tem a resolução física do monitor).
+    const toImg = (e) => ({
+      x: Math.round(e.clientX * info.width / window.innerWidth),
+      y: Math.round(e.clientY * info.height / window.innerHeight),
+    });
+    const windowAt = (p) => info.windows.find((w) => p.x >= w.x && p.y >= w.y && p.x < w.x + w.w && p.y < w.y + w.h)
+      || { x: 0, y: 0, w: info.width, h: info.height, app: 'Ecrã' };
+    const norm = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+
+    listen('overlay:frame', async ({ payload }) => {
+      info = payload; drag = null; sel = null;
+      // Transporte da imagem: `png` (comprimido, por omissão) ou `raw` (RGBA em bruto) — ver docs/05.
+      const transport = localStorage.getItem('transport') || 'png';
+      const t0 = performance.now();
+      base.width = top_.width = info.width;
+      base.height = top_.height = info.height;
+      let t1;
+      if (transport === 'raw') {
+        const buf = await (await fetch(convertFileSrc('frozen', 'frame') + '?seq=' + payload.seq)).arrayBuffer();
+        t1 = performance.now();
+        bctx.putImageData(new ImageData(new Uint8ClampedArray(buf), info.width, info.height), 0, 0);
+      } else {
+        const blob = await (await fetch(convertFileSrc('frozen.png', 'frame') + '?seq=' + payload.seq)).blob();
+        const bmp = await createImageBitmap(blob);
+        t1 = performance.now();
+        bctx.drawImage(bmp, 0, 0);
+        bmp.close();
+      }
+      help.innerHTML = info.mode === 'window'
+        ? 'Clique numa <b>janela</b> · <b>Esc</b> cancela · <b>F</b> ecrã inteiro'
+        : 'Arraste para selecionar · clique = janela · <b>Enter</b> confirma · <b>setas</b> 1 px · <b>M</b> lupa · <b>F</b> ecrã · <b>Esc</b>';
+      mouse = { x: info.width / 2, y: info.height / 2, inside: false };
+      render();
+      await invoke('overlay_ready', { fetchMs: t1 - t0, drawMs: performance.now() - t1 });
+      if (info.selftest) {          // autoteste: seleção automática de uma região central
+        setTimeout(() => confirm({ x: Math.round(info.width * .3), y: Math.round(info.height * .3),
+          w: Math.round(info.width * .4), h: Math.round(info.height * .4) }), 250);
+      }
+    });
+
+    function render() {
+      raf = 0;
+      if (!info) return;
+      const W = info.width, H = info.height;
+      const px = Math.max(1, Math.round(W / window.innerWidth)); // espessura de linha em píxeis de imagem
+      tctx.clearRect(0, 0, W, H);
+      tctx.fillStyle = 'rgba(0, 0, 0, .45)';
+      tctx.fillRect(0, 0, W, H);
+
+      const r = sel || (drag ? null : (mouse.inside || info.mode === 'window' ? windowAt(mouse) : null));
+      if (r) {
+        tctx.clearRect(r.x, r.y, r.w, r.h);
+        tctx.strokeStyle = ACCENT; tctx.lineWidth = 2 * px;
+        tctx.strokeRect(r.x + px, r.y + px, r.w - 2 * px, r.h - 2 * px);
+        label(`${r.w} × ${r.h}${r.app && !sel ? '  ·  ' + r.app : ''}`, r.x, r.y, px);
+      }
+      if (!sel) {                   // mira
+        tctx.strokeStyle = 'rgba(94, 234, 212, .8)'; tctx.lineWidth = px;
+        tctx.beginPath();
+        tctx.moveTo(0, mouse.y + .5); tctx.lineTo(W, mouse.y + .5);
+        tctx.moveTo(mouse.x + .5, 0); tctx.lineTo(mouse.x + .5, H);
+        tctx.stroke();
+      }
+      if (magnifier && !sel) drawMagnifier(px);
+    }
+
+    function label(text, x, y, px) {
+      tctx.font = `${12 * px}px system-ui, sans-serif`;
+      const w = tctx.measureText(text).width + 12 * px, h = 20 * px;
+      const ly = y > h + 4 * px ? y - h - 4 * px : y + 4 * px;
+      tctx.fillStyle = 'rgba(10, 20, 18, .9)'; tctx.fillRect(x, ly, w, h);
+      tctx.fillStyle = '#e8f2f0'; tctx.fillText(text, x + 6 * px, ly + 14 * px);
+    }
+
+    function drawMagnifier(px) {
+      const zoom = 8, src = 15, size = src * zoom * px;
+      let mx = mouse.x + 24 * px, my = mouse.y + 24 * px;
+      if (mx + size > info.width) mx = mouse.x - 24 * px - size;
+      if (my + size + 22 * px > info.height) my = mouse.y - 24 * px - size - 22 * px;
+      tctx.save();
+      tctx.imageSmoothingEnabled = false;
+      tctx.fillStyle = '#000'; tctx.fillRect(mx - 2 * px, my - 2 * px, size + 4 * px, size + 26 * px);
+      tctx.drawImage(base, mouse.x - (src >> 1), mouse.y - (src >> 1), src, src, mx, my, size, size);
+      tctx.strokeStyle = ACCENT; tctx.lineWidth = px;
+      tctx.strokeRect(mx + (src >> 1) * zoom * px, my + (src >> 1) * zoom * px, zoom * px, zoom * px);
+      tctx.font = `${11 * px}px ui-monospace, monospace`; tctx.fillStyle = '#e8f2f0';
+      const d = drag ? norm(drag, mouse) : null;
+      tctx.fillText(d ? `${d.w} × ${d.h}` : `${mouse.x}, ${mouse.y}`, mx + 4 * px, my + size + 16 * px);
+      tctx.restore();
+    }
+
+    const schedule = () => { if (!raf) raf = requestAnimationFrame(render); };
+
+    async function confirm(r) {
+      if (!r || r.w < 2 || r.h < 2) return;
+      const s = { ...r }; info = { ...info, windows: [] };
+      await invoke('finish_selection', { x: s.x, y: s.y, w: s.w, h: s.h });
+    }
+    async function cancel() { info = null; await invoke('cancel_selection'); }
+
+    top_.addEventListener('mousemove', (e) => {
+      if (!info) return;
+      mouse = { ...toImg(e), inside: true };
+      if (drag) sel = null;
+      schedule();
+    });
+    top_.addEventListener('mousedown', (e) => {
+      if (!info || e.button !== 0) return;
+      const p = toImg(e);
+      if (info.mode === 'window') return confirm(windowAt(p));
+      drag = p; sel = null; schedule();
+    });
+    top_.addEventListener('mouseup', (e) => {
+      if (!info || !drag) return;
+      const r = norm(drag, toImg(e));
+      drag = null;
+      if (r.w < 4 && r.h < 4) return confirm(windowAt(mouse)); // clique simples = janela sob o cursor
+      sel = r; schedule();
+      confirm(sel);
+    });
+    window.addEventListener('keydown', (e) => {
+      if (!info) return;
+      const step = e.shiftKey ? 10 : 1;
+      switch (e.key) {
+        case 'Escape': return cancel();
+        case 'Enter': return confirm(sel || windowAt(mouse));
+        case 'f': case 'F': return confirm({ x: 0, y: 0, w: info.width, h: info.height });
+        case 'm': case 'M': magnifier = !magnifier; return schedule();
+        case 'ArrowLeft': mouse.x = Math.max(0, mouse.x - step); break;
+        case 'ArrowRight': mouse.x = Math.min(info.width - 1, mouse.x + step); break;
+        case 'ArrowUp': mouse.y = Math.max(0, mouse.y - step); break;
+        case 'ArrowDown': mouse.y = Math.min(info.height - 1, mouse.y + step); break;
+        case ' ':
+          if (!drag) { drag = { x: mouse.x, y: mouse.y }; } else { sel = norm(drag, mouse); drag = null; }
+          break;
+        default: return;
+      }
+      e.preventDefault(); schedule();
+    });
+  </script>
+</body>
+</html>

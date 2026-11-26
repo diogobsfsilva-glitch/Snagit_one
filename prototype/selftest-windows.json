@@ -1,0 +1,77 @@
+{
+  "arch": "x86_64",
+  "hud_exclusion": {
+    "control_magenta_fraction": 0.9279907084785134,
+    "hud_magenta_fraction": 0.0,
+    "monitor_capture_ms": 58.5,
+    "monitor_image": [
+      1920,
+      1200
+    ],
+    "pass": true,
+    "pixel_scale": 1.0
+  },
+  "library_file_written": true,
+  "pass": true,
+  "platform": "windows",
+  "runs": [
+    {
+      "capture_ms": 67.9,
+      "crop_ms": 0.4,
+      "editor_visible_ms": 55.2,
+      "image": [
+        1920,
+        1200
+      ],
+      "overlay_draw_ms": 11.8,
+      "overlay_fetch_ms": 76.5,
+      "overlay_visible_ms": 187.9,
+      "windows_found": 2,
+      "windows_ms": 1.9
+    },
+    {
+      "capture_ms": 36.4,
+      "crop_ms": 0.5,
+      "editor_visible_ms": 39.6,
+      "image": [
+        1920,
+        1200
+      ],
+      "overlay_draw_ms": 2.4,
+      "overlay_fetch_ms": 59.9,
+      "overlay_visible_ms": 121.9,
+      "windows_found": 2,
+      "windows_ms": 1.6
+    },
+    {
+      "capture_ms": 52.8,
+      "crop_ms": 0.6,
+      "editor_visible_ms": 39.0,
+      "image": [
+        1920,
+        1200
+      ],
+      "overlay_draw_ms": 2.4,
+      "overlay_fetch_ms": 68.5,
+      "overlay_visible_ms": 141.7,
+      "windows_found": 2,
+      "windows_ms": 2.3
+    }
+  ],
+  "screen_permission": true,
+  "shortcuts": [
+    [
+      "região: shift+control+Digit2",
+      true
+    ],
+    [
+      "janela: shift+control+Digit1",
+      true
+    ]
+  ],
+  "warm_avg": {
+    "capture_ms": 44.6,
+    "editor_visible_ms": 39.3,
+    "overlay_visible_ms": 131.8
+  }
+}

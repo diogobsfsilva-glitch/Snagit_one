@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <title>Recorte - editor (protótipo)</title>
+  <style>
+    :root { --bg: #0f1716; --panel: #16211f; --line: #263633; --fg: #e8f2f0; --muted: #8aa39f; --accent: #14b8a6; }
+    * { box-sizing: border-box; margin: 0; }
+    html, body { height: 100%; background: var(--bg); color: var(--fg);
+      font: 13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    body { display: grid; grid-template-rows: auto 1fr auto; }
+    header { display: flex; gap: 6px; align-items: center; padding: 8px 10px; background: var(--panel);
+      border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+    header .sep { width: 1px; height: 24px; background: var(--line); margin: 0 4px; }
+    button, input[type=color], select { background: #1d2b28; color: var(--fg); border: 1px solid var(--line);
+      border-radius: 7px; padding: 6px 10px; font: inherit; cursor: pointer; }
+    input[type=color] { padding: 2px; width: 36px; height: 30px; }
+    button.on { border-color: var(--accent); background: #0f3b36; }
+    button.primary { background: var(--accent); color: #04120f; border-color: var(--accent); font-weight: 600; }
+    main { position: relative; overflow: auto; display: grid; place-items: center; padding: 24px;
+      background: repeating-conic-gradient(#17221f 0 25%, #131c1a 0 50%) 0 0 / 24px 24px; }
+    #stage { position: relative; box-shadow: 0 8px 30px rgba(0,0,0,.5); }
+    canvas { display: block; }
+    #textInput { position: absolute; display: none; font: 600 16px system-ui, sans-serif; padding: 2px 4px;
+      border: 2px solid var(--accent); background: rgba(0,0,0,.6); color: #fff; outline: none; }
+    footer { display: flex; gap: 18px; padding: 6px 12px; background: var(--panel); border-top: 1px solid var(--line);
+      color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; }
+    footer b { color: var(--fg); font-weight: 600; }
+    #empty { color: var(--muted); }
+  </style>
+</head>
+<body>
+  <header>
+    <button data-tool="arrow" class="on" title="Seta (A)">Seta</button>
+    <button data-tool="rect" title="Retângulo (R)">Retângulo</button>
+    <button data-tool="highlight" title="Realce (H)">Realce</button>
+    <button data-tool="text" title="Texto (T)">Texto</button>
+    <input type="color" id="color" value="#ff3b5c" title="Cor" />
+    <select id="width" title="Espessura">
+      <option value="4">Fina</option><option value="8" selected>Média</option><option value="14">Grossa</option>
+    </select>
+    <span class="sep"></span>
+    <button id="undo" title="Desfazer (Ctrl/⌘+Z)">Desfazer</button>
+    <button id="redo" title="Refazer (Ctrl/⌘+Shift+Z)">Refazer</button>
+    <span class="sep"></span>
+    <button id="copy" title="Copiar imagem para a área de transferência">Copiar</button>
+    <button id="export" class="primary" title="Exportar PNG">Exportar PNG…</button>
+  </header>
+  <main>
+    <div id="stage">
+      <canvas id="canvas"></canvas>
+      <input id="textInput" />
+    </div>
+    <p id="empty">Faça uma captura (barra de captura, atalho ou menu da bandeja).</p>
+  </main>
+  <footer>
+    <span id="f-size">—</span>
+    <span id="f-render">render —</span>
+    <span id="f-lat">—</span>
+    <span id="f-file"></span>
+  </footer>
+  <script>
+    const { invoke, convertFileSrc } = window.__TAURI__.core;
+    const { listen } = window.__TAURI__.event;
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const stage = document.getElementById('stage');
+    const textInput = document.getElementById('textInput');
+    const $ = (id) => document.getElementById(id);
+
+    // Modelo de documento mínimo (subconjunto do futuro formato .rcx): objetos vetoriais sobre um fundo.
+    let bg = null;               // ImageBitmap da captura
+    let objects = [];            // { type, a:{x,y}, b:{x,y}, color, width, text }
+    let undoStack = [], redoStack = [];
+    let tool = 'arrow', draft = null, view = 1, lastRender = [];
+
+    function snapshot() { undoStack.push(JSON.stringify(objects)); redoStack = []; if (undoStack.length > 200) undoStack.shift(); }
+    function undo() { if (!undoStack.length) return; redoStack.push(JSON.stringify(objects)); objects = JSON.parse(undoStack.pop()); render(); }
+    function redo() { if (!redoStack.length) return; undoStack.push(JSON.stringify(objects)); objects = JSON.parse(redoStack.pop()); render(); }
+
+    listen('editor:capture', async ({ payload: p }) => {
+      const t = performance.now();
+      const blob = await (await fetch(convertFileSrc('current.png', 'frame') + '?seq=' + p.seq)).blob();
+      bg = await createImageBitmap(blob);
+      canvas.width = p.width; canvas.height = p.height;
+      objects = []; undoStack = []; redoStack = [];
+      $('empty').style.display = 'none';
+      fit(p.pixel_scale);
+      render();
+      const timings = await invoke('editor_ready');
+      $('f-size').innerHTML = `<b>${p.width} × ${p.height}</b> px · escala ${p.pixel_scale}`;
+      $('f-lat').innerHTML = `captura <b>${timings.capture_ms}</b> ms · seleção visível <b>${timings.overlay_visible_ms}</b> ms · editor <b>${timings.editor_visible_ms}</b> ms (decode ${Math.round(performance.now() - t)} ms)`;
+      $('f-file').textContent = p.library_file ? 'Biblioteca: ' + p.library_file : '';
+      if (p.selftest) setTimeout(() => invoke('selftest_next'), 300);
+    });
+
+    // Mostra a imagem ao tamanho lógico (píxeis físicos ÷ escala), reduzindo se não couber.
+    function fit(pixelScale) {
+      const main = document.querySelector('main');
+      const availW = main.clientWidth - 48, availH = main.clientHeight - 48;
+      const logicalW = canvas.width / (window.devicePixelRatio || pixelScale || 1);
+      const logicalH = canvas.height / (window.devicePixelRatio || pixelScale || 1);
+      view = Math.min(1, availW / logicalW, availH / logicalH);
+      canvas.style.width = Math.round(logicalW * view) + 'px';
+      canvas.style.height = Math.round(logicalH * view) + 'px';
+    }
+    window.addEventListener('resize', () => { if (bg) fit(); });
+
+    function drawObject(c, o) {
+      c.save();
+      c.strokeStyle = c.fillStyle = o.color; c.lineWidth = o.width; c.lineCap = 'round'; c.lineJoin = 'round';
+      if (o.type === 'arrow') {
+        const ang = Math.atan2(o.b.y - o.a.y, o.b.x - o.a.x), head = Math.max(14, o.width * 3.2);
+        const bx = o.b.x - Math.cos(ang) * head * .8, by = o.b.y - Math.sin(ang) * head * .8;
+        c.beginPath(); c.moveTo(o.a.x, o.a.y); c.lineTo(bx, by); c.stroke();
+        c.beginPath(); c.moveTo(o.b.x, o.b.y);
+        c.lineTo(o.b.x - head * Math.cos(ang - .45), o.b.y - head * Math.sin(ang - .45));
+        c.lineTo(o.b.x - head * Math.cos(ang + .45), o.b.y - head * Math.sin(ang + .45));
+        c.closePath(); c.fill();
+      } else if (o.type === 'rect') {
+        c.strokeRect(Math.min(o.a.x, o.b.x), Math.min(o.a.y, o.b.y), Math.abs(o.b.x - o.a.x), Math.abs(o.b.y - o.a.y));
+      } else if (o.type === 'highlight') {
+        c.globalCompositeOperation = 'multiply'; c.globalAlpha = .45; c.fillStyle = '#ffd43b';
+        c.fillRect(Math.min(o.a.x, o.b.x), Math.min(o.a.y, o.b.y), Math.abs(o.b.x - o.a.x), Math.abs(o.b.y - o.a.y));
+      } else if (o.type === 'text') {
+        const size = o.width * 4 + 14;
+        c.font = `600 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+        c.lineWidth = Math.max(3, size / 6); c.strokeStyle = 'rgba(0,0,0,.75)';
+        c.strokeText(o.text, o.a.x, o.a.y + size); c.fillText(o.text, o.a.x, o.a.y + size);
+      }
+      c.restore();
+    }
+
+    function render() {
+      if (!bg) return;
+      const t = performance.now();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(bg, 0, 0);
+      for (const o of objects) drawObject(ctx, o);
+      if (draft) drawObject(ctx, draft);
+      lastRender.push(performance.now() - t); if (lastRender.length > 60) lastRender.shift();
+      const avg = lastRender.reduce((s, v) => s + v, 0) / lastRender.length;
+      $('f-render').innerHTML = `render <b>${avg.toFixed(1)} ms</b> (${objects.length} objetos)`;
+    }
+
+    const toImg = (e) => {
+      const r = canvas.getBoundingClientRect();
+      return { x: (e.clientX - r.left) * canvas.width / r.width, y: (e.clientY - r.top) * canvas.height / r.height };
+    };
+    const style = () => ({ color: $('color').value, width: Number($('width').value) * (canvas.width / canvas.getBoundingClientRect().width) });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      if (!bg || e.button !== 0) return;
+      const p = toImg(e);
+      if (tool === 'text') return startText(e, p);
+      canvas.setPointerCapture(e.pointerId);
+      draft = { type: tool, a: p, b: p, ...style() };
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!draft) return;
+      draft.b = toImg(e);
+      requestAnimationFrame(render);
+    });
+    canvas.addEventListener('pointerup', () => {
+      if (!draft) return;
+      const d = draft; draft = null;
+      if (Math.hypot(d.b.x - d.a.x, d.b.y - d.a.y) > 3) { snapshot(); objects.push(d); }
+      render();
+    });
+
+    function startText(e, p) {
+      const r = stage.getBoundingClientRect();
+      textInput.style.left = (e.clientX - r.left) + 'px';
+      textInput.style.top = (e.clientY - r.top) + 'px';
+      textInput.style.display = 'block'; textInput.value = ''; textInput.focus();
+      textInput.onkeydown = (k) => {
+        if (k.key === 'Enter' && textInput.value.trim()) {
+          snapshot(); objects.push({ type: 'text', a: p, b: p, text: textInput.value.trim(), ...style() });
+          textInput.style.display = 'none'; render();
+        } else if (k.key === 'Escape') { textInput.style.display = 'none'; }
+      };
+    }
+
+    document.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => setTool(b.dataset.tool)));
+    function setTool(t) {
+      tool = t;
+      document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
+    }
+    $('undo').onclick = undo; $('redo').onclick = redo;
+    window.addEventListener('keydown', (e) => {
+      if (document.activeElement === textInput) return;
+      const mod = e.ctrlKey || e.metaKey;
+      if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); return e.shiftKey ? redo() : undo(); }
+      if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); return redo(); }
+      const map = { a: 'arrow', r: 'rect', h: 'highlight', t: 'text' };
+      if (!mod && map[e.key.toLowerCase()]) setTool(map[e.key.toLowerCase()]);
+    });
+
+    async function renderPng() {
+      render();
+      return new Promise((ok) => canvas.toBlob(ok, 'image/png'));
+    }
+    $('export').onclick = async () => {
+      if (!bg) return;
+      const blob = await renderPng();
+      const path = await invoke('export_png', new Uint8Array(await blob.arrayBuffer()));
+      if (path) $('f-file').textContent = 'Exportado: ' + path;
+    };
+    $('copy').onclick = async () => {
+      if (!bg) return;
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': renderPng() })]);
+        $('f-file').textContent = 'Imagem copiada para a área de transferência';
+      } catch (err) { $('f-file').textContent = 'Falha ao copiar: ' + err; }
+    };
+  </script>
+</body>
+</html>
