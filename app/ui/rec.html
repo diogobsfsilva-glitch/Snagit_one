@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <title>Recorte — gravação</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+    body { font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; color: #e6f0ee; user-select: none; }
+    .bar { box-sizing: border-box; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 10px;
+      background: #151f1d; border: 1px solid #273733; border-radius: 12px; }
+    .col { display: flex; flex-direction: column; gap: 3px; min-width: 90px; }
+    .rec .lbl { display: none; }
+    .grow { flex: 1; }
+    b { font-weight: 600; }
+    small { color: #88a19c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    small.warn { color: #ffc53d; }
+    button { white-space: nowrap; font: inherit; color: inherit; background: #1b2725; border: 1px solid #273733; border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+    button.primary { background: #e5484d; border-color: #e5484d; color: #fff; font-weight: 600; }
+    button.on { border-color: #14b8a6; background: #0f3d37; }
+    button:disabled { opacity: .5; cursor: default; }
+    .src { display: flex; align-items: center; gap: 6px; }
+    .meter { width: 40px; height: 6px; border-radius: 3px; background: #0e1513; overflow: hidden; }
+    .meter i { display: block; height: 100%; width: 0; background: #30a46c; transition: width .1s; }
+    .dot { width: 11px; height: 11px; border-radius: 50%; background: #e5484d; flex: none; animation: pulse 1s infinite alternate; }
+    .dot.paused { animation: none; background: #ffc53d; }
+    @keyframes pulse { to { opacity: .35; } }
+    .time { font: 600 17px ui-monospace, Consolas, monospace; min-width: 56px; }
+    .count { position: fixed; inset: 0; display: none; place-items: center; background: #151f1dee; border-radius: 12px; font: 700 34px system-ui; }
+    .count.show { display: grid; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <!-- preparada -->
+    <div class="col grow" id="ready-info"><b>Pronto para gravar</b><small id="size">—</small></div>
+    <!-- a gravar -->
+    <span class="dot" id="dot" hidden></span>
+    <span class="time" id="time" hidden>00:00</span>
+    <div class="col grow" id="rec-info" hidden><small id="msg">A gravar</small></div>
+    <div class="src"><button id="mic" title="Microfone">🎙<span class="lbl"> Microfone</span></button><span class="meter" id="mic-m" hidden><i></i></span></div>
+    <div class="src"><button id="sys" title="Áudio do sistema">🔊<span class="lbl"> Sistema</span></button><span class="meter" id="sys-m" hidden><i></i></span></div>
+    <button id="pause" hidden title="Pausar / retomar">⏸ Pausa</button>
+    <button id="cancel" title="Descartar">Cancelar</button>
+    <button id="go" class="primary" title="Começar (contagem 3-2-1)">● Gravar</button>
+    <button id="stop" class="primary" hidden title="Parar e guardar">■ Parar</button>
+  </div>
+  <div class="count" id="count">3</div>
+  <script type="module">
+    const { invoke } = window.__TAURI__.core;
+    const $ = (id) => document.getElementById(id);
+    const fmt = (ms) => { const s = Math.floor(ms / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
+    const label = (k) => !k ? '' : k.replace(/CommandOrControl|CmdOrCtrl/g, navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl');
+    let mic = true, sys = false, paused = false, timer = 0;
+
+    const info = await invoke('rec_info');
+    mic = info.mic; sys = info.system;
+    const sync = () => { $('mic').classList.toggle('on', mic); $('sys').classList.toggle('on', sys); };
+    sync();
+    $('size').textContent = `${info.width} × ${info.height} px · ${mic || sys ? [mic && 'microfone', sys && 'áudio do sistema'].filter(Boolean).join(' + ') : 'sem som'}${info.hotkey ? ` · ${label(info.hotkey)} para parar` : ''}`;
+    if (!info.platformOk) { $('go').disabled = true; $('size').textContent = 'A gravação de vídeo ainda não está disponível neste sistema.'; }
+    $('mic').addEventListener('click', () => { if (!timer) { mic = !mic; sync(); } });
+    $('sys').addEventListener('click', () => { if (!timer) { sys = !sys; sync(); } });
+
+    $('go').addEventListener('click', async () => {
+      $('go').disabled = true;
+      for (const n of [3, 2, 1]) { $('count').textContent = n; $('count').classList.add('show'); await new Promise((r) => setTimeout(r, 800)); }
+      $('count').classList.remove('show');
+      try {
+        await invoke('rec_start', { mic, system: sys });
+      } catch (e) { $('size').textContent = 'Não foi possível gravar: ' + e; $('size').className = 'warn'; $('go').disabled = false; return; }
+      for (const id of ['ready-info', 'go']) $(id).hidden = true;
+      for (const id of ['dot', 'time', 'rec-info', 'pause', 'stop']) $(id).hidden = false;
+      $('mic-m').hidden = !mic; $('sys-m').hidden = !sys;
+      $('mic').disabled = $('sys').disabled = true;
+      document.body.classList.add('rec');
+      timer = setInterval(poll, 250);
+    });
+    async function poll() {
+      const s = await invoke('rec_status'); if (!s) return;
+      $('time').textContent = fmt(s.elapsedMs);
+      $('dot').classList.toggle('paused', s.paused);
+      $('mic-m').firstChild.style.width = Math.min(100, (s.micLevel || 0) * 400) + '%';
+      $('sys-m').firstChild.style.width = Math.min(100, (s.systemLevel || 0) * 400) + '%';
+      const warn = s.warnings[0] || (s.micSilent ? 'O microfone não está a captar som' : '');
+      $('msg').textContent = warn || (s.paused ? 'Em pausa' : `A gravar · ${info.width} × ${info.height}`);
+      $('msg').className = warn ? 'warn' : '';
+      $('msg').title = $('msg').textContent;
+    }
+    $('pause').addEventListener('click', async () => {
+      paused = !paused; await invoke('rec_pause', { paused });
+      $('pause').textContent = paused ? '▶ Retomar' : '⏸ Pausa';
+    });
+    $('stop').addEventListener('click', () => { $('stop').disabled = true; invoke('rec_stop', { cancel: false }); });
+    $('cancel').addEventListener('click', () => invoke('rec_stop', { cancel: true }));
+  </script>
+</body>
+</html>

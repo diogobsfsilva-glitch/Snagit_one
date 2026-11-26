@@ -12,6 +12,10 @@ mod share;
 mod stitch;
 mod scroll;
 mod scrollcap;
+mod mf;
+mod wasapi;
+mod recorder;
+mod videoedit;
 pub mod document;
 pub mod export;
 pub mod library;
@@ -108,6 +112,15 @@ pub struct AppState {
     /// Captura com rolagem: 0 a correr, 1 parar e guardar, 2 cancelar (ver `scrollcap`).
     scroll_stop: AtomicU8,
     scrolling: AtomicBool,
+    /// Gravação de vídeo: preparada depois da seleção, depois a gravar (VID-01).
+    video: Mutex<Option<VideoState>>,
+}
+
+struct VideoState {
+    session: Session,
+    region: recorder::Region,
+    point: (i32, i32),
+    rec: Option<recorder::Recording>,
 }
 
 fn state(app: &AppHandle) -> State<'_, AppState> {
@@ -235,6 +248,9 @@ fn finish_selection_inner(app: &AppHandle, x: i32, y: i32, w: i32, h: i32) -> Re
     let st = state(app);
     let session = st.session.lock().take().ok_or("não há captura em curso")?;
     hide_overlay(app);
+    if session.preset.mode == Mode::Video {
+        return prepare_video(app, session, x, y, w, h);
+    }
     if session.preset.mode == Mode::Scrolling {
         let app2 = app.clone();
         std::thread::spawn(move || {
@@ -440,6 +456,350 @@ fn selftest_scroll(app: &AppHandle) -> Value {
             "method": last.method, "frames": last.frames, "warnings": warnings,
             "image": [shot.width, shot.height], "expected_height": expected,
             "height_error": (err * 1000.0).round() / 1000.0, "ms": capture::ms(t), "pass": err < 0.02,
+        }))
+    };
+    run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Gravação de vídeo (VID-01, VID-02, VID-04)
+// ---------------------------------------------------------------------------------------------
+
+/// Região selecionada → unidades do monitor e origem em píxeis físicos (como na rolagem).
+fn video_region(f: &Frozen, x: i32, y: i32, w: i32, h: i32) -> (recorder::Region, (i32, i32)) {
+    let k = f.scale.max(0.1);
+    let u = |v: i32| (v as f64 / k).round() as i32;
+    let (ux, uy, uw, uh) = (u(x).max(0), u(y).max(0), u(w).max(2), u(h).max(2));
+    let phys = if cfg!(target_os = "macos") { k } else { 1.0 };
+    let region = recorder::Region {
+        x: ux as u32,
+        y: uy as u32,
+        w: uw as u32,
+        h: uh as u32,
+        screen_x: ((f.mon_x + ux) as f64 * phys).round() as i32,
+        screen_y: ((f.mon_y + uy) as f64 * phys).round() as i32,
+    };
+    (region, (f.mon_x + ux + uw / 2, f.mon_y + uy + uh / 2))
+}
+
+fn prepare_video(app: &AppHandle, session: Session, x: i32, y: i32, w: i32, h: i32) -> Result<(), String> {
+    let st = state(app);
+    let (region, point) = video_region(&session.frozen, x, y, w, h);
+    show_rec_windows(app, &session.frozen, &region);
+    *st.video.lock() = Some(VideoState { session, region, point, rec: None });
+    Ok(())
+}
+
+/// HUD de gravação (topo do monitor) e moldura à volta da região; ambos excluídos das capturas.
+fn show_rec_windows(app: &AppHandle, f: &Frozen, r: &recorder::Region) {
+    for l in ["rec-hud", "rec-frame"] {
+        if let Some(w) = app.get_webview_window(l) {
+            let _ = w.close();
+        }
+    }
+    let div = if cfg!(target_os = "macos") { 1.0 } else { app.get_webview_window("studio").and_then(|s| s.scale_factor().ok()).unwrap_or(1.0) };
+    let (hw, hh) = (600.0, 72.0);
+    let lx = (f.mon_x as f64 + f.mon_w as f64 / 2.0) / div - hw / 2.0;
+    let ly = f.mon_y as f64 / div + 12.0;
+    let hud = WebviewWindowBuilder::new(app, "rec-hud", WebviewUrl::App("rec.html".into()))
+        .title("Recorte — gravação")
+        .inner_size(hw, hh)
+        .position(lx, ly)
+        .decorations(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .content_protected(true)
+        .build();
+    if let Err(e) = hud {
+        eprintln!("[recorte] HUD de gravação: {e}");
+    }
+    // Moldura: 3 px fora da região, transparente e sem receber cliques.
+    let pad = 3.0;
+    let frame = WebviewWindowBuilder::new(app, "rec-frame", WebviewUrl::App("rec-frame.html".into()))
+        .title("Recorte — região")
+        .inner_size(r.w as f64 / div + pad * 2.0, r.h as f64 / div + pad * 2.0)
+        .position(r.screen_x as f64 / div - pad, r.screen_y as f64 / div - pad)
+        .decorations(false)
+        .transparent(true)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .shadow(false)
+        .content_protected(true)
+        .build();
+    match frame {
+        Ok(w) => {
+            let _ = w.set_ignore_cursor_events(true);
+        }
+        Err(e) => eprintln!("[recorte] moldura da gravação: {e}"),
+    }
+}
+
+fn close_rec_windows(app: &AppHandle) {
+    for l in ["rec-hud", "rec-frame"] {
+        if let Some(w) = app.get_webview_window(l) {
+            let _ = w.close();
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RecInfo {
+    width: u32,
+    height: u32,
+    mic: bool,
+    system: bool,
+    hotkey: Option<String>,
+    platform_ok: bool,
+}
+
+#[tauri::command]
+fn rec_info(app: AppHandle) -> Result<RecInfo, String> {
+    let st = state(&app);
+    let g = st.video.lock();
+    let v = g.as_ref().ok_or("nenhuma gravação preparada")?;
+    let s = st.settings.lock();
+    Ok(RecInfo {
+        width: v.region.w & !1,
+        height: v.region.h & !1,
+        mic: s.video_mic,
+        system: s.video_system,
+        hotkey: v.session.preset.hotkey.clone(),
+        platform_ok: cfg!(windows),
+    })
+}
+
+#[tauri::command]
+fn rec_start(app: AppHandle, mic: bool, system: bool) -> Result<(), String> {
+    let st = state(&app);
+    {
+        let mut s = st.settings.lock();
+        s.video_mic = mic;
+        s.video_system = system;
+        let _ = st.store.save_settings(&s);
+    }
+    let mut g = st.video.lock();
+    let v = g.as_mut().ok_or("nenhuma gravação preparada")?;
+    if v.rec.is_some() {
+        return Ok(());
+    }
+    let dir = st.settings.lock().library_dir.clone();
+    let path = new_library_path(&dir).with_extension("mp4");
+    let opts = recorder::Options { mic, system, cursor: v.session.preset.capture_cursor };
+    v.rec = Some(recorder::Recording::start(v.point, v.region.clone(), opts, path)?);
+    Ok(())
+}
+
+#[tauri::command]
+fn rec_pause(app: AppHandle, paused: bool) {
+    if let Some(r) = state(&app).video.lock().as_ref().and_then(|v| v.rec.as_ref()) {
+        r.set_paused(paused);
+    }
+}
+
+#[tauri::command]
+fn rec_status(app: AppHandle) -> Option<recorder::Status> {
+    state(&app).video.lock().as_ref().and_then(|v| v.rec.as_ref()).map(|r| r.status())
+}
+
+/// Parar (guardar) ou cancelar. Sem gravação em curso, cancela a preparação.
+#[tauri::command]
+async fn rec_stop(app: AppHandle, cancel: bool) -> Result<(), String> {
+    let v = state(&app).video.lock().take();
+    close_rec_windows(&app);
+    let st = state(&app);
+    let Some(v) = v else { return Ok(()) };
+    let outcome = match v.rec {
+        Some(r) => tauri::async_runtime::spawn_blocking(move || r.finish(cancel)).await.map_err(|e| e.to_string())?,
+        None => Ok(None),
+    };
+    st.busy.store(false, Ordering::SeqCst);
+    let o = match outcome {
+        Ok(Some(o)) => o,
+        Ok(None) => {
+            let _ = app.emit("capture:cancelled", Value::Null);
+            return Ok(());
+        }
+        Err(e) => {
+            let _ = app.emit("capture:error", e.clone());
+            return Err(e);
+        }
+    };
+    let thumb = document::thumbnail_png(&Rgba { width: o.width, height: o.height, data: &o.first }, 320).ok();
+    let id = {
+        let mut g = st.library.lock();
+        let lib = g.as_mut().ok_or("biblioteca indisponível")?;
+        lib.index_video(&o.path, thumb, o.width, o.height, o.duration_ms as i64, &v.session.source.app)?;
+        library::item_id(&o.path)
+    };
+    let _ = app.emit("library:changed", o.path.clone());
+    let payload = json!({ "id": id, "frames": o.frames, "durationMs": o.duration_ms, "hasAudio": o.has_audio });
+    if v.session.preset.open_in_studio {
+        let _ = app.emit_to("studio", "studio:video", payload);
+        if let Some(w) = app.get_webview_window("studio") {
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+    } else {
+        let _ = app.emit("capture:done", payload);
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Edição de vídeo (VID-08)
+// ---------------------------------------------------------------------------------------------
+
+fn video_path(app: &AppHandle, id: &str) -> Result<PathBuf, String> {
+    let p = state(app).library.lock().as_ref().and_then(|l| l.path_of(id)).ok_or("item desconhecido")?;
+    if p.extension().map(|e| e.eq_ignore_ascii_case("mp4")).unwrap_or(false) { Ok(p) } else { Err("o item não é um vídeo".into()) }
+}
+
+/// Grava um vídeo produzido pela edição ao lado do original e indexa-o; devolve o id.
+fn index_new_video(app: &AppHandle, path: &Path, w: u32, h: u32, dur: i64, app_name: &str) -> Result<String, String> {
+    let thumb = videoedit::frame_at(path, 0).ok().and_then(|(fw, fh, f)| document::thumbnail_png(&Rgba { width: fw, height: fh, data: &f }, 320).ok());
+    let st = state(app);
+    let mut g = st.library.lock();
+    let lib = g.as_mut().ok_or("biblioteca indisponível")?;
+    lib.index_video(path, thumb, w, h, dur / 10_000, app_name)?;
+    let _ = app.emit("library:changed", path.to_path_buf());
+    Ok(library::item_id(path))
+}
+
+fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+    let mut n = 1;
+    loop {
+        let p = dir.join(format!("{stem}-{suffix}{}.mp4", if n == 1 { String::new() } else { format!("-{n}") }));
+        if !p.exists() {
+            return p;
+        }
+        n += 1;
+    }
+}
+
+/// Manter só os intervalos indicados (em ms): cortar ou remover segmentos. Cria um vídeo novo.
+#[tauri::command]
+async fn video_keep(app: AppHandle, id: String, ranges: Vec<(i64, i64)>) -> Result<String, String> {
+    let src = video_path(&app, &id)?;
+    let dst = sibling(&src, "editado");
+    let keep: Vec<(i64, i64)> = ranges.iter().map(|&(a, b)| (a * 10_000, b * 10_000)).collect();
+    let (s2, d2) = (src.clone(), dst.clone());
+    let (w, h, dur) = tauri::async_runtime::spawn_blocking(move || videoedit::keep_ranges(&s2, &d2, &keep)).await.map_err(|e| e.to_string())??;
+    index_new_video(&app, &dst, w, h, dur, "Edição de vídeo")
+}
+
+/// Juntar vídeos pela ordem dada (VID-08).
+#[tauri::command]
+async fn video_join(app: AppHandle, ids: Vec<String>) -> Result<String, String> {
+    if ids.len() < 2 {
+        return Err("escolha pelo menos dois vídeos".into());
+    }
+    let paths = ids.iter().map(|i| video_path(&app, i)).collect::<Result<Vec<_>, _>>()?;
+    let dst = sibling(&paths[0], "junção");
+    let d2 = dst.clone();
+    let (w, h, dur) = tauri::async_runtime::spawn_blocking(move || {
+        let refs: Vec<&Path> = paths.iter().map(PathBuf::as_path).collect();
+        videoedit::join(&refs, &d2)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    index_new_video(&app, &dst, w, h, dur, "Edição de vídeo")
+}
+
+/// Fotograma do instante indicado → captura nova (imagem editável).
+#[tauri::command]
+async fn video_frame(app: AppHandle, id: String, ms: i64) -> Result<String, String> {
+    let src = video_path(&app, &id)?;
+    let (w, h, f) = tauri::async_runtime::spawn_blocking(move || videoedit::frame_at(&src, ms * 10_000)).await.map_err(|e| e.to_string())??;
+    let doc = Document::from_capture(&Rgba { width: w, height: h, data: &f }, 1.0, None, Source { app: "Fotograma de vídeo".into(), ..Default::default() }, APP_VERSION)?;
+    Ok(open_new_document(&app, doc).to_string_lossy().to_string())
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GifRequest {
+    id: String,
+    start_ms: i64,
+    end_ms: i64,
+    fps: u32,
+    width: u32,
+    speed: i32,
+}
+
+/// Exportar GIF (VID-08): pede o destino e devolve o caminho.
+#[tauri::command]
+async fn video_gif(app: AppHandle, req: GifRequest) -> Result<Option<String>, String> {
+    let src = video_path(&app, &req.id)?;
+    let name = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let Some(dst) = app.dialog().file().add_filter("GIF", &["gif"]).set_file_name(format!("{name}.gif")).blocking_save_file() else { return Ok(None) };
+    let dst = dst.into_path().map_err(|e| e.to_string())?;
+    let o = videoedit::GifOptions { start: req.start_ms * 10_000, end: req.end_ms * 10_000, fps: req.fps, width: req.width, speed: req.speed };
+    let d2 = dst.clone();
+    tauri::async_runtime::spawn_blocking(move || videoedit::gif(&src, &d2, &o)).await.map_err(|e| e.to_string())??;
+    Ok(Some(dst.to_string_lossy().to_string()))
+}
+
+/// Guardar uma cópia do MP4 noutro sítio.
+#[tauri::command]
+async fn video_export(app: AppHandle, id: String) -> Result<Option<String>, String> {
+    let src = video_path(&app, &id)?;
+    let name = src.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let Some(dst) = app.dialog().file().add_filter("Vídeo MP4", &["mp4"]).set_file_name(name).blocking_save_file() else { return Ok(None) };
+    let dst = dst.into_path().map_err(|e| e.to_string())?;
+    std::fs::copy(&src, &dst).map_err(|e| e.to_string())?;
+    Ok(Some(dst.to_string_lossy().to_string()))
+}
+
+/// Autoteste do vídeo (Windows): grava 2 s de uma janela da app com animação e verifica o MP4,
+/// o corte e o GIF. Sem áudio: os runners de CI não têm dispositivos de som.
+fn selftest_video(app: &AppHandle) -> Value {
+    if !cfg!(windows) {
+        return json!({ "skipped": "gravação de vídeo ainda não disponível neste sistema" });
+    }
+    let run = || -> Result<Value, String> {
+        let win = WebviewWindowBuilder::new(app, "video-test", WebviewUrl::App("scrolltest.html?anim=1".into()))
+            .title("Recorte — ensaio de vídeo")
+            .inner_size(480.0, 320.0)
+            .position(60.0, 60.0)
+            .always_on_top(true)
+            .build()
+            .map_err(|e| e.to_string())?;
+        std::thread::sleep(Duration::from_millis(2000));
+        let (pos, size) = (win.inner_position().map_err(|e| e.to_string())?, win.inner_size().map_err(|e| e.to_string())?);
+        let m = xcap::Monitor::from_point(pos.x + 10, pos.y + 10).map_err(|e| e.to_string())?;
+        let (mx, my) = (m.x().unwrap_or(0), m.y().unwrap_or(0));
+        let region = recorder::Region { x: (pos.x - mx) as u32, y: (pos.y - my) as u32, w: size.width, h: size.height, screen_x: pos.x, screen_y: pos.y };
+        let dir = state(app).data_dir.join("video-autoteste");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("gravacao.mp4");
+        let t = Instant::now();
+        let rec = recorder::Recording::start((pos.x + 10, pos.y + 10), region, recorder::Options { mic: false, system: false, cursor: true }, path.clone())?;
+        std::thread::sleep(Duration::from_millis(1000));
+        rec.set_paused(true);
+        std::thread::sleep(Duration::from_millis(500));
+        rec.set_paused(false);
+        std::thread::sleep(Duration::from_millis(1000));
+        let o = rec.finish(false)?.ok_or("cancelada")?;
+        let _ = win.close();
+        let dec = mf::Decoder::open(&path, false)?;
+        let (dur, w, h) = (dec.duration, dec.width, dec.height);
+        drop(dec);
+        let cut = dir.join("corte.mp4");
+        let (_, _, cut_dur) = videoedit::keep_ranges(&path, &cut, &[(5_000_000, 15_000_000)])?;
+        let gif = dir.join("a.gif");
+        let gif_frames = videoedit::gif(&path, &gif, &videoedit::GifOptions { start: 0, end: 10_000_000, fps: 10, width: 240, speed: 10 })?;
+        let _ = std::fs::remove_dir_all(&dir);
+        // 2 s gravados (a pausa de 0,5 s não conta), dimensões pares, vários fotogramas (animação).
+        let pass = (dur - 20_000_000).abs() < 3_000_000 && w % 2 == 0 && h % 2 == 0 && o.frames >= 10
+            && (cut_dur - 10_000_000).abs() < 1_000_000 && gif_frames >= 5;
+        Ok(json!({
+            "duration_ms": dur / 10_000, "size": [w, h], "frames": o.frames, "cut_ms": cut_dur / 10_000,
+            "gif_frames": gif_frames, "ms": capture::ms(t), "pass": pass,
         }))
     };
     run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
@@ -1142,6 +1502,38 @@ fn percent_decode(s: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
+/// Serve um ficheiro de vídeo com suporte a `Range` (o leitor do WebView pede bocados ao avançar).
+fn serve_range(file: &Path, range: Option<&str>) -> http::Response<Vec<u8>> {
+    use std::io::{Read, Seek, SeekFrom};
+    let fail = |code: u16| http::Response::builder().status(code).header("Access-Control-Allow-Origin", "*").body(Vec::new()).unwrap();
+    let Ok(mut f) = std::fs::File::open(file) else { return fail(404) };
+    let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+    let (start, end) = match range.and_then(|r| r.strip_prefix("bytes=")).and_then(|r| r.split_once('-')) {
+        Some((a, b)) => {
+            let a: u64 = a.parse().unwrap_or(0);
+            let b: u64 = b.parse().unwrap_or(len.saturating_sub(1)).min(len.saturating_sub(1));
+            // Bocados até 4 MiB: o leitor pede o resto depois.
+            (a, b.min(a + 4 * 1024 * 1024 - 1))
+        }
+        None => (0, len.saturating_sub(1)),
+    };
+    if len == 0 || start >= len || end < start {
+        return fail(416);
+    }
+    let mut buf = vec![0u8; (end - start + 1) as usize];
+    if f.seek(SeekFrom::Start(start)).and_then(|_| f.read_exact(&mut buf)).is_err() {
+        return fail(500);
+    }
+    http::Response::builder()
+        .status(if range.is_some() { 206 } else { 200 })
+        .header("Content-Type", "video/mp4")
+        .header("Accept-Ranges", "bytes")
+        .header("Content-Range", format!("bytes {start}-{end}/{len}"))
+        .header("Access-Control-Allow-Origin", "*")
+        .body(buf)
+        .unwrap()
+}
+
 fn frame_protocol(app: &AppHandle, request: &http::Request<Vec<u8>>) -> http::Response<Vec<u8>> {
     let st = state(app);
     // `convertFileSrc` codifica o caminho (ex.: `asset%2F<sha>.png`): descodificar antes de interpretar.
@@ -1180,6 +1572,10 @@ fn frame_protocol(app: &AppHandle, request: &http::Request<Vec<u8>>) -> http::Re
             return not_found();
         }
         return st.combine_docs.lock().get(id).and_then(|d| d.assets.get(&name).cloned()).map(|b| ok("image/png", b)).unwrap_or_else(not_found);
+    }
+    if let Some(id) = path.strip_prefix("video/") {
+        let Some(file) = st.library.lock().as_ref().and_then(|l| l.path_of(id)) else { return not_found() };
+        return serve_range(&file, request.headers().get("range").and_then(|v| v.to_str().ok()));
     }
     if let Some(id) = path.strip_prefix("thumb/") {
         return st.library.lock().as_ref().and_then(|l| l.thumbnail(id)).map(|b| ok("image/png", b)).unwrap_or_else(not_found);
@@ -1299,6 +1695,8 @@ fn finish_selftest(app: &AppHandle) {
     };
     report["library"] = json!({ "rcx_files": files, "indexed": indexed, "reopened_ok": reopened });
     report["scrolling"] = selftest_scroll(app);
+    report["video"] = selftest_video(app);
+    let video_ok = report["video"]["skipped"].is_string() || report["video"]["pass"].as_bool().unwrap_or(false);
     let scroll_ok = report["scrolling"]["skipped"].is_string() || report["scrolling"]["pass"].as_bool().unwrap_or(false);
     let pass = report["hud_exclusion"]["pass"].as_bool().unwrap_or(false)
         && runs.len() == SELFTEST_RUNS
@@ -1307,7 +1705,8 @@ fn finish_selftest(app: &AppHandle) {
         && files == SELFTEST_RUNS + 1
         && indexed == SELFTEST_RUNS + 1
         && reopened
-        && scroll_ok;
+        && scroll_ok
+        && video_ok;
     report["pass"] = json!(pass);
     let out = std::env::temp_dir().join("recorte-selftest.json");
     let text = serde_json::to_string_pretty(&report).unwrap_or_default();
@@ -1334,6 +1733,17 @@ pub fn run() {
         .with_handler(|app, shortcut, event| {
             if event.state() != ShortcutState::Pressed {
                 return;
+            }
+            // Durante a gravação, o atalho do próprio preset de vídeo para e guarda (VID-01).
+            let recording_key = state(app).video.lock().as_ref().filter(|v| v.rec.is_some()).and_then(|v| v.session.preset.hotkey.clone());
+            if let Some(k) = recording_key {
+                if k.parse::<Shortcut>().map(|s| s == *shortcut).unwrap_or(false) {
+                    let app2 = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        let _ = rec_stop(app2, false).await;
+                    });
+                    return;
+                }
             }
             if state(app).scrolling.load(Ordering::SeqCst) && *shortcut == escape_shortcut() {
                 state(app).scroll_stop.store(scrollcap::STOP, Ordering::SeqCst);
@@ -1386,6 +1796,7 @@ pub fn run() {
         combine_docs: Mutex::new(Default::default()),
         scroll_stop: AtomicU8::new(0),
         scrolling: AtomicBool::new(false),
+        video: Mutex::new(None),
     };
 
     tauri::Builder::default()
@@ -1408,6 +1819,16 @@ pub fn run() {
             ocr_current,
             combine_load,
             scroll_stop,
+            rec_info,
+            rec_start,
+            rec_pause,
+            rec_status,
+            rec_stop,
+            video_keep,
+            video_join,
+            video_frame,
+            video_gif,
+            video_export,
             combine_release,
             doc_create_from_png,
             clipboard_text,

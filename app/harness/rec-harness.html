@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="pt-PT">
+<head><meta charset="utf-8"><title>Recorte — ensaio do HUD de gravação</title>
+<style>body { margin: 0; background: #2a2f2e; } #hud { width: 600px; height: 72px; margin: 40px; }</style></head>
+<body>
+  <!-- Banco de ensaio do HUD de gravação: carrega ui/rec.html dentro desta página, com a API simulada. -->
+  <div id="hud"></div>
+  <script src="mock-tauri.js"></script>
+  <script type="module">
+    const html = await fetch('/ui/rec.html', { cache: 'no-store' }).then((r) => r.text());
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const hud = document.getElementById('hud');
+    hud.attachShadow({ mode: 'open' });
+    hud.shadowRoot.innerHTML = doc.querySelector('style').outerHTML + doc.body.innerHTML.replace(/<script[\s\S]*<\/script>/, '');
+    // O script do HUD usa document.getElementById: redirecionar para a sombra.
+    const code = doc.querySelector('script[type="module"]').textContent.replace("const $ = (id) => document.getElementById(id);", "const $ = (id) => document.getElementById('hud').shadowRoot.getElementById(id);").replace("document.body.classList", "document.getElementById('hud').shadowRoot.querySelector('.bar').classList");
+    await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+  </script>
+</body>
+</html>

@@ -25,7 +25,11 @@
     id: 'id' + i, path: 'C:\\exemplo\\' + i + '.rcx', name: 'captura-' + i, kind: 'image',
     createdAt: new Date(now - h * 3600e3).toISOString(), modifiedAt: 0, width: 1400, height: 860,
     app: ['Navegador', 'Folha de cálculo', 'Navegador', 'Editor de texto', 'Navegador', 'Correio'][i], tags: i % 2 ? ['fatura'] : [],
+    durationMs: 0,
   }));
+  // Dois vídeos (VID-08): reproduzem o MP4 de amostra do banco de ensaio.
+  items.splice(1, 0, ...[0, 1].map((i) => ({ id: 'vid' + i, path: 'C:\exemplo\v' + i + '.mp4', name: 'gravação-' + i, kind: 'video',
+    createdAt: new Date(now - (i + 0.5) * 3600e3).toISOString(), modifiedAt: 0, width: 640, height: 360, app: 'Navegador', tags: [], durationMs: 4000 })));
   const doc = { path: 'C:\\exemplo\\demo.rcx', name: 'demo', page, meta: { kind: 'image', createdAt: new Date().toISOString(), source: { app: 'Navegador' }, tags: ['demo'] } };
   const log = (...a) => console.log('[mock]', ...a);
   const commands = {
@@ -51,13 +55,23 @@
     }),
     combine_release: () => log('combinar: libertado'),
     doc_create_from_png: (b, o) => { window.__combined = { bytes: b.length, headers: o?.headers }; log('combinação criada', b.length, 'bytes'); return 'C:\\exemplo\\combinada.rcx'; },
+    rec_info: () => ({ width: 1280, height: 720, mic: true, system: false, hotkey: 'CommandOrControl+Shift+6', platformOk: true }),
+    rec_start: (a) => { window.__recStart = a; window.__recT0 = Date.now(); },
+    rec_pause: (a) => { window.__recPaused = a.paused; },
+    rec_status: () => window.__recT0 && ({ elapsedMs: Date.now() - window.__recT0, paused: !!window.__recPaused, frames: 42, micLevel: 0.12, systemLevel: null, micSilent: false, warnings: window.__recWarn || [] }),
+    rec_stop: (a) => { window.__recStop = a; },
+    video_keep: (a) => { window.__videoKeep = a; return 'vid1'; },
+    video_join: (a) => { window.__videoJoin = a; return 'vid0'; },
+    video_frame: (a) => { window.__videoFrame = a; return 'C:\exemplo\fotograma.rcx'; },
+    video_gif: (a) => { window.__videoGif = a.req; return 'C:\exemplo\gravação.gif'; },
+    video_export: () => 'C:\exemplo\gravação.mp4',
     share_open_with: (_b, o) => log('abrir com', o), reveal_in_folder: (a) => log('mostrar na pasta', a), print_image: () => log('imprimir'),
     import_clipboard: () => { throw 'A área de transferência não tem nenhuma imagem.'; }, open_privacy_settings: () => log('abrir definições'), restart_app: () => log('reiniciar'),
   };
   window.__TAURI__ = {
     core: {
       invoke: async (cmd, args, opts) => { if (!(cmd in commands)) throw new Error('mock: comando desconhecido ' + cmd); window.__calls = [...(window.__calls || []), cmd]; return commands[cmd](args || {}, opts); },
-      convertFileSrc: (path) => (path.startsWith('thumb') ? '/harness/assets/thumb.png' : '/harness/assets/sample.png'),
+      convertFileSrc: (path) => (path.startsWith('thumb') ? '/harness/assets/thumb.png' : path.startsWith('video') ? '/harness/assets/sample.mp4' : '/harness/assets/sample.png'),
     },
     event: { listen: async (name, cb) => { (listeners[name] ??= []).push(cb); return () => {}; } },
     window: { getCurrentWindow: () => ({ hide() {} }) },

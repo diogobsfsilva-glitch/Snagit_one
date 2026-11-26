@@ -24,6 +24,8 @@ pub struct Item {
     pub height: u32,
     pub app: String,
     pub tags: Vec<String>,
+    /// Duração (vídeos), em milissegundos.
+    pub duration_ms: i64,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -75,6 +77,14 @@ impl Library {
              CREATE INDEX IF NOT EXISTS items_created ON items(created_at DESC);",
         )
         .map_err(|e| e.to_string())?;
+        // Migração (M5): duração dos vídeos.
+        let has_duration: bool = conn
+            .prepare("SELECT 1 FROM pragma_table_info('items') WHERE name='duration_ms'")
+            .and_then(|mut s| s.exists([]))
+            .map_err(|e| e.to_string())?;
+        if !has_duration {
+            conn.execute_batch("ALTER TABLE items ADD COLUMN duration_ms INTEGER NOT NULL DEFAULT 0;").map_err(|e| e.to_string())?;
+        }
         Ok(Library { conn, dir })
     }
 
@@ -84,7 +94,7 @@ impl Library {
         let mut changed = 0;
         for path in walk(&self.dir) {
             let Some(ext) = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()) else { continue };
-            if ext != document::EXTENSION && !IMAGE_EXT.contains(&ext.as_str()) {
+            if ext != document::EXTENSION && !IMAGE_EXT.contains(&ext.as_str()) && ext != "mp4" {
                 continue;
             }
             let mtime = mtime(&path);
@@ -115,11 +125,48 @@ impl Library {
         Ok(changed)
     }
 
+/// Indexa um vídeo encontrado na pasta (miniatura e duração lidas do próprio ficheiro).
+    fn index_mp4(&mut self, path: &Path) -> Result<(), String> {
+        let (w, h, dur, thumb) = match crate::mf::Decoder::open(path, false) {
+            Ok(mut d) => {
+                let (w, h, dur) = (d.width, d.height, d.duration / 10_000);
+                let thumb = d.next_video().ok().flatten().and_then(|(_, f)| {
+                    document::thumbnail_png(&document::Rgba { width: w, height: h, data: &f }, 320).ok()
+                });
+                (w, h, dur, thumb)
+            }
+            Err(_) => (0, 0, 0, None), // sistema sem descodificador: entra sem miniatura
+        };
+        self.index_video(path, thumb, w, h, dur, "")
+    }
+
+    /// Regista um vídeo (depois de gravar, cortar ou juntar).
+    pub fn index_video(&mut self, path: &Path, thumb: Option<Vec<u8>>, w: u32, h: u32, duration_ms: i64, app: &str) -> Result<(), String> {
+        let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let created = std::fs::metadata(path)
+            .and_then(|m| m.created().or_else(|_| m.modified()))
+            .map(|t| chrono::DateTime::<chrono::Local>::from(t).to_rfc3339())
+            .unwrap_or_default();
+        self.conn
+            .execute(
+                "INSERT INTO items(id,path,name,kind,created_at,modified_at,width,height,app,thumb,duration_ms)
+                 VALUES(?1,?2,?3,'video',?4,?5,?6,?7,?8,?9,?10)
+                 ON CONFLICT(id) DO UPDATE SET path=?2,name=?3,kind='video',created_at=?4,modified_at=?5,width=?6,height=?7,
+                   app=CASE WHEN ?8='' THEN app ELSE ?8 END,thumb=?9,duration_ms=?10",
+                params![item_id(path), path.to_string_lossy(), name, created, mtime(path), w, h, app, thumb, duration_ms],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
     /// (Re)indexa um ficheiro. Usado no scan e depois de cada gravação.
     pub fn index_file(&mut self, path: &Path) -> Result<(), String> {
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
         let name = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
         let mtime = mtime(path);
+        if ext == "mp4" {
+            return self.index_mp4(path);
+        }
         let (kind, created, w, h, app, title, url, tags, ocr, thumb) = if ext == document::EXTENSION {
             let (_m, meta, thumb, (w, h)) = document::peek(path)?;
             (meta.kind, meta.created_at, w, h, meta.source.app, meta.source.window, meta.source.url, meta.tags, meta.ocr_text, thumb)
@@ -164,7 +211,7 @@ impl Library {
         let mut st = self
             .conn
             .prepare(
-                "SELECT id,path,name,kind,created_at,modified_at,width,height,app,tags FROM items
+                "SELECT id,path,name,kind,created_at,modified_at,width,height,app,tags,duration_ms FROM items
                  WHERE (?1 = '%%' OR name LIKE ?1 OR app LIKE ?1 OR title LIKE ?1 OR url LIKE ?1 OR tags LIKE ?1 OR ocr_text LIKE ?1)
                    AND (?2 IS NULL OR kind = ?2) AND (?3 IS NULL OR app = ?3)
                    AND (?4 IS NULL OR tags LIKE '%\"' || ?4 || '\"%')
@@ -184,6 +231,7 @@ impl Library {
                     height: r.get::<_, Option<u32>>(7)?.unwrap_or(0),
                     app: r.get(8)?,
                     tags: serde_json::from_str(&r.get::<_, String>(9)?).unwrap_or_default(),
+                    duration_ms: r.get::<_, Option<i64>>(10)?.unwrap_or(0),
                 })
             })
             .map_err(|e| e.to_string())?;

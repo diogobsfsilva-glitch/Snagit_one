@@ -1,0 +1,283 @@
+//! Gravação de ecrã (VID-01/02/04): região do monitor a 30 fps no máximo, com **frame rate variável**
+//! (só se codifica um fotograma quando a imagem muda; o anterior fica no ecrã até lá), cursor
+//! desenhado por cima, pausa e mistura de microfone + áudio do sistema.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use xcap::Monitor;
+
+use crate::mf::{Encoder, AUDIO_RATE, SECOND};
+use crate::wasapi::{self, Kind, Source};
+
+pub const MAX_FPS: u32 = 30;
+
+#[derive(Clone)]
+pub struct Options {
+    pub mic: bool,
+    pub system: bool,
+    pub cursor: bool,
+}
+
+/// Região a gravar: relativa ao monitor (unidades do xcap) e origem em píxeis físicos do ecrã.
+#[derive(Clone)]
+pub struct Region {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+    pub screen_x: i32,
+    pub screen_y: i32,
+}
+
+#[derive(Clone, Default, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Status {
+    pub elapsed_ms: u64,
+    pub paused: bool,
+    pub frames: u32,
+    pub mic_level: Option<f32>,
+    pub system_level: Option<f32>,
+    /// Microfone ligado mas em silêncio há mais de 5 s (VID-04).
+    pub mic_silent: bool,
+    /// Fontes pedidas que não arrancaram (ex.: sem microfone).
+    pub warnings: Vec<String>,
+}
+
+pub struct Outcome {
+    pub path: PathBuf,
+    pub width: u32,
+    pub height: u32,
+    pub duration_ms: u64,
+    pub frames: u32,
+    pub has_audio: bool,
+    /// Primeiro fotograma (RGBA), para a miniatura.
+    pub first: Vec<u8>,
+}
+
+const RUN: u8 = 0;
+const STOP: u8 = 1;
+const CANCEL: u8 = 2;
+
+pub struct Recording {
+    ctl: Arc<AtomicU8>,
+    paused: Arc<AtomicBool>,
+    status: Arc<Mutex<Status>>,
+    thread: Option<std::thread::JoinHandle<Result<Option<Outcome>, String>>>,
+}
+
+impl Recording {
+    /// `point`: um ponto do monitor (píxeis do xcap), para o encontrar dentro da thread de gravação.
+    pub fn start(point: (i32, i32), region: Region, opts: Options, path: PathBuf) -> Result<Recording, String> {
+        let ctl = Arc::new(AtomicU8::new(RUN));
+        let paused = Arc::new(AtomicBool::new(false));
+        let status = Arc::new(Mutex::new(Status::default()));
+        let (c2, p2, s2) = (ctl.clone(), paused.clone(), status.clone());
+        let (tx, rx) = std::sync::mpsc::channel();
+        let thread = std::thread::spawn(move || run(point, region, opts, path, &c2, &p2, &s2, tx));
+        // Esperar que o codificador abra (erros de arranque aparecem logo, não no fim).
+        match rx.recv_timeout(Duration::from_secs(10)) {
+            Ok(Ok(())) => Ok(Recording { ctl, paused, status, thread: Some(thread) }),
+            Ok(Err(e)) => Err(e),
+            Err(_) => Err("o gravador não arrancou".into()),
+        }
+    }
+
+    pub fn status(&self) -> Status {
+        self.status.lock().unwrap().clone()
+    }
+
+    pub fn set_paused(&self, p: bool) {
+        self.paused.store(p, Ordering::SeqCst);
+    }
+
+
+    /// Termina e devolve o resultado (`None` se cancelada).
+    pub fn finish(mut self, cancel: bool) -> Result<Option<Outcome>, String> {
+        self.ctl.store(if cancel { CANCEL } else { STOP }, Ordering::SeqCst);
+        self.thread.take().map(|t| t.join().unwrap_or_else(|_| Err("o gravador falhou".into()))).unwrap_or(Ok(None))
+    }
+}
+
+/// Desenha o cursor (RGBA com alfa) na posição do ecrã, se estiver dentro da região.
+fn draw_cursor(frame: &mut [u8], w: u32, h: u32, region: &Region) {
+    let Some(c) = crate::cursor::grab() else { return };
+    let ox = c.screen_x - c.hotspot.0 - region.screen_x;
+    let oy = c.screen_y - c.hotspot.1 - region.screen_y;
+    for cy in 0..c.height as i32 {
+        let y = oy + cy;
+        if y < 0 || y >= h as i32 {
+            continue;
+        }
+        for cx in 0..c.width as i32 {
+            let x = ox + cx;
+            if x < 0 || x >= w as i32 {
+                continue;
+            }
+            let s = ((cy as u32 * c.width + cx as u32) * 4) as usize;
+            let a = c.rgba[s + 3] as u32;
+            if a == 0 {
+                continue;
+            }
+            let d = ((y as u32 * w + x as u32) * 4) as usize;
+            for k in 0..3 {
+                frame[d + k] = ((c.rgba[s + k] as u32 * a + frame[d + k] as u32 * (255 - a)) / 255) as u8;
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run(
+    point: (i32, i32),
+    region: Region,
+    opts: Options,
+    path: PathBuf,
+    ctl: &AtomicU8,
+    paused: &AtomicBool,
+    status: &Mutex<Status>,
+    ready: std::sync::mpsc::Sender<Result<(), String>>,
+) -> Result<Option<Outcome>, String> {
+    let monitor = match Monitor::from_point(point.0, point.1) {
+        Ok(m) => m,
+        Err(e) => {
+            let _ = ready.send(Err(e.to_string()));
+            return Err(e.to_string());
+        }
+    };
+    // Dimensões pares (exigência do H.264, VID-01).
+    let (w, h) = (region.w & !1, region.h & !1);
+    let mut warnings = Vec::new();
+    let mut sources: Vec<Source> = Vec::new();
+    for (on, kind, label) in [(opts.mic, Kind::Mic, "microfone"), (opts.system, Kind::System, "áudio do sistema")] {
+        if on {
+            match wasapi::start(kind) {
+                Ok(s) => sources.push(s),
+                Err(e) => warnings.push(format!("Sem {label}: {e}")),
+            }
+        }
+    }
+    let mut enc = match Encoder::new(&path, w, h, MAX_FPS, !sources.is_empty()) {
+        Ok(e) => e,
+        Err(e) => {
+            let _ = ready.send(Err(e.clone()));
+            return Err(e);
+        }
+    };
+    status.lock().unwrap().warnings = warnings;
+    let _ = ready.send(Ok(()));
+
+    let grab = || -> Result<Vec<u8>, String> {
+        let img = monitor.capture_region(region.x, region.y, region.w, region.h).map_err(|e| e.to_string())?;
+        let (iw, ih) = (img.width(), img.height());
+        let raw = img.into_raw();
+        if (iw, ih) == (w, h) {
+            return Ok(raw);
+        }
+        // Recortar para dimensões pares.
+        let mut out = Vec::with_capacity((w * h * 4) as usize);
+        for y in 0..h.min(ih) {
+            let s = (y * iw * 4) as usize;
+            out.extend_from_slice(&raw[s..s + (w.min(iw) * 4) as usize]);
+        }
+        Ok(out)
+    };
+
+    let tick = Duration::from_nanos(1_000_000_000 / MAX_FPS as u64);
+    let start = Instant::now();
+    let mut paused_total = Duration::ZERO;
+    let mut pause_since: Option<Instant> = None;
+    let mut pending: Option<(i64, Vec<u8>)> = None; // escrito quando chega o seguinte (duração exata)
+    let mut first = Vec::new();
+    let (mut frames, mut audio_written) = (0u32, 0u64);
+    let mut silent_since = Instant::now();
+    let mut next = Instant::now();
+    let now_ts = |paused_total: Duration| -> i64 { ((start.elapsed() - paused_total).as_nanos() / 100) as i64 };
+
+    loop {
+        let c = ctl.load(Ordering::SeqCst);
+        if c != RUN {
+            if c == CANCEL {
+                drop(enc);
+                let _ = std::fs::remove_file(&path);
+                return Ok(None);
+            }
+            break;
+        }
+        // Pausa: o tempo não avança e as fontes de áudio são esvaziadas.
+        if paused.load(Ordering::SeqCst) {
+            pause_since.get_or_insert_with(Instant::now);
+            for s in &sources {
+                s.clear();
+            }
+            status.lock().unwrap().paused = true;
+            std::thread::sleep(Duration::from_millis(30));
+            continue;
+        }
+        if let Some(p) = pause_since.take() {
+            paused_total += p.elapsed();
+            silent_since = Instant::now();
+        }
+        let ts = now_ts(paused_total);
+
+        // Vídeo: só se escreve quando a imagem muda.
+        let mut img = grab()?;
+        if opts.cursor {
+            draw_cursor(&mut img, w, h, &region);
+        }
+        let changed = pending.as_ref().map(|(_, p)| *p != img).unwrap_or(true);
+        if changed {
+            if let Some((pts, pimg)) = pending.take() {
+                enc.write_video(&pimg, pts, ts - pts)?;
+            }
+            if first.is_empty() {
+                first = img.clone();
+            }
+            pending = Some((ts, img));
+            frames += 1;
+        }
+
+        // Áudio: misturar o que corresponde ao tempo decorrido (as fontes completam com silêncio).
+        if enc.has_audio() {
+            let due = (ts.max(0) as u64 * AUDIO_RATE as u64 / SECOND as u64).saturating_sub(audio_written) as usize;
+            if due > 0 {
+                let parts: Vec<Vec<f32>> = sources.iter().map(|s| s.take(due, AUDIO_RATE as usize / 4)).collect();
+                let pcm = wasapi::mix(&parts);
+                enc.write_audio(&pcm, (audio_written as i64) * SECOND / AUDIO_RATE as i64)?;
+                audio_written += due as u64;
+            }
+        }
+
+        {
+            let mic = sources.iter().find(|s| s.kind == Kind::Mic).map(|s| s.level());
+            if mic.map(|l| l > 0.003).unwrap_or(true) {
+                silent_since = Instant::now();
+            }
+            let mut st = status.lock().unwrap();
+            st.elapsed_ms = (ts / 10_000).max(0) as u64;
+            st.paused = false;
+            st.frames = frames;
+            st.mic_level = mic;
+            st.system_level = sources.iter().find(|s| s.kind == Kind::System).map(|s| s.level());
+            st.mic_silent = mic.is_some() && silent_since.elapsed() > Duration::from_secs(5);
+        }
+
+        next += tick;
+        let now = Instant::now();
+        if next > now {
+            std::thread::sleep(next - now);
+        } else {
+            next = now; // atrasado (região grande): não acumular atraso
+        }
+    }
+
+    let end = now_ts(paused_total);
+    if let Some((pts, pimg)) = pending.take() {
+        enc.write_video(&pimg, pts, (end - pts).max(SECOND / MAX_FPS as i64))?;
+    }
+    let has_audio = enc.has_audio();
+    enc.finish()?;
+    Ok(Some(Outcome { path, width: w, height: h, duration_ms: (end / 10_000).max(0) as u64, frames, has_audio, first }))
+}

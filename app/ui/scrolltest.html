@@ -24,6 +24,14 @@
       const n = i + 1, text = Array.from({ length: 2 + (n % 7) }, (_, k) => words[(n * 3 + k * 7) % words.length]).join(' ');
       return `<div class="row"><i style="background:hsl(${(n * 47) % 360} 70% 50%)"></i><span><b>Linha ${String(n).padStart(3, '0')}</b> · ${text}</span></div>`;
     }).join('');
+    // Autoteste do vídeo: uma barra que se move (o vídeo tem de ter vários fotogramas diferentes).
+    if (location.search.includes('anim')) {
+      const bar = document.createElement('div');
+      bar.style.cssText = 'position:fixed;left:0;top:60px;width:60px;height:40px;background:#e5484d';
+      document.body.appendChild(bar);
+      const t0 = performance.now();
+      (function step(t) { bar.style.left = ((t - t0) / 6 % 400) + 'px'; requestAnimationFrame(step); })(t0);
+    }
   </script>
 </body>
 </html>

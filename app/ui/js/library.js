@@ -11,9 +11,10 @@ function dayLabel(iso) {
   if (diff === 1) return 'Ontem';
   return d.toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long', year: d.getFullYear() !== today.getFullYear() ? 'numeric' : undefined });
 }
+const dur = (ms) => { const s = Math.round((ms || 0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const timeLabel = (iso) => new Date(iso).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
 
-export function createLibrary(root, { onOpen, ask, onCombine }) {
+export function createLibrary(root, { onOpen, ask, onCombine, onJoin }) {
   root.innerHTML = `
     <aside class="lib-side">
       <input type="search" class="lib-search" placeholder="Pesquisar (nome, app, etiqueta)…" aria-label="Pesquisar">
@@ -22,7 +23,7 @@ export function createLibrary(root, { onOpen, ask, onCombine }) {
       <h4>Etiquetas</h4><ul class="lib-filter" data-k="tag"></ul>
     </aside>
     <section class="lib-main">
-      <div class="lib-selbar" hidden><span data-count></span><button type="button" class="primary" data-combine>Combinar…</button><button type="button" data-clear>Limpar seleção</button><span class="grow"></span><span class="hint">Ctrl/⌘+clique escolhe várias · Shift+clique escolhe um intervalo</span></div>
+      <div class="lib-selbar" hidden><span data-count></span><button type="button" class="primary" data-combine>Combinar…</button><button type="button" class="primary" data-join>Juntar vídeos…</button><span class="hint" data-mixed>Imagens e vídeos não se combinam</span><button type="button" data-clear>Limpar seleção</button><span class="grow"></span><span class="hint">Ctrl/⌘+clique escolhe várias · Shift+clique escolhe um intervalo</span></div>
       <div class="lib-grid" tabindex="0"></div></section>`;
   const $ = (s) => root.querySelector(s);
   const grid = $('.lib-grid'), search = $('.lib-search');
@@ -35,6 +36,10 @@ export function createLibrary(root, { onOpen, ask, onCombine }) {
     grid.querySelectorAll('.card').forEach((c) => c.classList.toggle('on', selection.has(c.dataset.id)));
     selbar.hidden = selection.size < 2;
     selbar.querySelector('[data-count]').textContent = `${selection.size} selecionadas`;
+    const kinds = new Set(items.filter((i) => selection.has(i.id)).map((i) => i.kind === 'video' ? 'video' : 'image'));
+    selbar.querySelector('[data-combine]').hidden = !(kinds.size === 1 && kinds.has('image'));
+    selbar.querySelector('[data-join]').hidden = !(kinds.size === 1 && kinds.has('video'));
+    selbar.querySelector('[data-mixed]').hidden = kinds.size < 2;
   }
 
   async function refresh() {
@@ -65,7 +70,7 @@ export function createLibrary(root, { onOpen, ask, onCombine }) {
       const day = dayLabel(it.createdAt);
       if (day !== lastDay) { html += `${lastDay ? '</div>' : ''}<h3 class="day">${esc(day)}</h3><div class="cards">`; lastDay = day; }
       html += `<figure class="card${selection.has(it.id) ? ' on' : ''}" data-id="${it.id}" tabindex="-1" title="${esc(it.name)}">
-        <div class="thumb"><img loading="lazy" src="${frameUrl('thumb/' + it.id, bust)}" alt=""></div>
+        <div class="thumb"><img loading="lazy" src="${frameUrl('thumb/' + it.id, bust)}" alt="">${it.kind === 'video' ? `<span class="badge">▶ ${dur(it.durationMs)}</span>` : ''}</div>
         <figcaption><b>${esc(it.app || it.name)}</b><span>${timeLabel(it.createdAt)} · ${it.width}×${it.height}</span>
         ${it.tags.length ? `<span class="tags">${it.tags.map((t) => '#' + esc(t)).join(' ')}</span>` : ''}</figcaption>
         <button class="trash" data-trash="${it.id}" title="Mover para o lixo da biblioteca" aria-label="Mover para o lixo">✕</button>
@@ -111,10 +116,12 @@ export function createLibrary(root, { onOpen, ask, onCombine }) {
   selbar.addEventListener('click', (e) => {
     if (e.target.closest('[data-clear]')) { selection.clear(); syncSelection(); }
     if (e.target.closest('[data-combine]')) onCombine?.(items.filter((i) => selection.has(i.id)).map((i) => i.id).slice(0, 30));
+    if (e.target.closest('[data-join]')) onJoin?.(items.filter((i) => selection.has(i.id)).map((i) => i.id).slice(0, 30));
   });
-  grid.addEventListener('dblclick', (e) => { const c = e.target.closest('.card'); if (c) onOpen(c.dataset.id); });
+  const kindOf = (id) => items.find((i) => i.id === id)?.kind;
+  grid.addEventListener('dblclick', (e) => { const c = e.target.closest('.card'); if (c) onOpen(c.dataset.id, kindOf(c.dataset.id)); });
   grid.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && selectedId) onOpen(selectedId);
+    if (e.key === 'Enter' && selectedId) onOpen(selectedId, kindOf(selectedId));
     if (e.key === 'Escape') { selection.clear(); syncSelection(); }
     if (modKey(e) && e.key.toLowerCase() === 'a') { e.preventDefault(); items.forEach((i) => selection.add(i.id)); syncSelection(); }
   });
@@ -124,7 +131,7 @@ export function createLibrary(root, { onOpen, ask, onCombine }) {
 
 /** Faixa de recentes no fundo do editor. */
 export function createTray(root, { onOpen, max = 25 }) {
-  let bust = Date.now(), lastKey = '';
+  let bust = Date.now(), lastKey = '', kinds = new Map();
   async function refresh(currentPath) {
     const items = await invoke('library_query', { query: { limit: max } });
     // Só reconstruir quando a lista ou o item atual mudam (evita piscar a cada autosave).
@@ -132,9 +139,10 @@ export function createTray(root, { onOpen, max = 25 }) {
     if (key === lastKey) return;
     lastKey = key;
     bust = Date.now();
-    root.innerHTML = items.map((it) => `<button class="tray-item${it.path === currentPath ? ' on' : ''}" data-id="${it.id}" title="${esc(it.app || it.name)} · ${timeLabel(it.createdAt)}">
+    kinds = new Map(items.map((i) => [i.id, i.kind]));
+    root.innerHTML = items.map((it) => `<button class="tray-item${it.path === currentPath ? ' on' : ''}${it.kind === 'video' ? ' video' : ''}" data-id="${it.id}" title="${esc(it.app || it.name)} · ${timeLabel(it.createdAt)}">
       <img src="${frameUrl('thumb/' + it.id, bust)}" alt=""></button>`).join('') || '<span class="muted">As capturas recentes aparecem aqui.</span>';
   }
-  root.addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) onOpen(b.dataset.id); });
+  root.addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) onOpen(b.dataset.id, kinds.get(b.dataset.id)); });
   return { refresh, setMax(n) { max = n; } };
 }

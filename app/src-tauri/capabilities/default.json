@@ -9,7 +9,10 @@
     "control",
     "print",
     "scroll-hud",
-    "scroll-test"
+    "scroll-test",
+    "rec-hud",
+    "rec-frame",
+    "video-test"
   ],
   "permissions": [
     "core:default",

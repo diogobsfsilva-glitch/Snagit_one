@@ -65,6 +65,8 @@
       bmp.close();
       help.innerHTML = info.mode === 'window'
         ? 'Clique numa <b>janela</b> · <b>Esc</b> cancela · <b>F</b> ecrã inteiro'
+        : info.mode === 'video'
+        ? '<b>Vídeo:</b> selecione a área a gravar (ou clique numa janela) · depois escolha o som e carregue em Gravar · <b>Esc</b> cancela'
         : info.mode === 'scrolling'
         ? '<b>Rolagem:</b> selecione a área que rola (ou clique numa janela) · a app rola sozinha até ao fim · <b>Esc</b> cancela'
         : 'Arraste para selecionar · clique = janela · <b>Ctrl/⌘</b> 16:9 · <b>Shift</b> 4:3 · <b>Enter</b> confirma · <b>setas</b> 1 px · <b>M</b> lupa · <b>F</b> ecrã · <b>Esc</b>';

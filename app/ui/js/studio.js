@@ -4,6 +4,7 @@ import { createEditor } from './editor.js';
 import { createLibrary, createTray } from './library.js';
 import { openSettings } from './settings.js';
 import { createCombine } from './combine.js';
+import { createVideoView } from './video.js';
 
 const $ = (s) => document.querySelector(s);
 const FORMATS = [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP'], ['pdf', 'PDF'], ['tiff', 'TIFF'], ['bmp', 'BMP'], ['gif', 'GIF']];
@@ -28,6 +29,7 @@ function setView(v) {
   document.body.dataset.view = v;
   document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
   if (v === 'library') library.refresh();
+  if (v !== 'video') videoView.close();
 }
 
 const status = { left: $('#status-left'), right: $('#status-right') };
@@ -39,7 +41,14 @@ const editor = createEditor($('#editor'), {
   onSaved() { tray.refresh(currentPath); },
 });
 const combine = createCombine($('#combine'), { toast: (m, k) => toast(m, k) });
-const library = createLibrary($('#library'), { onOpen: openItem, ask, onCombine: (ids) => combine.open(ids) });
+const videoView = createVideoView($('#video'), { toast: (m, k) => toast(m, k), openById: (id) => openItem(id, 'video') });
+const library = createLibrary($('#library'), {
+  onOpen: openItem, ask, onCombine: (ids) => combine.open(ids),
+  onJoin: async (ids) => {
+    toast('A juntar ' + ids.length + ' vídeos…');
+    try { openItem(await invoke('video_join', { ids }), 'video'); toast('Vídeos juntos num vídeo novo'); } catch (e) { toast('Não foi possível juntar: ' + e, 'err'); }
+  },
+});
 const tray = createTray($('#tray'), { onOpen: openItem });
 
 async function openDoc(docView, { quiet = false } = {}) {
@@ -53,7 +62,15 @@ async function openDoc(docView, { quiet = false } = {}) {
   if (!quiet) status.left.textContent = docView.meta.source?.app ? `Origem: ${docView.meta.source.app}` : '';
 }
 
-async function openItem(id) {
+async function openItem(id, kind) {
+  if (kind === 'video') {
+    const it = (await invoke('library_query', { query: { limit: 1000 } })).find((i) => i.id === id);
+    if (!it) return toast('Vídeo não encontrado na biblioteca', 'err');
+    setView('video');
+    $('#doc-name').textContent = it.name;
+    videoView.open(it);
+    return;
+  }
   try { await openDoc(await invoke('doc_open', { id })); } catch (e) { toast('Não foi possível abrir: ' + e, 'err'); }
 }
 
@@ -222,6 +239,8 @@ listen('studio:open', async ({ payload }) => {
   status.left.textContent = `Captura ${t.image[0]}×${t.image[1]} · seleção visível em ${t.overlayVisibleMs} ms · Estúdio em ${t.studioVisibleMs} ms${t.cursorCaptured ? ' · cursor editável' : ''}`;
   if (payload.selftest) setTimeout(() => invoke('selftest_next'), 300);
 });
+listen('studio:video', ({ payload }) => { openItem(payload.id, 'video'); if (payload.frames) status.left.textContent = `Vídeo gravado: ${Math.round(payload.durationMs / 100) / 10} s · ${payload.frames} fotogramas${payload.hasAudio ? ' · com som' : ''}`; });
+listen('capture:cancelled', () => toast('Captura cancelada'));
 listen('library:changed', () => { if (view === 'library') library.refresh(); tray.refresh(currentPath); });
 listen('library:error', ({ payload }) => toast('Erro na biblioteca: ' + payload, 'err'));
 listen('capture:done', ({ payload }) => { if (payload.copied) toast('Captura copiada para a área de transferência'); });

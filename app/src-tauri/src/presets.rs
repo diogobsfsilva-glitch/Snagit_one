@@ -14,6 +14,8 @@ pub enum Mode {
     AllScreens,
     /// Região com rolagem automática (SCR-01).
     Scrolling,
+    /// Gravação de vídeo da região (VID-01).
+    Video,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -66,6 +68,11 @@ pub struct Settings {
     /// Programas para «Abrir com» (OUT-03).
     #[serde(default)]
     pub programs: Vec<Program>,
+    /// Fontes de áudio da última gravação de vídeo (VID-02).
+    #[serde(default = "yes")]
+    pub video_mic: bool,
+    #[serde(default)]
+    pub video_system: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -83,6 +90,8 @@ impl Default for Settings {
             show_capture_bar: true,
             auto_ocr: true,
             programs: Vec::new(),
+            video_mic: true,
+            video_system: false,
         }
     }
 }
@@ -105,6 +114,7 @@ pub fn default_presets() -> Vec<Preset> {
         p("ecra", "Ecrã inteiro", Mode::Fullscreen, Some("CommandOrControl+Shift+9"), false, true),
         p("rapida", "Região → área de transferência", Mode::Region, Some("CommandOrControl+Shift+8"), true, false),
         p("rolagem", "Rolagem (página longa)", Mode::Scrolling, Some("CommandOrControl+Shift+7"), false, true),
+        p("video", "Vídeo (região)", Mode::Video, Some("CommandOrControl+Shift+6"), false, true),
         p("todos", "Todos os ecrãs", Mode::AllScreens, None, false, true),
     ]
 }

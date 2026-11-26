@@ -182,3 +182,23 @@ dialog textarea.ocr { width: 100%; min-height: 220px; font: 13px/1.45 ui-monospa
 .combine-order img { width: 44px; height: 30px; object-fit: cover; border-radius: 4px; }
 .combine-order span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
 .combine-order button { padding: 2px 7px; }
+
+/* M5: vídeo */
+.view-video { display: none; }
+body[data-view="video"] .view-video { display: flex; }
+body[data-view="video"] .view-editor, body[data-view="video"] .view-library { display: none; }
+body[data-view="video"] .doc-only:not(#doc-name):not(.tray) { display: none !important; }
+.view-video { flex-direction: column; outline: none; }
+.vid-stage { flex: 1; min-height: 0; display: grid; place-items: center; background: #0b100f; }
+.vid-stage video { max-width: 100%; max-height: 100%; background: #000; }
+.vid-bar { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: var(--panel); border-top: 1px solid var(--line); }
+.vid-time { font: 12px ui-monospace, Consolas, monospace; color: var(--muted); min-width: 150px; }
+.vid-track { position: relative; flex: 1; height: 24px; display: flex; align-items: center; }
+.vid-track .vid-pos { width: 100%; position: relative; z-index: 1; background: transparent; }
+.vid-sel { position: absolute; top: 4px; bottom: 4px; background: #14b8a655; border: 1px solid var(--accent); border-radius: 4px; display: none; }
+.vid-actions { display: flex; flex-wrap: wrap; gap: 6px 16px; padding: 8px 14px 12px; background: var(--panel); }
+.vid-group { display: inline-flex; align-items: center; gap: 6px; }
+.vid-group b { color: var(--muted); font-weight: 600; margin-right: 2px; }
+.card .thumb { position: relative; }
+.card .badge { position: absolute; right: 6px; bottom: 6px; background: #000b; color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 6px; }
+.tray-item.video { outline: 2px solid #e5484d55; }
