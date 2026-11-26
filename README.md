@@ -8,14 +8,16 @@ instalada no PC (versão 27.0.1.13273, Windows x64). Ainda não há código da a
 |---|---|
 | [docs/01-relatorio-funcionalidades.md](docs/01-relatorio-funcionalidades.md) | Relatório por funcionalidade: observado / inferido / por saber, com Evidence IDs |
 | [docs/02-formatos-de-ficheiro.md](docs/02-formatos-de-ficheiro.md) | Formatos que a app original lê e grava |
-| [docs/03-especificacao-funcional.md](docs/03-especificacao-funcional.md) | Especificação funcional da app nova (nome de trabalho: **Recorte**) |
+| [docs/03-especificacao-funcional.md](docs/03-especificacao-funcional.md) | Especificação funcional da app nova (nome de trabalho: **Recorte**), para **Windows e macOS** |
+| [docs/04-observacao-runtime.md](docs/04-observacao-runtime.md) | Observação em execução (autorizada): UX, ficheiros gravados, vídeo, efeitos, presets |
 | [docs/evidence-index.json](docs/evidence-index.json) | Índice das evidências REA (ID, operação, artefacto, SHA-256) |
 
 ## Metodologia
 
-* **Só análise estática.** A app original **não foi executada**. O pedido trazia a linha
-  «podes [não podes] lançar a app» com as duas opções; na dúvida, ficou a opção restritiva.
-  Tudo o que depende do comportamento em execução está marcado como *por saber*.
+* **Primeiro, análise estática** (docs 01–02). Depois, com autorização explícita, **observação em
+  execução** (doc 04): interação pela UI, comparação antes/depois de ficheiros e registo, leitura de
+  janelas (Win32/UI Automation), processos, pipes e ligações de rede. Nenhum código foi instrumentado nem
+  descompilado.
 * Ferramentas:
   * **REA** (`rea-agents`), para inventário do diretório, classificação PE/CLI, importações e exportações
     nativas, metadados .NET (nomes de tipos e namespaces) e inventário ZIP. Cada conclusão cita o

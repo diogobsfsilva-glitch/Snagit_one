@@ -17,7 +17,10 @@ Resumo:
 | `packageinfo.json` | JSON | metadados de uma categoria de carimbos | Observado [L05] |
 | `Cursor/*.json` | JSON | *hotspot* de cursor vetorial | Observado [L06] |
 | `.snagitstamps` | desconhecido (provavelmente ZIP) | pacote de carimbos | Só nome [L12, L13] |
-| `.snagpresets`, `Presets{n}.xml`, `.snagprof` | XML (inferido) | presets de captura | Só nomes [L13] |
+| `Presets{n}.xml` | XML UTF-16 (`XmlSerializer`) | presets de captura | **Observado em runtime** [RT07] |
+| `.snagpresets`, `.snagprof` | desconhecido | exportação/importação de presets | Só nomes [L13] |
+| `GifExportOptions.xml` | XML UTF-8 | perfis de exportação GIF | Observado [RT08] |
+| `.mp4` (gravação) | MP4 (`mp42`), H.264 High@4.0 VFR + AAC 44,1 kHz | vídeo | Observado [RT08] |
 | `.snagarchive` | desconhecido | arquivo/restauro da biblioteca | Só nome [L13] |
 | `.snagtz` | desconhecido | pacote de temas (inferido) | Só nome [L13] |
 | `AppSettings.json`, `features.json`, `ProgramOutputs.xml`, `*OutputSettings*.xml` | JSON/XML | definições | Observado [L10, L14] |
@@ -132,7 +135,19 @@ Ordem de desenho: a ordem do array (inferido; existe ainda `ObjectPriority`).
 
 **Por saber:** objetos `Pen`, `Fill` e `Cursor` (só vistos em temas), anotações de vídeo, `Effects`.
 
+### 1.5b Complementos observados em runtime (RT04–RT06)
+* PNG guardados **sem compressão** no ZIP (método 0); JSON com Deflate. `thumbnail.png` tem o tamanho real.
+* `DPI` reflete a escala do monitor (120 a 125%). Campo `CursorPosition: "x,y"` (ecrã virtual).
+* `SimplifySettings` com `ActiveColorPaletteName`, `LockAllObjects` e `Opacity`;
+  `SmartRedactProperties.RedactionTypesEnabled[]`.
+* **Efeitos aplicados**: sem lista `Effects`; o fundo `{GUID}.png` já inclui o efeito e o original fica em
+  `{GUID}.backup.png` + `{GUID}.backup.json` (página sem objetos).
+* `metadata.json` real inclui `AppCompany/AppName/AppVersion` da app em primeiro plano, `CaptureId`,
+  `LanguageCode`, `OperatingSystemVersion` e `WindowName` (título completo da janela).
+* Biblioteca: pasta oculta `.metadata\app\<NomeDaApp>.png` com o ícone de cada aplicação de origem.
+
 ### 1.6 Notas para um leitor (importação) na app nova
+* Preferir `{GUID}.backup.*`, quando existe, como «original», e tratar o fundo atual como «com efeitos».
 * Tolerar tipos numéricos flexíveis (`1` vs `1.0`; `IsLocked` inteiro ou bool nos modelos).
 * Ignorar `StampFile`; usar sempre o `Image` embebido.
 * Converter o RTF para o modelo de texto próprio (subconjunto: fonte, tamanho, cor, B/I/U/S, alinhamento).

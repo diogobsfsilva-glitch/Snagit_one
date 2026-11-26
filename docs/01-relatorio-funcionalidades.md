@@ -1,7 +1,9 @@
 # 01 — Relatório por funcionalidade
 
 Alvo: instalação em `C:\Program Files\TechSmith\Snagit` (3 360 entradas, cerca de 1 GB), versão de produto
-**27.0.1.13273**, Windows 11 x64. Análise **só estática**; a app não foi executada.
+**27.0.1.13273**, Windows 11 x64. Este documento resulta da análise **estática**. A observação em execução,
+feita depois com autorização, está em [`04-observacao-runtime.md`](04-observacao-runtime.md) (IDs `RT01…RT14`).
+As secções abaixo indicam com **→ RT** onde a observação em runtime confirmou ou corrigiu uma inferência.
 
 Convenções em cada funcionalidade:
 
@@ -250,8 +252,9 @@ privados e irrelevantes para o comportamento).
 * «Efeitos rápidos» (`QuickEffectGalleryItemVm`) [R-EDNET]. Efeitos aplicáveis já na captura (`EditEffectsViewModel` no perfil) [R-CAPNET].
 
 **Inferido**
-* Os efeitos são guardados como lista parametrizada não destrutiva e aplicados na exportação ou na
-  renderização. Podem ser predefinidos num perfil de captura.
+* ~~Os efeitos são guardados como lista parametrizada não destrutiva~~ **→ RT06 refuta**: os efeitos são
+  aplicados aos píxeis do fundo, e o original fica em `{GUID}.backup.png/.json` dentro do `.snagx`. Podem
+  ser predefinidos num perfil de captura (confirmado em RT02/RT07).
 * O realce (*highlight*) e a pixelização correm na GPU.
 
 **Por saber**
@@ -296,7 +299,8 @@ privados e irrelevantes para o comportamento).
   OCR) e propõe ocultá-las com o tipo de desfocagem escolhido.
 
 **Por saber**
-* Lista de categorias e regras de deteção de texto sensível.
+* ~~Lista de categorias~~ **→ RT05**: PostalAddress, PhoneNumber, WebUrl, IPAddress, Email,
+  SocialSecurityNumber, CreditCardNumber, Date, Face e Other. Continuam por saber as regras exatas de deteção.
 
 ---
 
@@ -407,7 +411,8 @@ privados e irrelevantes para o comportamento).
   ser importado de versões antigas (`.snagprof`).
 
 **Por saber**
-* Esquema XML dos presets (nenhum ficheiro de preset presente nesta máquina).
+* ~~Esquema XML dos presets~~ **→ RT07**: `Presets9.xml` (UTF-16, `XmlSerializer`) com 8 presets por omissão.
+  Continua por saber o formato `.snagpresets` exportado.
 
 ---
 
@@ -475,4 +480,4 @@ gravar caminhos absolutos nos documentos.
 | 13 | Partilha | Respondida a nível de modelo; contratos por saber |
 | 14 | Presets | Parcial (sem ficheiro de exemplo) |
 | 15–16 | Recursos e exportação | Respondida |
-| — | Comportamento em execução (tempos, UX, erros) | **Não respondida**: a app não foi lançada |
+| — | Comportamento em execução (UX, ficheiros, vídeo, efeitos, presets) | **Respondida em grande parte** em `04-observacao-runtime.md`; pendentes em RT13 |

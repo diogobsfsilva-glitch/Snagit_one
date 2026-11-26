@@ -1,13 +1,56 @@
 # 03 — Especificação funcional da app nova
 
 **Nome de trabalho:** *Recorte* (provisório; a validar em termos de marca antes de publicar).
-**Plataforma inicial:** Windows 10 22H2+ / Windows 11, x64. macOS fica fora da v1.
+**Plataformas (obrigatórias desde a v1):** Windows 10 22H2+ / Windows 11 (x64 e ARM64) e
+**macOS 13 Ventura+** (Apple Silicon e Intel, *universal binary*). Instalação nativa em ambos (ver §0).
 **Princípio:** reproduzir o *comportamento útil* descrito em `01-relatorio-funcionalidades.md`, com
 identidade, textos, ícones, recursos gráficos, formatos e nomes próprios.
 
 Cada requisito tem ID, prioridade (**MVP** = primeira versão utilizável; **v1** = versão completa;
 **v2** = posterior) e a origem no relatório (§). As decisões de desenho que não vêm da análise estão
 marcadas com **[decisão]**.
+
+---
+
+## 0. Plataformas, instalação e arquitetura multiplataforma
+
+A original é só Windows (MFC + WPF), mas o seu formato de documento já é partilhado com uma versão macOS
+(`ExportedFromPlatform: "win" | "mac"`, `02` §1.4). A app nova tem de correr nos dois sistemas a partir de um
+**núcleo comum**, com **adaptadores por plataforma** só onde o sistema operativo obriga.
+
+| ID | Requisito | Prio. |
+|---|---|---|
+| PLT-01 | Um único código-fonte para UI, editor, modelo de documento, biblioteca, exportação e partilha; o código específico de cada SO fica isolado em módulos `platform/windows` e `platform/macos`, atrás de interfaces (captura, gravação, atalhos globais, OCR, área de transferência, bandeja/menu, notificações, integração com o sistema de ficheiros). | MVP |
+| PLT-02 | **Instaladores**: Windows em MSIX e/ou MSI assinado (Authenticode); macOS em `.dmg` com a app assinada (Developer ID), **notarizada** pela Apple, *hardened runtime* e *universal binary*. Atualização automática opcional e assinada nos dois. | MVP |
+| PLT-03 | **Permissões macOS**: pedir e explicar *Screen Recording* (obrigatória para capturar), *Accessibility* (deteção de elementos, rolagem automática e atalhos), *Microphone* e *Camera* (vídeo); fluxo de *onboarding* que deteta permissões em falta e abre as Preferências do Sistema na secção certa. | MVP |
+| PLT-04 | Convenções de cada SO: no Windows, ícone na bandeja e atalho por omissão `Print Screen`; no macOS, ícone na barra de menus e atalhos com ⌘⇧ sem colidir com os do sistema (⌘⇧3/4/5). Menus, atalhos de edição (⌘ vs Ctrl) e diálogos nativos de ficheiro. | MVP |
+| PLT-05 | Escala: Per-Monitor DPI V2 no Windows; ecrãs Retina (*backing scale factor* 2×) no macOS; a captura guarda sempre píxeis físicos e o DPI/escala real (lição de RT03/RT05). | MVP |
+| PLT-06 | O formato `.rcx` (§11) é idêntico nas duas plataformas, sem caminhos absolutos nem dados específicos do SO. | MVP |
+| PLT-07 | Biblioteca com índice SQLite próprio (LIB-02) para funcionar igual nos dois sistemas (a original depende do Windows Search). Integração opcional: Spotlight (importador `mdimporter`) no macOS e *property handler* no Windows. | v2 |
+
+**Correspondência de APIs por plataforma [decisão]:**
+
+| Capacidade | Windows | macOS |
+|---|---|---|
+| Captura de ecrã/janela | Windows.Graphics.Capture + DXGI Desktop Duplication (recurso: GDI) | **ScreenCaptureKit** (`SCScreenshotManager`, `SCStream`) |
+| Excluir as janelas da própria app da captura | `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` | `NSWindow.sharingType = .none` + `SCContentFilter` a excluir as janelas da app |
+| Janela/elemento sob o cursor | `WindowFromPoint` + UI Automation | `CGWindowListCopyWindowInfo` + Accessibility API (`AXUIElement`) |
+| Rolagem automática | UIA `ScrollPattern` / `WM_MOUSEWHEEL` | `AXUIElement` (scroll) / `CGEvent` de roda |
+| Atalhos globais | `RegisterHotKey` | `RegisterEventHotKey` (Carbon) ou `CGEventTap` |
+| Gravação de vídeo | Media Foundation (H.264/AAC), WASAPI (+ *loopback*) | AVFoundation (`AVAssetWriter`, VideoToolbox), ScreenCaptureKit (áudio do sistema) |
+| Câmara | Media Foundation | AVCaptureSession |
+| OCR | `Windows.Media.Ocr` | Vision (`VNRecognizeTextRequest`) |
+| Deteção de rostos (ocultação) | OpenCV/ONNX (comum) | Vision (`VNDetectFaceRectanglesRequest`) ou o mesmo modelo comum |
+| HDR | captura FP16 + *tone mapping* | `SCStreamConfiguration` com espaço de cor estendido + *tone mapping* |
+| Impressora virtual | controlador de impressão | **PDF Services** (`~/Library/PDF Services`) no diálogo de impressão |
+| Credenciais de *plugins* | Credential Manager | Keychain |
+
+**Pilha recomendada [decisão, a validar com um protótipo]:** núcleo em **Rust** (captura, codificação,
+imagem, índice SQLite, formato `.rcx`) com UI em **Tauri 2** (WebView2 no Windows, WKWebView no macOS) e um
+editor de tela em Canvas2D/WebGL. Os adaptadores nativos ficam em Rust (crates `windows` e
+`objc2`/ScreenCaptureKit). Alternativas viáveis: .NET 8 + **Avalonia** + SkiaSharp (mais próxima da
+experiência WPF) ou **Qt 6** (C++). O protótipo tem de validar a latência de captura e a fluidez do editor
+nos dois sistemas antes da escolha final.
 
 ---
 
@@ -20,10 +63,9 @@ marcadas com **[decisão]**.
 | ARC-03 | Instância única por utilizador; uma segunda invocação passa os argumentos à instância ativa. | MVP | §1 |
 | ARC-04 | Arquitetura de *plugins* para destinos de partilha, com ID estável (GUID) por *plugin* e definições por instância. | v1 | §13 |
 
-Tecnologia sugerida **[decisão, não vinculativa]**: .NET 8 + WinUI 3 ou WPF; captura via
-`Windows.Graphics.Capture` + DXGI; renderização Direct2D/Win2D; OCR `Windows.Media.Ocr`; OpenCV para
-visão computacional; Media Foundation para MP4. Fica tudo num único processo de UI moderno, sem a
-divisão MFC/WPF da original.
+Tecnologia: ver §0 (pilha multiplataforma). Observado em runtime (RT01): a original pré-arranca o editor
+oculto para abrir a captura depressa. A app nova deve ter a mesma latência percebida, mantendo o Estúdio
+carregado em segundo plano ou num único processo.
 
 ---
 
@@ -31,7 +73,8 @@ divisão MFC/WPF da original.
 
 | ID | Requisito | Prio. | Origem |
 |---|---|---|---|
-| CAP-01 | **Região**: congela o ecrã, mostra lupa e coordenadas e permite arrastar um retângulo; teclas de setas para ajuste fino ao píxel. | MVP | §2 |
+| CAP-01 | **Região**: congela e escurece o ecrã, mostra mira, lupa com dimensões em píxeis físicos e realce automático da janela ou monitor sob o cursor. Teclado: setas (1 px), Espaço/Enter (iniciar/terminar), Esc (cancelar), F (ecrã inteiro), M (lupa), proporções fixas 16:9/4:3 e ajuda contextual. As teclas são próprias e podem ser redefinidas. | MVP | §2, RT03 |
+| CAP-01b | **Tutorial de primeira utilização** por modo de captura, que se pode dispensar. | v1 | RT03 |
 | CAP-02 | **Janela/elemento**: realça a janela ou o controlo sob o cursor (hierarquia de janelas + UI Automation); clique captura. | MVP | §2 |
 | CAP-03 | **Ecrã inteiro / monitor / todos os monitores**, com DPI correto por monitor (Per-Monitor V2). | MVP | §2 |
 | CAP-04 | **Cursor** opcional na captura (bitmap do cursor atual, incluindo cursores personalizados). | MVP | §2 |
@@ -40,7 +83,8 @@ divisão MFC/WPF da original.
 | CAP-07 | **HDR**: em monitores HDR, captura em FP16 e aplica *tone mapping* para SDR (sRGB). | v1 | §2 |
 | CAP-08 | **Atalhos globais** configuráveis por preset (`RegisterHotKey`); deteção de conflitos. | MVP | §2, §14 |
 | CAP-09 | **Área de transferência**: a captura pode ir só para a área de transferência; importar a imagem da área de transferência como captura. | MVP | §2 |
-| CAP-10 | **Restrições**: respeitar janelas protegidas (`WDA_EXCLUDEFROMCAPTURE`) e avisar quando o conteúdo sai preto. | v1 | §2 |
+| CAP-10 | **Restrições**: respeitar janelas protegidas por outras apps e avisar quando o conteúdo sai preto. | v1 | §2 |
+| CAP-10b | **As janelas de controlo da própria app (HUD, barras, pré-visualizações) nunca aparecem nas capturas nem nas gravações** (exclusão de captura em cada SO, ver §0). | MVP | RT09 |
 | CAP-11 | Metadados automáticos: data, app e título da janela, URL se for um navegador (via UI Automation) **[decisão: opcional e com opção de desligar, por privacidade]**. | v1 | §12 |
 
 ### 2.1 Captura com deslocamento e panorâmica
@@ -49,8 +93,9 @@ divisão MFC/WPF da original.
 |---|---|---|---|
 | SCR-01 | **Scrolling automático**: o utilizador escolhe uma janela/área com *scroll*; a app desloca-a (UI Automation `ScrollPattern`, com recurso a `WM_MOUSEWHEEL`), captura fotogramas e junta-os. | v1 | §3 |
 | SCR-02 | **Junção**: estimar a translação vertical/horizontal entre fotogramas por correlação de fase (FFT); ignorar zonas fixas (cabeçalhos/rodapés detetados como linhas iguais entre fotogramas); compor numa imagem final. | v1 | §3 |
-| SCR-03 | **Panorâmica manual**: o utilizador desloca o conteúdo à mão; HUD com pré-visualização ao vivo da imagem composta e botões Parar/Cancelar. | v2 | §3 |
-| SCR-04 | Fotogramas intermédios guardados em disco temporário para limitar a memória; erro explícito quando não há sobreposição suficiente. | v1 | §3 |
+| SCR-03 | **Panorâmica manual**: o utilizador desloca o conteúdo à mão; HUD com pré-visualização ao vivo da imagem composta e botões Parar/Cancelar. | v2 | §3, RT10 |
+| SCR-04 | Fotogramas intermédios guardados em disco temporário para limitar a memória. | v1 | §3 |
+| SCR-05 | **Validação em tempo real** da sobreposição: se a rolagem for demasiado rápida (sobreposição abaixo do limiar), o HUD avisa logo («mais devagar») e descarta o fotograma, em vez de produzir uma imagem incoerente e avisar só no fim (o que a original faz, RT10). | v1 | RT10 |
 
 ---
 
@@ -58,7 +103,7 @@ divisão MFC/WPF da original.
 
 | ID | Requisito | Prio. | Origem |
 |---|---|---|---|
-| VID-01 | Gravar região/janela/ecrã para **MP4 (H.264 + AAC)**, a 30 fps por omissão **[decisão]**. | v1 | §4 |
+| VID-01 | Gravar região/janela/ecrã para **MP4 (H.264 High + AAC)**, com **frame rate variável** e teto de 30 fps (só se codificam fotogramas com alterações) e dimensões arredondadas a par. Painel «pronto para gravar» com resumo das fontes, contagem decrescente 3-2-1 e atalho global para parar. Sem pista de áudio quando todas as fontes de áudio estão desligadas **[decisão: a original grava uma pista silenciosa]**. | v1 | §4, RT08 |
 | VID-02 | Fontes de áudio: microfone e/ou áudio do sistema (WASAPI loopback), cada uma com *mute* e medidor de nível. | v1 | §4 |
 | VID-03 | **Webcam** em picture-in-picture (forma retangular/circular, posição e tamanho ajustáveis); alternar ecrã↔câmara. | v2 | §4 |
 | VID-04 | HUD: contagem decrescente, pausa/retomar, parar, duração, aviso de microfone sem som. | v1 | §4 |
@@ -86,7 +131,8 @@ divisão MFC/WPF da original.
 | ID | Requisito | Prio. | Origem |
 |---|---|---|---|
 | DOC-01 | Documento = 1..N páginas; cada página tem **tela** (tamanho, cor/gradiente, cantos arredondados), **imagem de fundo** opcional e **lista ordenada de objetos vetoriais** editáveis. | MVP | §6 |
-| DOC-02 | Edição **não destrutiva**: os objetos e efeitos só se «achatam» ao exportar ou com o comando explícito «Fundir no fundo». | MVP | §6, §7 |
+| DOC-02 | Edição **não destrutiva**: os objetos **e os efeitos** só se «achatam» ao exportar ou com o comando explícito «Fundir no fundo». **[decisão: melhor que a original, que aplica os efeitos aos píxeis e guarda só uma cópia `.backup` do original (RT06)]** | MVP | §6, §7, RT06 |
+| DOC-02b | **Autosave**: cada captura é gravada de imediato na biblioteca com nome `AAAA-MM-DD_hh-mm-ss` e as edições gravam-se automaticamente; «Exportar…» é um comando separado. | MVP | RT04 |
 | DOC-03 | Gestão de cor: guardar o perfil ICC da origem; trabalhar em sRGB. | v1 | `02` §1.4 |
 | DOC-04 | A tela expande-se automaticamente quando um objeto sai da imagem (opção). | v1 | `02` §1.4 |
 | DOC-05 | Desfazer/refazer ilimitado por documento (padrão *command*), incluindo operações raster. | MVP | §6 |
@@ -164,7 +210,7 @@ Os efeitos podem ser predefinidos num preset de captura (aplicados ao capturar).
 
 | ID | Requisito | Prio. | Origem |
 |---|---|---|---|
-| RED-01 | Detetar e propor ocultar: rostos (detetor de rostos de código aberto), endereços de email, números de telefone, IBAN/cartões, URLs (via OCR + expressões regulares). | v2 | §9 |
+| RED-01 | Detetar e propor ocultar: rostos, endereços postais, telefones, URLs, endereços IP, emails, números de identificação (NIF/segurança social), cartões/IBAN e datas (via OCR + expressões regulares adaptadas a PT/UE), mais «outro» manual. | v2 | §9, RT05 |
 | RED-02 | Cada deteção vira um objeto `Desfocar` editável; ligar/desligar por categoria. | v2 | §9 |
 
 ### 5.8 OCR
@@ -213,9 +259,9 @@ Os efeitos podem ser predefinidos num preset de captura (aplicados ao capturar).
 | OUT-04 | **Email** (cria a mensagem no cliente padrão com o anexo). | v1 | §13 |
 | OUT-05 | **Abrir com programa** configurável (lista de programas do utilizador). | v1 | §13 |
 | OUT-06 | **FTP/SFTP**. | v2 | §13 |
-| OUT-07 | *Plugins* de nuvem (OneDrive, Google Drive, Dropbox, Slack, Teams, …) com OAuth 2.0 PKCE no navegador do sistema e tokens no Credential Manager do Windows. | v2 | §13 |
+| OUT-07 | *Plugins* de nuvem (OneDrive, Google Drive, Dropbox, Slack, Teams, …) com OAuth 2.0 PKCE no navegador do sistema e tokens no Credential Manager (Windows) ou na Keychain (macOS). | v2 | §13 |
 | OUT-08 | **Histórico de partilhas** (o quê, para onde, quando, link). | v2 | §13 |
-| OUT-09 | **Impressora virtual** que «imprime» documentos para a biblioteca como imagem/PDF. | v2 | §13 |
+| OUT-09 | **Impressora virtual** que «imprime» documentos para a biblioteca como imagem/PDF (Windows: controlador de impressão; macOS: entrada em PDF Services no diálogo de impressão). | v2 | §13 |
 | OUT-10 | **Importar** `.snagx` (leitor clean-room do esquema em `02` §1) para facilitar a migração **[decisão]**. | v2 | `02` |
 
 ---
@@ -235,8 +281,9 @@ Os efeitos podem ser predefinidos num preset de captura (aplicados ao capturar).
 | ID | Requisito |
 |---|---|
 | NF-01 | Do atalho até à seleção visível: < 150 ms; da captura até ao Estúdio: < 500 ms (1080p) **[decisão]**. |
-| NF-02 | Per-Monitor DPI V2; configurações mistas de DPI e de HDR/SDR. |
-| NF-03 | **Privacidade por omissão**: sem telemetria nem pedidos de rede sem consentimento explícito; os metadados de captura (URL/título) podem ser desligados. |
+| NF-02 | Per-Monitor DPI V2 (Windows) e Retina (macOS); configurações mistas de DPI e de HDR/SDR; vários monitores com coordenadas negativas. |
+| NF-09 | Paridade funcional Windows/macOS: cada requisito MVP/v1 é aceite só quando passa nos dois sistemas (CI com *runners* Windows e macOS; testes de captura com ecrã virtual onde possível). |
+| NF-03 | **Privacidade por omissão**: sem telemetria nem pedidos de rede sem consentimento explícito (a original liga-se a um servidor de telemetria logo no arranque, RT01); os metadados de captura (URL/título da janela) podem ser desligados; câmara e microfone **desligados** por omissão no vídeo (na original vêm ligados, RT02). |
 | NF-04 | Os documentos **nunca** guardam caminhos absolutos da máquina (lição de §17). |
 | NF-05 | Acessibilidade: navegação completa por teclado nas ferramentas e na biblioteca; nomes UIA em todos os controlos. |
 | NF-06 | Localização: pt-PT e en-US na v1 (recursos externos, chaves estáveis). |
@@ -282,15 +329,19 @@ ISO-8601 com fuso, esquema versionado e documentado (JSON Schema no repositório
 
 ## 12. Roteiro sugerido
 
-1. **MVP**: Agente + Estúdio; CAP-01/02/03/04/08/09; DOC-01/02/05; TL-01/02/03/04/06/07/09/11; RS-01;
-   ST-01; FX-01/02; LIB-01/02/06; OUT-01/02; PRE-01/03.
+0. **Protótipo técnico (antes do MVP)**: captura de região e janela + exclusão do HUD + atalho global +
+   tela de edição mínima, **em Windows e macOS**, para escolher a pilha (§0).
+1. **MVP** (Windows + macOS): PLT-01…06; Agente + Estúdio; CAP-01/02/03/04/08/09/10b; DOC-01/02/02b/05;
+   TL-01/02/03/04/06/07/09/11; RS-01; ST-01; FX-01/02; LIB-01/02/06; OUT-01/02; PRE-01/03.
 2. **v1**: vídeo base (VID-01/02/04/08), scrolling (SCR-01/02/04), OCR (OCR-01/03), restantes
    ferramentas, temas, efeitos v1, combinar, biblioteca completa e partilhas locais.
 3. **v2**: inteligência (mover inteligente, simplificar, ocultação inteligente), passos, webcam e desenho
    no ecrã, modelos, *plugins* de nuvem, impressora virtual, importação `.snagx`.
 
-## 13. Pontos em aberto (a validar com observação em execução, se autorizada)
+## 13. Pontos em aberto
 
-* Tempos e UX reais da seleção (lupa, deteção de elementos), da junção em scrolling e das mensagens de erro.
-* Parâmetros de vídeo (fps, bitrate) e comportamento HDR.
-* Esquema dos efeitos (`Effects`) e dos presets, se a importação dos mesmos for desejada.
+A observação em execução (`04-observacao-runtime.md`) já respondeu à UX da seleção, ao vídeo, ao
+armazenamento dos efeitos e ao esquema dos presets. Continuam em aberto:
+* Comportamento HDR, menus em cascata, áreas múltiplas e mão livre da original (não testados).
+* Rolagem automática bem-sucedida num controlo compatível.
+* Validação da pilha multiplataforma (protótipo técnico do roteiro, passo 0).
