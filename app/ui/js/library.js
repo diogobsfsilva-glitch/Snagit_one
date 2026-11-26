@@ -1,5 +1,6 @@
 // Vista da biblioteca (LIB-01…05) e faixa de recentes (LIB-06).
 import { invoke, frameUrl, modKey } from './api.js';
+import { t, lang } from './i18n.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -7,23 +8,23 @@ function dayLabel(iso) {
   const d = new Date(iso), today = new Date();
   const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
   const diff = Math.round((day(today) - day(d)) / 86400000);
-  if (diff === 0) return 'Hoje';
-  if (diff === 1) return 'Ontem';
-  return d.toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long', year: d.getFullYear() !== today.getFullYear() ? 'numeric' : undefined });
+  if (diff === 0) return t('library.today');
+  if (diff === 1) return t('library.yesterday');
+  return d.toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long', year: d.getFullYear() !== today.getFullYear() ? 'numeric' : undefined });
 }
 const dur = (ms) => { const s = Math.round((ms || 0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
-const timeLabel = (iso) => new Date(iso).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+const timeLabel = (iso) => new Date(iso).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
 
 export function createLibrary(root, { onOpen, ask, onCombine, onJoin }) {
   root.innerHTML = `
     <aside class="lib-side">
-      <input type="search" class="lib-search" placeholder="Pesquisar (nome, app, etiqueta)…" aria-label="Pesquisar">
-      <h4>Mostrar</h4><ul class="lib-filter" data-k="all"></ul>
-      <h4>Aplicações</h4><ul class="lib-filter" data-k="app"></ul>
-      <h4>Etiquetas</h4><ul class="lib-filter" data-k="tag"></ul>
+      <input type="search" class="lib-search" placeholder="${t('library.search.placeholder')}" aria-label="${t('library.search')}">
+      <h4>${t('library.show')}</h4><ul class="lib-filter" data-k="all"></ul>
+      <h4>${t('library.apps')}</h4><ul class="lib-filter" data-k="app"></ul>
+      <h4>${t('library.tags')}</h4><ul class="lib-filter" data-k="tag"></ul>
     </aside>
     <section class="lib-main">
-      <div class="lib-selbar" hidden><span data-count></span><button type="button" class="primary" data-combine>Combinar…</button><button type="button" class="primary" data-join>Juntar vídeos…</button><span class="hint" data-mixed>Imagens e vídeos não se combinam</span><button type="button" data-clear>Limpar seleção</button><span class="grow"></span><span class="hint">Ctrl/⌘+clique escolhe várias · Shift+clique escolhe um intervalo</span></div>
+      <div class="lib-selbar" hidden><span data-count></span><button type="button" class="primary" data-combine>${t('library.combine')}</button><button type="button" class="primary" data-join>${t('library.join')}</button><span class="hint" data-mixed>${t('library.mixed')}</span><button type="button" data-clear>${t('library.clearSelection')}</button><span class="grow"></span><span class="hint">${t('library.selectHint')}</span></div>
       <div class="lib-grid" tabindex="0"></div></section>`;
   const $ = (s) => root.querySelector(s);
   const grid = $('.lib-grid'), search = $('.lib-search');
@@ -35,7 +36,7 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin }) {
     for (const id of [...selection]) if (!items.some((i) => i.id === id)) selection.delete(id);
     grid.querySelectorAll('.card').forEach((c) => c.classList.toggle('on', selection.has(c.dataset.id)));
     selbar.hidden = selection.size < 2;
-    selbar.querySelector('[data-count]').textContent = `${selection.size} selecionadas`;
+    selbar.querySelector('[data-count]').textContent = t('library.selected', { n: selection.size });
     const kinds = new Set(items.filter((i) => selection.has(i.id)).map((i) => i.kind === 'video' ? 'video' : 'image'));
     selbar.querySelector('[data-combine]').hidden = !(kinds.size === 1 && kinds.has('image'));
     selbar.querySelector('[data-join]').hidden = !(kinds.size === 1 && kinds.has('video'));
@@ -55,14 +56,14 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin }) {
 
   function renderFacets(f) {
     const li = (k, v, label, n, on) => `<li><button data-k="${k}" data-v="${esc(v)}" class="${on ? 'on' : ''}">${esc(label)}<span>${n}</span></button></li>`;
-    root.querySelector('[data-k="all"]').innerHTML = li('all', '', 'Todas as capturas', f.total, !q.app && !q.tag);
+    root.querySelector('[data-k="all"]').innerHTML = li('all', '', t('library.all'), f.total, !q.app && !q.tag);
     root.querySelector('ul[data-k="app"]').innerHTML = f.apps.map(([a, n]) => li('app', a, a, n, q.app === a)).join('') || '<li class="muted">—</li>';
     root.querySelector('ul[data-k="tag"]').innerHTML = f.tags.map(([t, n]) => li('tag', t, '#' + t, n, q.tag === t)).join('') || '<li class="muted">—</li>';
   }
 
   function renderGrid() {
     if (!items.length) {
-      grid.innerHTML = `<p class="muted big">${q.text || q.app || q.tag ? 'Nada encontrado.' : 'A biblioteca está vazia. As capturas aparecem aqui automaticamente.'}</p>`;
+      grid.innerHTML = `<p class="muted big">${q.text || q.app || q.tag ? t('library.noResults') : t('library.empty')}</p>`;
       return;
     }
     let html = '', lastDay = '';
@@ -72,16 +73,16 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin }) {
       html += `<figure class="card${selection.has(it.id) ? ' on' : ''}" data-id="${it.id}" tabindex="-1" title="${esc(it.name)}">
         <div class="thumb"><img loading="lazy" src="${frameUrl('thumb/' + it.id, bust)}" alt="">${it.kind === 'video' ? `<span class="badge">▶ ${dur(it.durationMs)}</span>` : ''}</div>
         <figcaption><b>${esc(it.app || it.name)}</b><span>${timeLabel(it.createdAt)} · ${it.width}×${it.height}</span>
-        ${it.tags.length ? `<span class="tags">${it.tags.map((t) => '#' + esc(t)).join(' ')}</span>` : ''}</figcaption>
-        <button class="trash" data-trash="${it.id}" title="Mover para o lixo da biblioteca" aria-label="Mover para o lixo">✕</button>
+        ${it.tags.length ? `<span class="tags">${it.tags.map((tag) => '#' + esc(tag)).join(' ')}</span>` : ''}</figcaption>
+        <button class="trash" data-trash="${it.id}" title="${t('library.trash.title')}" aria-label="${t('library.trash')}">✕</button>
       </figure>`;
     }
     grid.innerHTML = html + '</div>';
     syncSelection();
   }
 
-  let t = 0;
-  search.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { q.text = search.value; refresh(); }, 180); });
+  let searchTimer = 0;
+  search.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { q.text = search.value; refresh(); }, 180); });
   root.querySelector('.lib-side').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-k]'); if (!b) return;
     const { k, v } = b.dataset;
@@ -94,7 +95,7 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin }) {
     const trash = e.target.closest('[data-trash]');
     if (trash) {
       e.stopPropagation();
-      if (await ask('Mover esta captura para o lixo da biblioteca?', 'Fica na pasta oculta «.lixo» da biblioteca e pode ser recuperada.')) {
+      if (await ask(t('library.trash.confirm'), t('library.trash.detail'))) {
         await invoke('library_trash', { id: trash.dataset.trash }); refresh();
       }
       return;
@@ -141,7 +142,7 @@ export function createTray(root, { onOpen, max = 25 }) {
     bust = Date.now();
     kinds = new Map(items.map((i) => [i.id, i.kind]));
     root.innerHTML = items.map((it) => `<button class="tray-item${it.path === currentPath ? ' on' : ''}${it.kind === 'video' ? ' video' : ''}" data-id="${it.id}" title="${esc(it.app || it.name)} · ${timeLabel(it.createdAt)}">
-      <img src="${frameUrl('thumb/' + it.id, bust)}" alt=""></button>`).join('') || '<span class="muted">As capturas recentes aparecem aqui.</span>';
+      <img src="${frameUrl('thumb/' + it.id, bust)}" alt=""></button>`).join('') || `<span class="muted">${t('library.tray.empty')}</span>`;
   }
   root.addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) onOpen(b.dataset.id, kinds.get(b.dataset.id)); });
   return { refresh, setMax(n) { max = n; } };

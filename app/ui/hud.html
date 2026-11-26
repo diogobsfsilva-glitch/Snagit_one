@@ -2,7 +2,7 @@
 <html lang="pt-PT">
 <head>
   <meta charset="utf-8" />
-  <title>Recorte - captura</title>
+  <title data-i18n="hud.title">Recorte - captura</title>
   <style>
     :root { --bg: #14201e; --fg: #e8f2f0; --accent: #14b8a6; --muted: #8aa39f; }
     * { box-sizing: border-box; margin: 0; }
@@ -25,14 +25,16 @@
 </head>
 <body>
   <div class="bar">
-    <div class="grip" data-tauri-drag-region title="Arrastar"></div>
+    <div class="grip" data-tauri-drag-region title="Arrastar" data-i18n-title="hud.drag"></div>
     <div id="presets"></div>
-    <button id="studio" title="Abrir o Estúdio">Estúdio</button>
-    <div class="status" id="status">pronto</div>
-    <button id="hide" title="Esconder (volta pelo menu da bandeja)" aria-label="Esconder">✕</button>
+    <button id="studio" title="Abrir o Estúdio" data-i18n="hud.studio" data-i18n-title="hud.studio.title">Estúdio</button>
+    <div class="status" id="status" data-i18n="hud.ready">pronto</div>
+    <button id="hide" title="Esconder (volta pelo menu da bandeja)" aria-label="Esconder" data-i18n-title="hud.hide.title" data-i18n-aria="hud.hide">✕</button>
   </div>
   <div id="count"></div>
-  <script>
+  <script type="module">
+    import { t, applyI18n } from './js/i18n.js';
+    applyI18n();
     const T = window.__TAURI__, invoke = T.core.invoke, listen = T.event.listen;
     const status = document.getElementById('status');
     const isMac = navigator.platform.toLowerCase().includes('mac');
@@ -54,9 +56,9 @@
 
     invoke('app_info').then((info) => {
       if (info.selftest || isControl) document.body.classList.add('test');
-      if (!info.screenPermission) status.innerHTML = '<span class="err">Sem permissão de Gravação do ecrã</span>';
+      if (!info.screenPermission) status.innerHTML = `<span class="err">${t('hud.noPermission')}</span>`;
       const busy = info.hotkeys.filter(([, ok]) => !ok).map(([n]) => n);
-      if (busy.length) status.innerHTML = `<span class="err" title="${busy.join(', ')}">Atalho ocupado</span>`;
+      if (busy.length) status.innerHTML = `<span class="err" title="${busy.join(', ')}">${t('hud.hotkeyBusy')}</span>`;
     });
     if (!isControl) loadPresets();
     listen('presets:changed', loadPresets);
@@ -64,10 +66,10 @@
       const c = document.getElementById('count');
       c.style.display = n > 0 ? 'grid' : 'none'; c.textContent = n;
     });
-    listen('capture:timings', ({ payload: t }) => {
-      status.innerHTML = `seleção <b>${t.overlayVisibleMs} ms</b> · Estúdio <b>${t.studioVisibleMs} ms</b>`;
+    listen('capture:timings', ({ payload: tm }) => {
+      status.innerHTML = t('hud.timings', { overlay: tm.overlayVisibleMs, studio: tm.studioVisibleMs });
     });
-    listen('capture:done', ({ payload }) => { status.innerHTML = payload.copied ? '<b>Copiado</b> para a área de transferência' : 'Guardado na biblioteca'; });
+    listen('capture:done', ({ payload }) => { status.innerHTML = payload.copied ? t('hud.copied') : t('hud.saved'); });
     listen('capture:error', ({ payload }) => { status.innerHTML = `<span class="err">${payload}</span>`; });
   </script>
 </body>

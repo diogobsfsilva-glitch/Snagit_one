@@ -63,6 +63,10 @@ jobs:
         shell: bash
         run: node ui/js/layout.test.mjs
 
+      - name: Traduções (pt-PT/en-US) completas e coerentes
+        shell: bash
+        run: node ui/locales/check.mjs
+
       # Assinatura (PLT-02) — só corre se os segredos existirem no repositório; sem eles, gera pacotes
       # não assinados. Segredos: ver docs/07-assinatura.md.
       - name: Importar certificado de assinatura (Windows)

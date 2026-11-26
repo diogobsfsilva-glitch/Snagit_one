@@ -15,6 +15,8 @@
 //   pen         { points:[[x,y]…], stroke, opacity }
 //   spotlight   { x,y,w,h, shape:'rounded'|'ellipse', dim }
 
+import { t } from './i18n.js';
+
 export const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
 
 export function normalizePage(p) {
@@ -155,6 +157,8 @@ export function currentTheme() {
   return [...THEMES, ...custom].find((t) => t.id === id) || THEMES[0];
 }
 export const allThemes = () => [...THEMES, ...JSON.parse(localStorage.getItem('recorte.customThemes') || '[]')];
+/** Nome a mostrar: os temas de origem traduzem-se pela chave `theme.<id>`; os importados mantêm o nome. */
+export const themeName = (th) => (THEMES.some((x) => x.id === th.id) ? t(`theme.${th.id}`) : th.name);
 export const PALETTE = currentTheme().colors;
 
 export function defaultsFor(tool, color, width) {

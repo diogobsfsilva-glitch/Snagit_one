@@ -28,6 +28,9 @@ pub struct WinRect {
     /// Título da janela (só usado se o utilizador o permitir nas definições).
     #[serde(skip)]
     pub title: String,
+    /// Identificador nativo da janela (HWND no Windows), para a UI Automation.
+    #[serde(skip)]
+    pub id: u32,
 }
 
 /// Resultado de uma captura «congelada» de um monitor, antes da seleção.
@@ -84,7 +87,20 @@ pub fn pick_monitor(cursor: Option<(f64, f64)>) -> Result<Monitor, String> {
 /// Captura o monitor inteiro e enumera as janelas visíveis desse monitor (mais acima primeiro).
 pub fn freeze_monitor(m: &Monitor) -> Result<Frozen, String> {
     let t = Instant::now();
-    let img = m.capture_image().map_err(|e| format!("capture_image: {e}"))?;
+    let mut img = m.capture_image().map_err(|e| format!("capture_image: {e}"))?;
+    // CAP-07: num monitor em modo HDR, a captura GDI sai lavada; usar FP16 com mapeamento de tons.
+    if cfg!(windows) {
+        let (cx, cy) = (m.x().unwrap_or(0) + m.width().unwrap_or(0) as i32 / 2, m.y().unwrap_or(0) + m.height().unwrap_or(0) as i32 / 2);
+        if let Some(info) = crate::hdr::info(cx, cy).filter(|i| i.hdr) {
+            match crate::hdr::capture(cx, cy, info.sdr_white_nits) {
+                Ok((w, h, rgba)) if (w, h) == (img.width(), img.height()) => {
+                    img = image::RgbaImage::from_raw(w, h, rgba).unwrap_or(img);
+                }
+                Ok(_) => eprintln!("[recorte] HDR: tamanho diferente (monitor rodado?), a usar a captura GDI"),
+                Err(e) => eprintln!("[recorte] HDR: {e}; a usar a captura GDI"),
+            }
+        }
+    }
     let capture_ms = ms(t);
 
     let (mon_x, mon_y) = (m.x().unwrap_or(0), m.y().unwrap_or(0));
@@ -199,6 +215,7 @@ fn list_windows(mon_x: i32, mon_y: i32, scale: f64, img_w: i32, img_h: i32) -> V
             h: y1 - y0,
             app: w.app_name().unwrap_or_default(),
             title: w.title().unwrap_or_default(),
+            id: w.id().unwrap_or(0),
         });
     }
     out

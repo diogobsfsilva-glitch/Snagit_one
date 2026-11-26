@@ -2,7 +2,7 @@
 <html lang="pt-PT">
 <head>
   <meta charset="utf-8" />
-  <title>Recorte — gravação</title>
+  <title data-i18n="rec.title">Recorte — gravação</title>
   <style>
     html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
     body { font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; color: #e6f0ee; user-select: none; }
@@ -33,20 +33,22 @@
 <body>
   <div class="bar">
     <!-- preparada -->
-    <div class="col grow" id="ready-info"><b>Pronto para gravar</b><small id="size">—</small></div>
+    <div class="col grow" id="ready-info"><b data-i18n="rec.ready">Pronto para gravar</b><small id="size">—</small></div>
     <!-- a gravar -->
     <span class="dot" id="dot" hidden></span>
     <span class="time" id="time" hidden>00:00</span>
-    <div class="col grow" id="rec-info" hidden><small id="msg">A gravar</small></div>
-    <div class="src"><button id="mic" title="Microfone">🎙<span class="lbl"> Microfone</span></button><span class="meter" id="mic-m" hidden><i></i></span></div>
-    <div class="src"><button id="sys" title="Áudio do sistema">🔊<span class="lbl"> Sistema</span></button><span class="meter" id="sys-m" hidden><i></i></span></div>
-    <button id="pause" hidden title="Pausar / retomar">⏸ Pausa</button>
-    <button id="cancel" title="Descartar">Cancelar</button>
-    <button id="go" class="primary" title="Começar (contagem 3-2-1)">● Gravar</button>
-    <button id="stop" class="primary" hidden title="Parar e guardar">■ Parar</button>
+    <div class="col grow" id="rec-info" hidden><small id="msg" data-i18n="rec.recording">A gravar</small></div>
+    <div class="src"><button id="mic" title="Microfone" data-i18n-title="rec.mic">🎙<span class="lbl" data-i18n="rec.mic"> Microfone</span></button><span class="meter" id="mic-m" hidden><i></i></span></div>
+    <div class="src"><button id="sys" title="Áudio do sistema" data-i18n-title="rec.system.title">🔊<span class="lbl" data-i18n="rec.system"> Sistema</span></button><span class="meter" id="sys-m" hidden><i></i></span></div>
+    <button id="pause" hidden title="Pausar / retomar" data-i18n="rec.pause" data-i18n-title="rec.pause.title">⏸ Pausa</button>
+    <button id="cancel" title="Descartar" data-i18n="common.cancel" data-i18n-title="rec.cancel.title">Cancelar</button>
+    <button id="go" class="primary" title="Começar (contagem 3-2-1)" data-i18n="rec.go" data-i18n-title="rec.go.title">● Gravar</button>
+    <button id="stop" class="primary" hidden title="Parar e guardar" data-i18n="rec.stop" data-i18n-title="rec.stop.title">■ Parar</button>
   </div>
   <div class="count" id="count">3</div>
   <script type="module">
+    import { t, applyI18n } from './js/i18n.js';
+    applyI18n(document);
     const { invoke } = window.__TAURI__.core;
     const $ = (id) => document.getElementById(id);
     const fmt = (ms) => { const s = Math.floor(ms / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
@@ -57,8 +59,8 @@
     mic = info.mic; sys = info.system;
     const sync = () => { $('mic').classList.toggle('on', mic); $('sys').classList.toggle('on', sys); };
     sync();
-    $('size').textContent = `${info.width} × ${info.height} px · ${mic || sys ? [mic && 'microfone', sys && 'áudio do sistema'].filter(Boolean).join(' + ') : 'sem som'}${info.hotkey ? ` · ${label(info.hotkey)} para parar` : ''}`;
-    if (!info.platformOk) { $('go').disabled = true; $('size').textContent = 'A gravação de vídeo ainda não está disponível neste sistema.'; }
+    $('size').textContent = `${info.width} × ${info.height} px · ${mic || sys ? [mic && t('rec.src.mic'), sys && t('rec.src.system')].filter(Boolean).join(' + ') : t('rec.src.none')}${info.hotkey ? ` · ${t('rec.toStop', { key: label(info.hotkey) })}` : ''}`;
+    if (!info.platformOk) { $('go').disabled = true; $('size').textContent = t('rec.unavailable'); }
     $('mic').addEventListener('click', () => { if (!timer) { mic = !mic; sync(); } });
     $('sys').addEventListener('click', () => { if (!timer) { sys = !sys; sync(); } });
 
@@ -68,7 +70,7 @@
       $('count').classList.remove('show');
       try {
         await invoke('rec_start', { mic, system: sys });
-      } catch (e) { $('size').textContent = 'Não foi possível gravar: ' + e; $('size').className = 'warn'; $('go').disabled = false; return; }
+      } catch (e) { $('size').textContent = t('rec.error', { error: e }); $('size').className = 'warn'; $('go').disabled = false; return; }
       for (const id of ['ready-info', 'go']) $(id).hidden = true;
       for (const id of ['dot', 'time', 'rec-info', 'pause', 'stop']) $(id).hidden = false;
       $('mic-m').hidden = !mic; $('sys-m').hidden = !sys;
@@ -82,14 +84,14 @@
       $('dot').classList.toggle('paused', s.paused);
       $('mic-m').firstChild.style.width = Math.min(100, (s.micLevel || 0) * 400) + '%';
       $('sys-m').firstChild.style.width = Math.min(100, (s.systemLevel || 0) * 400) + '%';
-      const warn = s.warnings[0] || (s.micSilent ? 'O microfone não está a captar som' : '');
-      $('msg').textContent = warn || (s.paused ? 'Em pausa' : `A gravar · ${info.width} × ${info.height}`);
+      const warn = s.warnings[0] || (s.micSilent ? t('rec.micSilent') : '');
+      $('msg').textContent = warn || (s.paused ? t('rec.paused') : t('rec.recordingSize', { w: info.width, h: info.height }));
       $('msg').className = warn ? 'warn' : '';
       $('msg').title = $('msg').textContent;
     }
     $('pause').addEventListener('click', async () => {
       paused = !paused; await invoke('rec_pause', { paused });
-      $('pause').textContent = paused ? '▶ Retomar' : '⏸ Pausa';
+      $('pause').textContent = paused ? t('rec.resume') : t('rec.pause');
     });
     $('stop').addEventListener('click', () => { $('stop').disabled = true; invoke('rec_stop', { cancel: false }); });
     $('cancel').addEventListener('click', () => invoke('rec_stop', { cancel: true }));

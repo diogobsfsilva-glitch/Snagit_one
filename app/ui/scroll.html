@@ -2,7 +2,7 @@
 <html lang="pt-PT">
 <head>
   <meta charset="utf-8" />
-  <title>Recorte — rolagem</title>
+  <title data-i18n="scroll.title">Recorte — rolagem</title>
   <style>
     html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
     body { font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; color: #e6f0ee; }
@@ -21,22 +21,24 @@
 <body>
   <div class="bar" role="status" aria-live="polite">
     <span class="dot" aria-hidden="true"></span>
-    <div class="txt"><b id="state">A rolar e a capturar…</b><small id="info">Esc ou «Parar» para terminar</small></div>
-    <button id="cancel" title="Descartar a captura">Cancelar</button>
-    <button id="stop" class="primary" title="Terminar e guardar o que já foi capturado (Esc)">Parar</button>
+    <div class="txt"><b id="state" data-i18n="scroll.state">A rolar e a capturar…</b><small id="info" data-i18n="scroll.hint">Esc ou «Parar» para terminar</small></div>
+    <button id="cancel" title="Descartar a captura" data-i18n="common.cancel" data-i18n-title="scroll.cancel.title">Cancelar</button>
+    <button id="stop" class="primary" title="Terminar e guardar o que já foi capturado (Esc)" data-i18n="scroll.stop" data-i18n-title="scroll.stop.title">Parar</button>
   </div>
   <script type="module">
+    import { t, lang, applyI18n } from './js/i18n.js';
+    applyI18n();
     const { invoke } = window.__TAURI__.core;
     const { listen } = window.__TAURI__.event;
-    const fmt = (n) => n.toLocaleString('pt-PT');
+    const fmt = (n) => n.toLocaleString(lang);
     const info = document.getElementById('info');
     let warnTimer = 0;
     await listen('scroll:progress', ({ payload: p }) => {
-      document.getElementById('state').textContent = `${p.frames} fotograma${p.frames === 1 ? '' : 's'} · ${fmt(p.height)} px`;
+      document.getElementById('state').textContent = t(p.frames === 1 ? 'scroll.frames.one' : 'scroll.frames.other', { n: p.frames, height: fmt(p.height) });
       if (p.warn) {
         info.textContent = p.warn; info.className = 'warn';
         clearTimeout(warnTimer);
-        warnTimer = setTimeout(() => { info.textContent = 'Esc ou «Parar» para terminar'; info.className = ''; }, 2500);
+        warnTimer = setTimeout(() => { info.textContent = t('scroll.hint'); info.className = ''; }, 2500);
       }
     });
     document.getElementById('stop').addEventListener('click', () => invoke('scroll_stop', { cancel: false }));

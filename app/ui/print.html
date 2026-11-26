@@ -2,7 +2,7 @@
 <html lang="pt-PT">
 <head>
   <meta charset="utf-8" />
-  <title>Imprimir — Recorte</title>
+  <title data-i18n="print.title">Imprimir — Recorte</title>
   <style>
     :root { color-scheme: light; }
     body { margin: 0; font: 14px system-ui, sans-serif; background: #e9eeed; color: #1c2024; }
@@ -27,14 +27,16 @@
 </head>
 <body class="fit">
   <header>
-    <strong>Pré-visualização</strong>
-    <label>Tamanho <select id="mode"><option value="fit">Ajustar à página</option><option value="actual">Tamanho real</option></select></label>
+    <strong data-i18n="print.preview">Pré-visualização</strong>
+    <label data-i18n="print.size">Tamanho <select id="mode"><option value="fit" data-i18n="print.fit">Ajustar à página</option><option value="actual" data-i18n="print.actual">Tamanho real</option></select></label>
     <span class="grow"></span>
-    <button id="cancel">Fechar</button>
-    <button id="print" class="primary">Imprimir…</button>
+    <button id="cancel" data-i18n="common.close">Fechar</button>
+    <button id="print" class="primary" data-i18n="print.print">Imprimir…</button>
   </header>
-  <main><div class="sheet"><img id="img" alt="Imagem a imprimir" /></div></main>
+  <main><div class="sheet"><img id="img" alt="Imagem a imprimir" data-i18n-alt="print.image" /></div></main>
   <script type="module">
+    import { applyI18n } from './js/i18n.js';
+    applyI18n();
     const { invoke } = window.__TAURI__.core;
     const bytes = await invoke('print_payload');
     const img = document.getElementById('img');

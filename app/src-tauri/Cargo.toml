@@ -47,6 +47,14 @@ windows = { version = "0.62", features = [
   "Win32_Media_Audio",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_Variant",
+  "Win32_System_Mapi",
+  "Win32_System_LibraryLoader",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Devices_Display",
+  "Win32_Globalization",
 ] }
 
 [dev-dependencies]

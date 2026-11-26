@@ -1,4 +1,6 @@
 // Ponte para o núcleo Rust (comandos Tauri, eventos e protocolo frame://).
+import { t } from './i18n.js';
+
 const T = window.__TAURI__;
 export const invoke = T.core.invoke;
 
@@ -18,7 +20,7 @@ export async function loadAsset(name) {
   if (assetCache.has(name)) return assetCache.get(name);
   const p = (async () => {
     const res = await fetch(frameUrl('asset/' + name.replace(/^assets\//, '')));
-    if (!res.ok) throw new Error('recurso em falta: ' + name);
+    if (!res.ok) throw new Error(t('api.missingAsset', { name }));
     return createImageBitmap(await res.blob());
   })();
   assetCache.set(name, p);

@@ -14,6 +14,8 @@ pub enum Format {
     Tiff,
     Gif,
     Pdf,
+    /// SVG (OUT-01): o documento vetorial é gerado pelo Estúdio; aqui só se valida e grava.
+    Svg,
 }
 
 impl Format {
@@ -26,6 +28,18 @@ impl Format {
             Format::Tiff => "tiff",
             Format::Gif => "gif",
             Format::Pdf => "pdf",
+            Format::Svg => "svg",
+        }
+    }
+    /// Nome do formato no idioma da interface (filtro do diálogo de gravação).
+    pub fn label_for(self, lang: &str) -> String {
+        if lang != "en-US" {
+            return self.label().to_string();
+        }
+        match self {
+            Format::Pdf => "PDF document".into(),
+            Format::Svg => "SVG image".into(),
+            f => format!("{} image", f.extension().to_uppercase()),
         }
     }
     pub fn label(self) -> &'static str {
@@ -37,6 +51,7 @@ impl Format {
             Format::Tiff => "Imagem TIFF",
             Format::Gif => "Imagem GIF",
             Format::Pdf => "Documento PDF",
+            Format::Svg => "Imagem SVG",
         }
     }
 }
@@ -46,10 +61,15 @@ pub fn convert(png: &[u8], format: Format, quality: u8) -> Result<Vec<u8>, Strin
     if format == Format::Png {
         return Ok(png.to_vec());
     }
+    if format == Format::Svg {
+        // O corpo já é SVG (texto); verificar que é mesmo SVG antes de gravar.
+        let head = String::from_utf8_lossy(&png[..png.len().min(512)]);
+        return if head.contains("<svg") { Ok(png.to_vec()) } else { Err("conteúdo SVG inválido".into()) };
+    }
     let img = image::load_from_memory_with_format(png, ImageFormat::Png).map_err(|e| e.to_string())?.to_rgba8();
     let mut out = std::io::Cursor::new(Vec::new());
     match format {
-        Format::Png => unreachable!(),
+        Format::Png | Format::Svg => unreachable!(),
         Format::Jpg => {
             let rgb = flatten(&img);
             image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100))

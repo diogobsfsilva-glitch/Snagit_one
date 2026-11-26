@@ -16,6 +16,10 @@ mod mf;
 mod wasapi;
 mod recorder;
 mod videoedit;
+mod uia;
+mod email;
+mod hdr;
+mod i18n;
 pub mod document;
 pub mod export;
 pub mod library;
@@ -72,6 +76,8 @@ struct Session {
     cursor: Option<cursor::CursorImage>,
     source: Source,
     started: Instant,
+    /// URL do navegador (CAP-11), entregue pela análise de UI Automation em segundo plano.
+    url_rx: Option<mpsc::Receiver<String>>,
 }
 
 struct OpenDoc {
@@ -114,6 +120,8 @@ pub struct AppState {
     scrolling: AtomicBool,
     /// Gravação de vídeo: preparada depois da seleção, depois a gravar (VID-01).
     video: Mutex<Option<VideoState>>,
+    /// Idioma efetivo da interface (o Estúdio comunica-o ao arrancar), para as mensagens do núcleo.
+    lang: Mutex<String>,
 }
 
 struct VideoState {
@@ -125,6 +133,16 @@ struct VideoState {
 
 fn state(app: &AppHandle) -> State<'_, AppState> {
     app.state::<AppState>()
+}
+
+/// Idioma efetivo da interface (NF-06).
+fn lang(app: &AppHandle) -> String {
+    state(app).lang.lock().clone()
+}
+
+/// Traduz uma mensagem de erro conhecida para o idioma da interface.
+fn loc(app: &AppHandle, e: &str) -> String {
+    i18n::localize(&lang(app), e)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -154,7 +172,7 @@ pub fn begin_capture(app: &AppHandle, preset_id: &str) {
         if let Err(e) = run_capture(&app, preset) {
             eprintln!("[recorte] captura: {e}");
             state(&app).busy.store(false, Ordering::SeqCst);
-            let _ = app.emit("capture:error", e);
+            let _ = app.emit("capture:error", loc(&app, &e));
         }
     });
 }
@@ -204,12 +222,42 @@ fn run_capture(app: &AppHandle, preset: Preset) -> Result<(), String> {
         let overlay = app.get_webview_window("overlay").ok_or("janela overlay em falta")?;
         place_over_monitor(&overlay, &frozen)?;
     }
-    *st.session.lock() = Some(Session { frozen, preset, cursor: cursor_img, source, started });
+    // UI Automation da janela de cima em segundo plano: controlos para a seleção (CAP-02) e URL do
+    // navegador para os metadados (CAP-11, só se autorizado).
+    let url_rx = spawn_ui_scan(app, &frozen, seq, !direct, st.settings.lock().capture_metadata.url);
+    *st.session.lock() = Some(Session { frozen, preset, cursor: cursor_img, source, started, url_rx });
 
     if direct {
         return finish_selection_inner(app, 0, 0, w, h);
     }
     app.emit_to("overlay", "overlay:frame", payload).map_err(|e| e.to_string())
+}
+
+fn spawn_ui_scan(app: &AppHandle, f: &Frozen, seq: u32, elements: bool, url_allowed: bool) -> Option<mpsc::Receiver<String>> {
+    let top = f.windows.first()?;
+    let want_url = url_allowed && uia::is_browser(&top.app);
+    if !elements && !want_url {
+        return None;
+    }
+    let (tx, rx) = mpsc::channel();
+    let (app2, hwnd, mon_x, mon_y, scale) = (app.clone(), top.id as isize, f.mon_x, f.mon_y, f.scale);
+    let phys = if cfg!(target_os = "macos") { scale } else { 1.0 };
+    std::thread::spawn(move || {
+        let scan = uia::scan(hwnd, want_url);
+        if let Some(u) = scan.url {
+            let _ = tx.send(u);
+        }
+        if elements && !scan.elements.is_empty() {
+            let conv = |v: i32, m: i32| (((v as f64 / phys) - m as f64) * scale).round() as i32;
+            let rects: Vec<[i32; 4]> = scan
+                .elements
+                .iter()
+                .map(|r| [conv(r.x, mon_x), conv(r.y, mon_y), (r.w as f64 / phys * scale).round() as i32, (r.h as f64 / phys * scale).round() as i32])
+                .collect();
+            let _ = app2.emit_to("overlay", "overlay:elements", json!({ "seq": seq, "rects": rects, "truncated": scan.truncated, "ms": scan.ms }));
+        }
+    });
+    Some(rx)
 }
 
 /// App e (opcionalmente) título da janela em primeiro plano, segundo as definições de privacidade.
@@ -257,7 +305,7 @@ fn finish_selection_inner(app: &AppHandle, x: i32, y: i32, w: i32, h: i32) -> Re
             if let Err(e) = run_scrolling(&app2, session, x, y, w, h) {
                 eprintln!("[recorte] rolagem: {e}");
                 state(&app2).busy.store(false, Ordering::SeqCst);
-                let _ = app2.emit("capture:error", e);
+                let _ = app2.emit("capture:error", loc(&app2, &e));
             }
         });
         return Ok(());
@@ -285,7 +333,13 @@ fn finish_selection_inner(app: &AppHandle, x: i32, y: i32, w: i32, h: i32) -> Re
 fn deliver(app: &AppHandle, session: &Session, crop: &capture::Frame, cursor_obj: Option<document::CursorObject>, t: Instant) -> Result<(), String> {
     let st = state(app);
     let img = Rgba { width: crop.width, height: crop.height, data: &crop.rgba };
-    let mut doc = Document::from_capture(&img, session.frozen.scale, cursor_obj, session.source.clone(), APP_VERSION)?;
+    let mut source = session.source.clone();
+    if let Some(rx) = &session.url_rx {
+        if let Ok(u) = rx.recv_timeout(Duration::from_millis(400)) {
+            source.url = u;
+        }
+    }
+    let mut doc = Document::from_capture(&img, session.frozen.scale, cursor_obj, source, APP_VERSION)?;
     if let Some((_, page)) = doc.pages.first_mut() {
         page["effects"] = Value::Array(session.preset.effects.clone());
     }
@@ -426,6 +480,12 @@ fn selftest_scroll(app: &AppHandle) -> Value {
             let _ = win.close();
             return Err("a janela de ensaio está tapada por outra janela".into());
         }
+        // CAP-02: controlos da interface desta janela (WebView2), pela UI Automation.
+        #[cfg(windows)]
+        let ui_scan = win.hwnd().map(|h| uia::scan(h.0 as isize, false)).ok();
+        #[cfg(not(windows))]
+        let ui_scan: Option<uia::Scan> = None;
+        let ui = ui_scan.map(|s| json!({ "elements": s.elements.len(), "truncated": s.truncated, "ms": (s.ms * 10.0).round() / 10.0 }));
         let m = xcap::Monitor::from_point(center.0, center.1).map_err(|e| e.to_string())?;
         let (mx, my) = (m.x().unwrap_or(0), m.y().unwrap_or(0));
         let region = scrollcap::Region { x: (pos.x - mx).max(0) as u32, y: (pos.y - my).max(0) as u32, w: size.width, h: size.height, center };
@@ -455,7 +515,7 @@ fn selftest_scroll(app: &AppHandle) -> Value {
         Ok(json!({
             "method": last.method, "frames": last.frames, "warnings": warnings,
             "image": [shot.width, shot.height], "expected_height": expected,
-            "height_error": (err * 1000.0).round() / 1000.0, "ms": capture::ms(t), "pass": err < 0.02,
+            "height_error": (err * 1000.0).round() / 1000.0, "ms": capture::ms(t), "pass": err < 0.02, "ui_scan": ui,
         }))
     };
     run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
@@ -589,7 +649,7 @@ fn rec_start(app: AppHandle, mic: bool, system: bool) -> Result<(), String> {
     let dir = st.settings.lock().library_dir.clone();
     let path = new_library_path(&dir).with_extension("mp4");
     let opts = recorder::Options { mic, system, cursor: v.session.preset.capture_cursor };
-    v.rec = Some(recorder::Recording::start(v.point, v.region.clone(), opts, path)?);
+    v.rec = Some(recorder::Recording::start(v.point, v.region.clone(), opts, path).map_err(|e| loc(&app, &e))?);
     Ok(())
 }
 
@@ -624,7 +684,7 @@ async fn rec_stop(app: AppHandle, cancel: bool) -> Result<(), String> {
             return Ok(());
         }
         Err(e) => {
-            let _ = app.emit("capture:error", e.clone());
+            let _ = app.emit("capture:error", loc(&app, &e));
             return Err(e);
         }
     };
@@ -803,6 +863,44 @@ fn selftest_video(app: &AppHandle) -> Value {
         }))
     };
     run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
+}
+
+/// Autoteste do HDR (CAP-07): estado do monitor principal e validação da cadeia FP16 → sRGB contra a
+/// captura GDI (num monitor SDR as duas têm de coincidir). Só números; nenhuma imagem é guardada.
+fn selftest_hdr() -> Value {
+    if !cfg!(windows) {
+        return json!({ "skipped": "só Windows" });
+    }
+    let Some(m) = xcap::Monitor::all().ok().and_then(|ms| ms.into_iter().find(|m| m.is_primary().unwrap_or(false))) else {
+        return json!({ "error": "sem monitor principal" });
+    };
+    let (cx, cy) = (m.x().unwrap_or(0) + m.width().unwrap_or(0) as i32 / 2, m.y().unwrap_or(0) + m.height().unwrap_or(0) as i32 / 2);
+    let info = hdr::info(cx, cy);
+    if info.map(|i| i.hdr).unwrap_or(false) {
+        return json!({ "hdr": true, "info": info, "note": "monitor em HDR: a captura usa FP16" });
+    }
+    let t = Instant::now();
+    let fp16 = hdr::capture(cx, cy, 80.0);
+    let gdi = m.capture_image();
+    match (fp16, gdi) {
+        (Ok((w, h, a)), Ok(g)) if (w, h) == (g.width(), g.height()) => {
+            let b = g.into_raw();
+            // Diferença média por canal e fração de píxeis muito diferentes (o ecrã pode mudar entre as duas).
+            let (mut sum, mut far, mut n) = (0u64, 0u64, 0u64);
+            for (pa, pb) in a.chunks_exact(4).zip(b.chunks_exact(4)).step_by(7) {
+                let d: i32 = (0..3).map(|i| (pa[i] as i32 - pb[i] as i32).abs()).max().unwrap_or(0);
+                sum += d as u64;
+                far += (d > 24) as u64;
+                n += 1;
+            }
+            let mean = sum as f64 / n.max(1) as f64;
+            let far_ratio = far as f64 / n.max(1) as f64;
+            json!({ "hdr": false, "pipeline_mean_diff": (mean * 100.0).round() / 100.0, "pipeline_far_ratio": (far_ratio * 1000.0).round() / 1000.0,
+                    "ms": capture::ms(t), "pass": mean < 2.0 && far_ratio < 0.02 })
+        }
+        (Err(e), _) => json!({ "hdr": false, "skipped": format!("duplicação FP16 indisponível: {e}") }),
+        _ => json!({ "hdr": false, "skipped": "tamanhos diferentes entre FP16 e GDI" }),
+    }
 }
 
 fn new_library_path(dir: &Path) -> PathBuf {
@@ -1183,7 +1281,7 @@ async fn export_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resul
     let picked = app
         .dialog()
         .file()
-        .add_filter(format.label(), &[format.extension()])
+        .add_filter(format.label_for(&lang(&app)), &[format.extension()])
         .set_file_name(format!("{name}.{}", format.extension()))
         .blocking_save_file();
     let Some(picked) = picked else { return Ok(None) };
@@ -1221,7 +1319,8 @@ async fn ocr_current(app: AppHandle) -> Result<String, String> {
         ocr::recognize(img.width(), img.height(), img.as_raw())
     })
     .await
-    .map_err(|e| e.to_string())??;
+    .map_err(|e| e.to_string())?
+    .map_err(|e| loc(&app, &e))?;
     queue_write(&app, WriteJob::SetOcr { path, text: text.clone() });
     Ok(text)
 }
@@ -1279,6 +1378,18 @@ async fn share_open_with(app: AppHandle, request: tauri::ipc::Request<'_>) -> Re
     share::open_with(&path, header("x-program").as_deref())
 }
 
+/// Cria uma mensagem no cliente de e-mail predefinido com a imagem renderizada em anexo (OUT-04).
+/// Cabeçalhos: x-name (codificado em URL). Devolve "opened" ou "cancelled".
+#[tauri::command]
+async fn share_email(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let InvokeBody::Raw(png) = request.body() else { return Err("corpo binário esperado".into()) };
+    let name = request.headers().get("x-name").and_then(|v| v.to_str().ok()).map(percent_decode).unwrap_or_else(|| "recorte".into());
+    let path = share_file(&app, png, &name)?;
+    let subject = if state(&app).lang.lock().as_str() == "en-US" { format!("Capture: {name}") } else { format!("Captura: {name}") };
+    let out = tauri::async_runtime::spawn_blocking(move || email::compose(&path, &subject)).await.map_err(|e| e.to_string())?.map_err(|e| loc(&app, &e))?;
+    Ok(if out == email::Outcome::Cancelled { "cancelled".into() } else { "opened".into() })
+}
+
 /// Mostra na pasta o documento aberto ou um item da biblioteca (OUT-05).
 #[tauri::command]
 fn reveal_in_folder(app: AppHandle, id: Option<String>) -> Result<(), String> {
@@ -1316,6 +1427,14 @@ fn print_payload(app: AppHandle) -> tauri::ipc::Response {
 #[tauri::command]
 fn print_now(window: tauri::WebviewWindow) -> Result<(), String> {
     window.print().map_err(|e| e.to_string())
+}
+
+/// O Estúdio comunica o idioma efetivo (resolvido a partir de «auto») para as mensagens do núcleo.
+#[tauri::command]
+fn set_ui_lang(app: AppHandle, lang: String) {
+    if lang == "pt-PT" || lang == "en-US" {
+        *state(&app).lang.lock() = lang;
+    }
 }
 
 #[derive(Serialize)]
@@ -1363,7 +1482,7 @@ fn open_new_document(app: &AppHandle, doc: Document) -> PathBuf {
 /// CAP-09: cria uma captura nova a partir da imagem que está na área de transferência.
 #[tauri::command]
 async fn import_clipboard(app: AppHandle) -> Result<String, String> {
-    let img = app.clipboard().read_image().map_err(|_| "A área de transferência não tem nenhuma imagem.".to_string())?;
+    let img = app.clipboard().read_image().map_err(|_| loc(&app, "A área de transferência não tem nenhuma imagem."))?;
     let doc = Document::from_capture(
         &Rgba { width: img.width(), height: img.height(), data: img.rgba() },
         1.0,
@@ -1696,7 +1815,9 @@ fn finish_selftest(app: &AppHandle) {
     report["library"] = json!({ "rcx_files": files, "indexed": indexed, "reopened_ok": reopened });
     report["scrolling"] = selftest_scroll(app);
     report["video"] = selftest_video(app);
+    report["hdr"] = selftest_hdr();
     let video_ok = report["video"]["skipped"].is_string() || report["video"]["pass"].as_bool().unwrap_or(false);
+    let hdr_ok = report["hdr"]["pass"].as_bool().unwrap_or(true);
     let scroll_ok = report["scrolling"]["skipped"].is_string() || report["scrolling"]["pass"].as_bool().unwrap_or(false);
     let pass = report["hud_exclusion"]["pass"].as_bool().unwrap_or(false)
         && runs.len() == SELFTEST_RUNS
@@ -1706,7 +1827,8 @@ fn finish_selftest(app: &AppHandle) {
         && indexed == SELFTEST_RUNS + 1
         && reopened
         && scroll_ok
-        && video_ok;
+        && video_ok
+        && hdr_ok;
     report["pass"] = json!(pass);
     let out = std::env::temp_dir().join("recorte-selftest.json");
     let text = serde_json::to_string_pretty(&report).unwrap_or_default();
@@ -1797,6 +1919,7 @@ pub fn run() {
         scroll_stop: AtomicU8::new(0),
         scrolling: AtomicBool::new(false),
         video: Mutex::new(None),
+        lang: Mutex::new(i18n::resolve(&settings.lang)),
     };
 
     tauri::Builder::default()
@@ -1819,6 +1942,7 @@ pub fn run() {
             ocr_current,
             combine_load,
             scroll_stop,
+            set_ui_lang,
             rec_info,
             rec_start,
             rec_pause,
@@ -1835,6 +1959,7 @@ pub fn run() {
             save_text_file,
             open_text_file,
             share_open_with,
+            share_email,
             reveal_in_folder,
             print_image,
             print_payload,
@@ -1877,14 +2002,15 @@ pub fn run() {
             }
 
             // Bandeja (Windows) / barra de menus (macOS).
-            let mi_studio = MenuItem::with_id(app, "studio", "Abrir o Estúdio", true, None::<&str>)?;
-            let mi_region = MenuItem::with_id(app, "p:regiao", "Capturar região", true, None::<&str>)?;
-            let mi_window = MenuItem::with_id(app, "p:janela", "Capturar janela", true, None::<&str>)?;
-            let mi_full = MenuItem::with_id(app, "p:ecra", "Capturar ecrã inteiro", true, None::<&str>)?;
-            let mi_all = MenuItem::with_id(app, "p:todos", "Capturar todos os ecrãs", true, None::<&str>)?;
-            let mi_clip = MenuItem::with_id(app, "clipboard", "Nova a partir da área de transferência", true, None::<&str>)?;
-            let mi_hud = MenuItem::with_id(app, "hud", "Mostrar barra de captura", true, None::<&str>)?;
-            let mi_quit = MenuItem::with_id(app, "quit", "Sair do Recorte", true, None::<&str>)?;
+            let ui = lang(app.handle());
+            let mi_studio = MenuItem::with_id(app, "studio", i18n::tr(&ui, "Abrir o Estúdio", "Open Studio"), true, None::<&str>)?;
+            let mi_region = MenuItem::with_id(app, "p:regiao", i18n::tr(&ui, "Capturar região", "Capture region"), true, None::<&str>)?;
+            let mi_window = MenuItem::with_id(app, "p:janela", i18n::tr(&ui, "Capturar janela", "Capture window"), true, None::<&str>)?;
+            let mi_full = MenuItem::with_id(app, "p:ecra", i18n::tr(&ui, "Capturar ecrã inteiro", "Capture full screen"), true, None::<&str>)?;
+            let mi_all = MenuItem::with_id(app, "p:todos", i18n::tr(&ui, "Capturar todos os ecrãs", "Capture all screens"), true, None::<&str>)?;
+            let mi_clip = MenuItem::with_id(app, "clipboard", i18n::tr(&ui, "Nova a partir da área de transferência", "New from clipboard"), true, None::<&str>)?;
+            let mi_hud = MenuItem::with_id(app, "hud", i18n::tr(&ui, "Mostrar barra de captura", "Show capture bar"), true, None::<&str>)?;
+            let mi_quit = MenuItem::with_id(app, "quit", i18n::tr(&ui, "Sair do Recorte", "Quit Recorte"), true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
             let menu = Menu::with_items(app, &[&mi_studio, &sep, &mi_region, &mi_window, &mi_full, &mi_all, &mi_clip, &sep2, &mi_hud, &mi_quit])?;
@@ -1905,7 +2031,7 @@ pub fn run() {
                     let app = app.clone();
                     tauri::async_runtime::spawn(async move {
                         if let Err(e) = import_clipboard(app.clone()).await {
-                            let _ = app.emit("capture:error", e);
+                            let _ = app.emit("capture:error", loc(&app, &e));
                         }
                     });
                 } else if id == "quit" {

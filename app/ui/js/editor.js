@@ -1,17 +1,28 @@
 // Editor do Estúdio: tela, ferramentas, seleção, propriedades e autosave.
+import { renderSvg } from './svg.js';
 import { invoke, invokeRaw, modKey } from './api.js';
 import {
   History, bbox, contentSize, defaultsFor, hitTest, moveBy, normRect, normalizePage, renumberSteps, stepLabel, uid,
-  currentTheme, allThemes, contrastOn,
+  currentTheme, allThemes, contrastOn, themeName,
 } from './model.js';
 import { compose, ensureAssets, ensureDerived, renderPng, renderThumbnail, rotatePoint, unrotatePoint, layoutText, trimBounds, backgroundOf } from './render.js';
+import { t, lang } from './i18n.js';
 
 const TOOLS = [
-  ['select', 'Selecionar', 'V'], ['arrow', 'Seta', 'A'], ['line', 'Linha', 'L'], ['rect', 'Retângulo', 'R'],
-  ['ellipse', 'Elipse', 'E'], ['text', 'Texto', 'T'], ['highlight', 'Realce', 'H'], ['blur', 'Ocultar', 'B'],
-  ['step', 'Passo', 'S'], ['callout', 'Balão', 'K'], ['magnify', 'Lupa', 'M'], ['pen', 'Caneta', 'P'],
-  ['spotlight', 'Destaque', 'D'], ['stamp', 'Carimbo', 'G'], ['crop', 'Recortar', 'C'],
+  ['select', t('editor.tool.select'), 'V'], ['arrow', t('editor.tool.arrow'), 'A'], ['line', t('editor.tool.line'), 'L'], ['rect', t('editor.tool.rect'), 'R'],
+  ['ellipse', t('editor.tool.ellipse'), 'E'], ['text', t('editor.tool.text'), 'T'], ['highlight', t('editor.tool.highlight'), 'H'], ['blur', t('editor.tool.blur'), 'B'],
+  ['step', t('editor.tool.step'), 'S'], ['callout', t('editor.tool.callout'), 'K'], ['magnify', t('editor.tool.magnify'), 'M'], ['pen', t('editor.tool.pen'), 'P'],
+  ['spotlight', t('editor.tool.spotlight'), 'D'], ['stamp', t('editor.tool.stamp'), 'G'], ['crop', t('editor.tool.crop'), 'C'],
 ];
+// Nomes dos objetos no painel de propriedades.
+const OBJECT_NAMES = {
+  arrow: t('editor.tool.arrow'), line: t('editor.tool.line'), rect: t('editor.tool.rect'), ellipse: t('editor.tool.ellipse'),
+  text: t('editor.tool.text'), highlight: t('editor.tool.highlight'), blur: t('editor.tool.blur'), step: t('editor.tool.step'),
+  image: t('editor.object.image'), cursor: t('editor.object.cursor'), callout: t('editor.tool.callout'), magnify: t('editor.tool.magnify'),
+  pen: t('editor.tool.pen'), spotlight: t('editor.tool.spotlight'),
+};
+const SHAPES = { rounded: t('editor.shape.rounded'), ellipse: t('editor.shape.ellipse'), rect: t('editor.shape.rect') };
+const stampName = (s) => t(`stamp.${s.id}`);
 const ICONS = {
   select: 'M5 3l13 8-6 1.5L9 19z', arrow: 'M5 19L19 5M19 5h-8M19 5v8', line: 'M5 19L19 5', rect: 'M4 6h16v12H4z',
   ellipse: 'M12 6c4.4 0 8 2.7 8 6s-3.6 6-8 6-8-2.7-8-6 3.6-6 8-6z', text: 'M5 6h14M12 6v13M9 19h6',
@@ -24,17 +35,17 @@ const svg = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" 
 
 export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } = {}) {
   root.innerHTML = `
-    <nav class="tools" role="toolbar" aria-label="Ferramentas">${TOOLS.map(([id, label, key]) =>
+    <nav class="tools" role="toolbar" aria-label="${t('editor.tools')}">${TOOLS.map(([id, label, key]) =>
       `<button class="tool" data-tool="${id}" title="${label} (${key})" aria-label="${label}">${svg(ICONS[id])}<span>${label}</span></button>`).join('')}
       <span class="grow"></span>
-      <button class="tool" data-act="image" title="Inserir imagem (também pode colar)">${svg('M4 5h16v14H4zM8 13l3 3 5-6 4 5')}<span>Imagem</span></button>
+      <button class="tool" data-act="image" title="${t('editor.insertImage.title')}">${svg('M4 5h16v14H4zM8 13l3 3 5-6 4 5')}<span>${t('editor.insertImage')}</span></button>
     </nav>
     <section class="stage">
       <div class="viewport" tabindex="0"><div class="canvas-wrap"><canvas class="view"></canvas><canvas class="ui"></canvas>
         <textarea class="text-edit" spellcheck="true" hidden></textarea></div></div>
-      <div class="empty">Sem documento aberto. Faça uma captura ou abra um item da biblioteca.</div>
+      <div class="empty">${t('editor.empty')}</div>
     </section>
-    <aside class="props" aria-label="Propriedades"></aside>
+    <aside class="props" aria-label="${t('editor.props')}"></aside>
     <input type="file" class="file" accept="image/*" hidden>`;
 
   const $ = (s) => root.querySelector(s);
@@ -66,7 +77,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     requestAnimationFrame(() => {
       renderPending = false;
       if (!page) return;
-      const t = performance.now();
+      const t0 = performance.now();
       const { canvas, ox, oy } = compose(page, images, { skip: editingText });
       lastOx = ox; lastOy = oy;
       if (view.width !== canvas.width || view.height !== canvas.height) {
@@ -75,7 +86,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       vctx.clearRect(0, 0, view.width, view.height);
       vctx.drawImage(canvas, 0, 0);
       drawUi();
-      onStatus({ renderMs: performance.now() - t, size: page.size, outputScale: page.outputScale, zoom: currentZoom(), objects: page.objects.length });
+      onStatus({ renderMs: performance.now() - t0, size: page.size, outputScale: page.outputScale, zoom: currentZoom(), objects: page.objects.length });
     });
   }
 
@@ -149,7 +160,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       await invokeRaw('doc_set_thumbnail', new Uint8Array(await thumb.arrayBuffer()));
       await invoke('doc_save', { page: clean(page), tags: meta?.tags || [] });
       onSaved();
-    } catch (e) { dirty = true; onStatus({ error: 'Falha ao gravar: ' + e }); }
+    } catch (e) { dirty = true; onStatus({ error: t('editor.save.error', { error: e }) }); }
   }
   const snapshot = () => history.snapshot(page);
 
@@ -183,7 +194,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       snapshot();
       const o = { id: uid(), type: 'image', asset, x, y, w, h };
       page.objects.push(o); selected = o; setTool('select'); selected = o; change();
-    } catch (e) { onStatus({ error: 'Imagem inválida: ' + e }); }
+    } catch (e) { onStatus({ error: t('editor.image.invalid', { error: e }) }); }
   }
 
   // ---------- ponteiro ----------
@@ -377,8 +388,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       snapshot(); moveBy(selected, dx, dy); return change();
     }
     if (!mod && !e.altKey) {
-      const t = TOOLS.find(([, , key]) => key.toLowerCase() === k);
-      if (t) setTool(t[0]);
+      const tl = TOOLS.find(([, , key]) => key.toLowerCase() === k);
+      if (tl) setTool(tl[0]);
     }
   });
   document.addEventListener('paste', async (e) => {
@@ -436,7 +447,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
   }
   function autoTrim() {
     const bg = backgroundOf(page, images), b = bg && trimBounds(bg);
-    if (!b) return onStatus({ error: 'Não há margens uniformes para aparar.' });
+    if (!b) return onStatus({ error: t('editor.trim.none') });
     const [ax, ay] = page.background.at;
     cropRect = { x: b.x + ax, y: b.y + ay, w: b.w, h: b.h };
     applyCrop();
@@ -486,110 +497,110 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     let h = '';
     if (tool === 'stamp' && !selected) {
       const q = stampQuery.trim().toLowerCase();
-      const list = (stamps || []).filter((s) => !q || s.keywords.some((k) => k.includes(q)) || s.name.toLowerCase().includes(q));
-      h += `<h3>Carimbos</h3><input type="search" data-c="stampq" placeholder="Pesquisar (ex.: certo, aviso)" value="${stampQuery}" style="width:100%">
-        <div class="stamps">${stamps ? list.map((s) => `<button class="stamp" data-stamp="${s.id}" title="${s.name}"><img src="${new URL('../stamps/' + s.file, import.meta.url)}" alt="${s.name}"></button>`).join('') || '<p class="hint">Nenhum carimbo encontrado.</p>' : '<p class="hint">A carregar…</p>'}</div>`;
+      const list = (stamps || []).filter((s) => !q || s.keywords.some((k) => k.includes(q)) || s.name.toLowerCase().includes(q) || stampName(s).toLowerCase().includes(q));
+      h += `<h3>${t('editor.stamps')}</h3><input type="search" data-c="stampq" placeholder="${t('editor.stamps.search')}" value="${stampQuery}" style="width:100%">
+        <div class="stamps">${stamps ? list.map((s) => `<button class="stamp" data-stamp="${s.id}" title="${stampName(s)}"><img src="${new URL('../stamps/' + s.file, import.meta.url)}" alt="${stampName(s)}"></button>`).join('') || `<p class="hint">${t('editor.stamps.none')}</p>` : `<p class="hint">${t('common.loading')}</p>`}</div>`;
       if (!stamps) fetch(new URL('../stamps/index.json', import.meta.url)).then((r) => r.json()).then((j) => { stamps = j; renderProps(); });
     } else if (cropRect) {
-      h += `<h3>Recortar</h3><p class="hint">${Math.round(cropRect.w)} × ${Math.round(cropRect.h)} px</p>
-        <div class="row"><button data-a="crop-apply" class="primary">Aplicar (Enter)</button><button data-a="crop-cancel">Cancelar</button></div>`;
+      h += `<h3>${t('editor.tool.crop')}</h3><p class="hint">${Math.round(cropRect.w)} × ${Math.round(cropRect.h)} px</p>
+        <div class="row"><button data-a="crop-apply" class="primary">${t('editor.crop.apply')}</button><button data-a="crop-cancel">${t('common.cancel')}</button></div>`;
     } else if (o) {
-      const name = { arrow: 'Seta', line: 'Linha', rect: 'Retângulo', ellipse: 'Elipse', text: 'Texto', highlight: 'Realce', blur: 'Ocultar', step: 'Passo', image: 'Imagem', cursor: 'Cursor', callout: 'Balão', magnify: 'Lupa', pen: 'Caneta', spotlight: 'Destaque' }[o.type];
-      h += `<h3>${name}${o._tool ? ' <small>(estilo da ferramenta)</small>' : ''}</h3>`;
+      const name = OBJECT_NAMES[o.type];
+      h += `<h3>${name}${o._tool ? ` <small>${t('editor.props.toolStyle')}</small>` : ''}</h3>`;
       if (!['image', 'cursor', 'blur', 'spotlight'].includes(o.type) || o.mode === 'solid') {
-        h += `<label>Cor</label><div class="swatches">${currentTheme().colors.map((c) => `<button class="sw${c === color ? ' on' : ''}" data-color="${c}" style="--c:${c}" aria-label="${c}"></button>`).join('')}
-          <input type="color" data-a="color" value="${color.slice(0, 7)}" title="Outra cor"></div>`;
+        h += `<label>${t('editor.props.color')}</label><div class="swatches">${currentTheme().colors.map((c) => `<button class="sw${c === color ? ' on' : ''}" data-color="${c}" style="--c:${c}" aria-label="${c}"></button>`).join('')}
+          <input type="color" data-a="color" value="${color.slice(0, 7)}" title="${t('editor.props.otherColor')}"></div>`;
       }
       if (['arrow', 'line', 'rect', 'ellipse', 'pen', 'magnify'].includes(o.type) || o._tool) {
-        h += `<label>Espessura <output>${Math.round(width)}</output></label><input type="range" min="1" max="40" value="${width}" data-a="width">`;
+        h += `<label>${t('editor.props.width')} <output>${Math.round(width)}</output></label><input type="range" min="1" max="40" value="${width}" data-a="width">`;
       }
       if (['arrow', 'line', 'rect', 'ellipse'].includes(o.type) && !o._tool) {
-        h += `<label>Traço</label><div class="seg">${['solid', 'dash', 'dot'].map((d) => `<button data-dash="${d}" class="${o.stroke.dash === d ? 'on' : ''}">${{ solid: 'Contínuo', dash: 'Tracejado', dot: 'Pontilhado' }[d]}</button>`).join('')}</div>`;
+        h += `<label>${t('editor.props.dash')}</label><div class="seg">${['solid', 'dash', 'dot'].map((d) => `<button data-dash="${d}" class="${o.stroke.dash === d ? 'on' : ''}">${{ solid: t('editor.dash.solid'), dash: t('editor.dash.dash'), dot: t('editor.dash.dot') }[d]}</button>`).join('')}</div>`;
       }
       if ((o.type === 'arrow' || o.type === 'line') && !o._tool) {
-        h += `<label>Pontas</label><div class="seg"><button data-heads="none,arrow" class="${o.heads.start === 'none' && o.heads.end === 'arrow' ? 'on' : ''}">→</button>
+        h += `<label>${t('editor.props.heads')}</label><div class="seg"><button data-heads="none,arrow" class="${o.heads.start === 'none' && o.heads.end === 'arrow' ? 'on' : ''}">→</button>
           <button data-heads="arrow,arrow" class="${o.heads.start === 'arrow' && o.heads.end === 'arrow' ? 'on' : ''}">↔</button>
           <button data-heads="none,none" class="${o.heads.end === 'none' && o.heads.start === 'none' ? 'on' : ''}">—</button></div>`;
       }
       if ((o.type === 'rect' || o.type === 'ellipse') && !o._tool) {
-        h += `<label class="check"><input type="checkbox" data-a="fill" ${o.fill ? 'checked' : ''}> Preenchimento</label>`;
-        if (o.type === 'rect') h += `<label>Cantos <output>${o.radius}</output></label><input type="range" min="0" max="80" value="${o.radius}" data-a="radius">`;
+        h += `<label class="check"><input type="checkbox" data-a="fill" ${o.fill ? 'checked' : ''}> ${t('editor.props.fill')}</label>`;
+        if (o.type === 'rect') h += `<label>${t('editor.props.radius')} <output>${o.radius}</output></label><input type="range" min="0" max="80" value="${o.radius}" data-a="radius">`;
       }
       if (o.type === 'text' && !o._tool) {
-        h += `<label>Tamanho <output>${o.font.size}</output></label><input type="range" min="8" max="160" value="${o.font.size}" data-a="fontsize">
-          <div class="seg"><button data-a="bold" class="${o.font.bold ? 'on' : ''}"><b>N</b></button><button data-a="italic" class="${o.font.italic ? 'on' : ''}"><i>I</i></button>
+        h += `<label>${t('editor.props.size')} <output>${o.font.size}</output></label><input type="range" min="8" max="160" value="${o.font.size}" data-a="fontsize">
+          <div class="seg"><button data-a="bold" class="${o.font.bold ? 'on' : ''}"><b>${t('editor.props.boldShort')}</b></button><button data-a="italic" class="${o.font.italic ? 'on' : ''}"><i>${t('editor.props.italicShort')}</i></button>
           ${['left', 'center', 'right'].map((a) => `<button data-align="${a}" class="${o.align === a ? 'on' : ''}">${{ left: '⯇', center: '≡', right: '⯈' }[a]}</button>`).join('')}</div>
-          <label class="check"><input type="checkbox" data-a="textbg" ${o.background ? 'checked' : ''}> Fundo</label>
-          <label class="check"><input type="checkbox" data-a="outline" ${o.outline ? 'checked' : ''}> Contorno</label>
-          <button data-a="edittext">Editar texto…</button>`;
+          <label class="check"><input type="checkbox" data-a="textbg" ${o.background ? 'checked' : ''}> ${t('editor.props.background')}</label>
+          <label class="check"><input type="checkbox" data-a="outline" ${o.outline ? 'checked' : ''}> ${t('editor.props.outline')}</label>
+          <button data-a="edittext">${t('editor.props.editText')}</button>`;
       }
       if (o.type === 'blur' && !o._tool) {
-        h += `<label>Modo</label><div class="seg">${['pixelate', 'blur', 'solid'].map((m) => `<button data-mode="${m}" class="${o.mode === m ? 'on' : ''}">${{ pixelate: 'Pixelizar', blur: 'Desfocar', solid: 'Sólido' }[m]}</button>`).join('')}</div>
-          ${o.mode !== 'solid' ? `<label>Intensidade <output>${o.strength}</output></label><input type="range" min="3" max="40" value="${o.strength}" data-a="strength">` : ''}`;
+        h += `<label>${t('editor.props.mode')}</label><div class="seg">${['pixelate', 'blur', 'solid'].map((m) => `<button data-mode="${m}" class="${o.mode === m ? 'on' : ''}">${{ pixelate: t('editor.blur.pixelate'), blur: t('editor.blur.blur'), solid: t('editor.blur.solid') }[m]}</button>`).join('')}</div>
+          ${o.mode !== 'solid' ? `<label>${t('editor.props.strength')} <output>${o.strength}</output></label><input type="range" min="3" max="40" value="${o.strength}" data-a="strength">` : ''}`;
       }
       if (o.type === 'callout' && !o._tool) {
-        h += `<label>Forma</label><div class="seg">${['rounded', 'ellipse', 'rect'].map((f) => `<button data-shape="${f}" class="${o.shape === f ? 'on' : ''}">${{ rounded: 'Arredondado', ellipse: 'Oval', rect: 'Retângulo' }[f]}</button>`).join('')}</div>
-          <label>Tamanho do texto <output>${o.font.size}</output></label><input type="range" min="8" max="120" value="${o.font.size}" data-a="fontsize">
-          <div class="seg"><button data-a="bold" class="${o.font.bold ? 'on' : ''}"><b>N</b></button>${['left', 'center', 'right'].map((a) => `<button data-align="${a}" class="${o.align === a ? 'on' : ''}">${{ left: '⯇', center: '≡', right: '⯈' }[a]}</button>`).join('')}</div>
-          <button data-a="edittext">Editar texto…</button>`;
+        h += `<label>${t('editor.props.shape')}</label><div class="seg">${['rounded', 'ellipse', 'rect'].map((f) => `<button data-shape="${f}" class="${o.shape === f ? 'on' : ''}">${SHAPES[f]}</button>`).join('')}</div>
+          <label>${t('editor.props.textSize')} <output>${o.font.size}</output></label><input type="range" min="8" max="120" value="${o.font.size}" data-a="fontsize">
+          <div class="seg"><button data-a="bold" class="${o.font.bold ? 'on' : ''}"><b>${t('editor.props.boldShort')}</b></button>${['left', 'center', 'right'].map((a) => `<button data-align="${a}" class="${o.align === a ? 'on' : ''}">${{ left: '⯇', center: '≡', right: '⯈' }[a]}</button>`).join('')}</div>
+          <button data-a="edittext">${t('editor.props.editText')}</button>`;
       }
       if ((o.type === 'magnify' || o.type === 'spotlight') && !o._tool) {
-        h += `<label>Forma</label><div class="seg">${(o.type === 'magnify' ? ['ellipse', 'rect'] : ['rounded', 'ellipse', 'rect']).map((f) => `<button data-shape="${f}" class="${o.shape === f ? 'on' : ''}">${{ rounded: 'Arredondado', ellipse: 'Oval', rect: 'Retângulo' }[f]}</button>`).join('')}</div>`;
+        h += `<label>${t('editor.props.shape')}</label><div class="seg">${(o.type === 'magnify' ? ['ellipse', 'rect'] : ['rounded', 'ellipse', 'rect']).map((f) => `<button data-shape="${f}" class="${o.shape === f ? 'on' : ''}">${SHAPES[f]}</button>`).join('')}</div>`;
         h += o.type === 'magnify'
-          ? `<label>Ampliação <output>${o.scale.toFixed(1)}×</output></label><input type="range" min="1.2" max="5" step="0.1" value="${o.scale}" data-a="magscale">`
-          : `<label>Escurecer <output>${Math.round(o.dim * 100)}%</output></label><input type="range" min="10" max="90" value="${Math.round(o.dim * 100)}" data-a="dim">`;
+          ? `<label>${t('editor.props.magnification')} <output>${o.scale.toFixed(1)}×</output></label><input type="range" min="1.2" max="5" step="0.1" value="${o.scale}" data-a="magscale">`
+          : `<label>${t('editor.props.dim')} <output>${Math.round(o.dim * 100)}%</output></label><input type="range" min="10" max="90" value="${Math.round(o.dim * 100)}" data-a="dim">`;
       }
       if (o.type === 'step' && !o._tool) {
-        h += `<label>Sequência</label><div class="seg">${['numeric', 'upper', 'lower'].map((s) => `<button data-seq="${s}" class="${o.seq === s ? 'on' : ''}">${{ numeric: '1 2 3', upper: 'A B C', lower: 'a b c' }[s]}</button>`).join('')}</div>`;
+        h += `<label>${t('editor.props.sequence')}</label><div class="seg">${['numeric', 'upper', 'lower'].map((s) => `<button data-seq="${s}" class="${o.seq === s ? 'on' : ''}">${{ numeric: '1 2 3', upper: 'A B C', lower: 'a b c' }[s]}</button>`).join('')}</div>`;
       }
       if (['arrow', 'line', 'rect', 'ellipse', 'step', 'callout', 'magnify'].includes(o.type) && !o._tool) {
-        h += `<label class="check"><input type="checkbox" data-a="shadow" ${o.shadow ? 'checked' : ''}> Sombra</label>`;
+        h += `<label class="check"><input type="checkbox" data-a="shadow" ${o.shadow ? 'checked' : ''}> ${t('editor.props.shadow')}</label>`;
       }
       if (!o._tool && !['blur', 'spotlight', 'magnify'].includes(o.type)) {
-        h += `<label>Opacidade <output>${Math.round((o.opacity ?? 1) * 100)}%</output></label><input type="range" min="10" max="100" value="${Math.round((o.opacity ?? 1) * 100)}" data-a="opacity">`;
+        h += `<label>${t('editor.props.opacity')} <output>${Math.round((o.opacity ?? 1) * 100)}%</output></label><input type="range" min="10" max="100" value="${Math.round((o.opacity ?? 1) * 100)}" data-a="opacity">`;
       }
-      if (!o._tool) h += `<div class="row"><button data-a="front">Para a frente</button><button data-a="back">Para trás</button></div>
-        <div class="row"><button data-a="dup">Duplicar</button><button data-a="del" class="danger">Apagar</button></div>`;
-      if (o._tool || selected) h += `<div class="row"><button data-a="fav">☆ Guardar estilo</button></div>`;
+      if (!o._tool) h += `<div class="row"><button data-a="front">${t('editor.props.front')}</button><button data-a="back">${t('editor.props.back')}</button></div>
+        <div class="row"><button data-a="dup">${t('editor.props.duplicate')}</button><button data-a="del" class="danger">${t('editor.props.delete')}</button></div>`;
+      if (o._tool || selected) h += `<div class="row"><button data-a="fav">${t('editor.props.saveStyle')}</button></div>`;
     }
     if (favorites.length) {
-      h += `<h3>Estilos favoritos</h3><div class="favs">${favorites.map((f, i) => `<button class="fav" data-fav="${i}" title="${f.tool} · ${f.width}px" style="--c:${f.color}"><span></span>${f.tool}</button>`).join('')}</div>`;
+      h += `<h3>${t('editor.favorites')}</h3><div class="favs">${favorites.map((f, i) => `<button class="fav" data-fav="${i}" title="${f.tool} · ${f.width}px" style="--c:${f.color}"><span></span>${f.tool}</button>`).join('')}</div>`;
     }
     const fx = (t) => page.effects.find((e) => e.type === t);
     const border = fx('border'), shadow = fx('shadow'), edge = fx('edge'), wm = fx('watermark'), cap = fx('caption');
     const adj = { brightness: 100, contrast: 100, saturation: 100, grayscale: false, invert: false, ...page.background.adjust };
     const theme = currentTheme();
-    h += `<h3>Imagem</h3>
-      <div class="row"><button data-a="rotl" title="Rodar à esquerda">⟲ 90°</button><button data-a="rotr" title="Rodar à direita">⟳ 90°</button><button data-a="croptool">Recortar</button></div>
-      <div class="row"><button data-a="fliph" class="${page.background.flip?.h ? 'on' : ''}" title="Espelhar o fundo na horizontal (as anotações não mudam)">⇋ Espelhar</button><button data-a="flipv" class="${page.background.flip?.v ? 'on' : ''}" title="Espelhar o fundo na vertical">⇵ Inverter</button></div>
-      <div class="row"><button data-a="trim" title="Remove margens de cor uniforme (não destrutivo)">✂ Aparar margens</button></div>
-      <label>Tamanho de saída <output>${Math.round(page.outputScale * 100)}% · ${Math.round(page.size[0] * page.outputScale)} × ${Math.round(page.size[1] * page.outputScale)} px</output></label>
+    h += `<h3>${t('editor.section.image')}</h3>
+      <div class="row"><button data-a="rotl" title="${t('editor.image.rotateLeft')}">⟲ 90°</button><button data-a="rotr" title="${t('editor.image.rotateRight')}">⟳ 90°</button><button data-a="croptool">${t('editor.tool.crop')}</button></div>
+      <div class="row"><button data-a="fliph" class="${page.background.flip?.h ? 'on' : ''}" title="${t('editor.image.flipH.title')}">${t('editor.image.flipH')}</button><button data-a="flipv" class="${page.background.flip?.v ? 'on' : ''}" title="${t('editor.image.flipV.title')}">${t('editor.image.flipV')}</button></div>
+      <div class="row"><button data-a="trim" title="${t('editor.image.trim.title')}">${t('editor.image.trim')}</button></div>
+      <label>${t('editor.image.outputSize')} <output>${Math.round(page.outputScale * 100)}% · ${Math.round(page.size[0] * page.outputScale)} × ${Math.round(page.size[1] * page.outputScale)} px</output></label>
       <input type="range" min="10" max="200" step="5" value="${Math.round(page.outputScale * 100)}" data-a="outscale">
-      <details ${!isNeutralAdj(adj) ? 'open' : ''}><summary>Cor da imagem</summary>
-        <label>Brilho <output>${adj.brightness}%</output></label><input type="range" min="20" max="200" value="${adj.brightness}" data-c="adj:brightness">
-        <label>Contraste <output>${adj.contrast}%</output></label><input type="range" min="20" max="200" value="${adj.contrast}" data-c="adj:contrast">
-        <label>Saturação <output>${adj.saturation}%</output></label><input type="range" min="0" max="200" value="${adj.saturation}" data-c="adj:saturation">
-        <label class="check"><input type="checkbox" data-c="adj:grayscale" ${adj.grayscale ? 'checked' : ''}> Tons de cinzento</label>
-        <label class="check"><input type="checkbox" data-c="adj:invert" ${adj.invert ? 'checked' : ''}> Inverter cores</label>
-        ${!isNeutralAdj(adj) ? '<button data-a="adjreset">Repor cores originais</button>' : ''}
+      <details ${!isNeutralAdj(adj) ? 'open' : ''}><summary>${t('editor.adjust')}</summary>
+        <label>${t('editor.adjust.brightness')} <output>${adj.brightness}%</output></label><input type="range" min="20" max="200" value="${adj.brightness}" data-c="adj:brightness">
+        <label>${t('editor.adjust.contrast')} <output>${adj.contrast}%</output></label><input type="range" min="20" max="200" value="${adj.contrast}" data-c="adj:contrast">
+        <label>${t('editor.adjust.saturation')} <output>${adj.saturation}%</output></label><input type="range" min="0" max="200" value="${adj.saturation}" data-c="adj:saturation">
+        <label class="check"><input type="checkbox" data-c="adj:grayscale" ${adj.grayscale ? 'checked' : ''}> ${t('editor.adjust.grayscale')}</label>
+        <label class="check"><input type="checkbox" data-c="adj:invert" ${adj.invert ? 'checked' : ''}> ${t('editor.adjust.invert')}</label>
+        ${!isNeutralAdj(adj) ? `<button data-a="adjreset">${t('editor.adjust.reset')}</button>` : ''}
       </details>
-      <h3>Efeitos</h3>
-      <label class="check"><input type="checkbox" data-a="border" ${border ? 'checked' : ''}> Borda</label>
+      <h3>${t('editor.effects')}</h3>
+      <label class="check"><input type="checkbox" data-a="border" ${border ? 'checked' : ''}> ${t('editor.effects.border')}</label>
       ${border ? `<div class="row"><input type="color" data-a="bordercolor" value="${border.color.slice(0, 7)}"><input type="range" min="1" max="40" value="${border.width}" data-a="borderwidth"></div>` : ''}
-      <label class="check"><input type="checkbox" data-a="shadowfx" ${shadow ? 'checked' : ''}> Sombra projetada</label>
+      <label class="check"><input type="checkbox" data-a="shadowfx" ${shadow ? 'checked' : ''}> ${t('editor.effects.shadow')}</label>
       ${shadow ? `<input type="range" min="4" max="80" value="${shadow.blur}" data-a="shadowblur">` : ''}
-      <label>Arestas</label><div class="seg">${['none', 'torn', 'wave', 'fade'].map((st) => `<button data-edge="${st}" class="${(edge?.style || 'none') === st ? 'on' : ''}">${{ none: 'Nenhuma', torn: 'Rasgada', wave: 'Ondulada', fade: 'Esbatida' }[st]}</button>`).join('')}</div>
-      ${edge ? `<div class="row sides">${['top', 'right', 'bottom', 'left'].map((sd) => `<label class="check"><input type="checkbox" data-c="side:${sd}" ${(edge.sides || ['top', 'right', 'bottom', 'left']).includes(sd) ? 'checked' : ''}>${{ top: 'Cima', right: 'Direita', bottom: 'Baixo', left: 'Esquerda' }[sd]}</label>`).join('')}</div>` : ''}
-      <label class="check"><input type="checkbox" data-a="wm" ${wm ? 'checked' : ''}> Marca de água</label>
-      ${wm ? `<input data-c="wmtext" value="${escAttr(wm.text)}" placeholder="Texto da marca de água" style="width:100%">
-        <div class="seg">${['corner', 'center', 'tile'].map((ps) => `<button data-wmpos="${ps}" class="${(wm.position || 'corner') === ps ? 'on' : ''}">${{ corner: 'Canto', center: 'Centro', tile: 'Mosaico' }[ps]}</button>`).join('')}</div>` : ''}
-      <label class="check"><input type="checkbox" data-a="caption" ${cap ? 'checked' : ''}> Legenda / informações da captura</label>
+      <label>${t('editor.effects.edges')}</label><div class="seg">${['none', 'torn', 'wave', 'fade'].map((st) => `<button data-edge="${st}" class="${(edge?.style || 'none') === st ? 'on' : ''}">${{ none: t('editor.edge.none'), torn: t('editor.edge.torn'), wave: t('editor.edge.wave'), fade: t('editor.edge.fade') }[st]}</button>`).join('')}</div>
+      ${edge ? `<div class="row sides">${['top', 'right', 'bottom', 'left'].map((sd) => `<label class="check"><input type="checkbox" data-c="side:${sd}" ${(edge.sides || ['top', 'right', 'bottom', 'left']).includes(sd) ? 'checked' : ''}>${{ top: t('common.top'), right: t('common.right'), bottom: t('common.bottom'), left: t('common.left') }[sd]}</label>`).join('')}</div>` : ''}
+      <label class="check"><input type="checkbox" data-a="wm" ${wm ? 'checked' : ''}> ${t('editor.effects.watermark')}</label>
+      ${wm ? `<input data-c="wmtext" value="${escAttr(wm.text)}" placeholder="${t('editor.watermark.placeholder')}" style="width:100%">
+        <div class="seg">${['corner', 'center', 'tile'].map((ps) => `<button data-wmpos="${ps}" class="${(wm.position || 'corner') === ps ? 'on' : ''}">${{ corner: t('editor.watermark.corner'), center: t('common.center'), tile: t('editor.watermark.tile') }[ps]}</button>`).join('')}</div>` : ''}
+      <label class="check"><input type="checkbox" data-a="caption" ${cap ? 'checked' : ''}> ${t('editor.effects.caption')}</label>
       ${cap ? `<input data-c="captext" value="${escAttr(cap.text)}" style="width:100%">
-        <div class="seg"><button data-cappos="top" class="${cap.position === 'top' ? 'on' : ''}">Em cima</button><button data-cappos="bottom" class="${cap.position !== 'top' ? 'on' : ''}">Em baixo</button></div>` : ''}
-      <h3>Tema</h3>
-      <select data-c="theme" style="width:100%">${allThemes().map((t) => `<option value="${t.id}" ${t.id === theme.id ? 'selected' : ''}>${t.name}</option>`).join('')}</select>
+        <div class="seg"><button data-cappos="top" class="${cap.position === 'top' ? 'on' : ''}">${t('editor.caption.top')}</button><button data-cappos="bottom" class="${cap.position !== 'top' ? 'on' : ''}">${t('editor.caption.bottom')}</button></div>` : ''}
+      <h3>${t('editor.theme')}</h3>
+      <select data-c="theme" style="width:100%">${allThemes().map((th) => `<option value="${th.id}" ${th.id === theme.id ? 'selected' : ''}>${themeName(th)}</option>`).join('')}</select>
       <div class="theme-preview">${theme.colors.map((c) => `<span style="--c:${c}"></span>`).join('')}</div>
-      <div class="row"><button data-a="themeexport">Exportar tema…</button><button data-a="themeimport">Importar tema…</button></div>`;
+      <div class="row"><button data-a="themeexport">${t('editor.theme.export')}</button><button data-a="themeimport">${t('editor.theme.import')}</button></div>`;
     props.innerHTML = h;
   }
 
@@ -687,7 +698,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
   }
   function captionText() {
     const src = meta?.source?.app, when = meta?.createdAt ? new Date(meta.createdAt) : new Date();
-    return [src, when.toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' })].filter(Boolean).join(' · ');
+    return [src, when.toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' })].filter(Boolean).join(' · ');
   }
   let onThemeIO = () => {};
 
@@ -719,6 +730,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     save,
     async exportPng() { await save(); return renderPng(page, images); },
     async renderBlob() { return renderPng(page, images); },
+    /** SVG (OUT-01): anotações vetoriais sobre o fundo em PNG embutido. */
+    async exportSvg() { await save(); return renderSvg(page, images, { title: docName }); },
   };
 }
 

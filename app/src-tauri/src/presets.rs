@@ -73,6 +73,13 @@ pub struct Settings {
     pub video_mic: bool,
     #[serde(default)]
     pub video_system: bool,
+    /// Idioma da interface (NF-06): "auto" (o do sistema), "pt-PT" ou "en-US".
+    #[serde(default = "auto_lang")]
+    pub lang: String,
+}
+
+fn auto_lang() -> String {
+    "auto".into()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -92,6 +99,7 @@ impl Default for Settings {
             programs: Vec::new(),
             video_mic: true,
             video_system: false,
+            lang: auto_lang(),
         }
     }
 }

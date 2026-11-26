@@ -19,7 +19,10 @@
     { id: 'regiao', name: 'Região', mode: 'region', delaySec: 0, captureCursor: true, copyToClipboard: false, openInStudio: true, hotkey: 'CommandOrControl+Shift+2', effects: [] },
     { id: 'janela', name: 'Janela', mode: 'window', delaySec: 0, captureCursor: true, copyToClipboard: false, openInStudio: true, hotkey: 'CommandOrControl+Shift+1', effects: [] },
   ];
-  let settings = { libraryDir: 'C:\\Users\\exemplo\\Documents\\Recorte', captureMetadata: { app: true, windowTitle: false, url: false }, trayMaxItems: 25, showCaptureBar: true, autoOcr: true, programs: [{ name: 'Editor de imagem', path: 'C:\\Programas\\editor.exe' }] };
+  let settings = { libraryDir: 'C:\\Users\\exemplo\\Documents\\Recorte', captureMetadata: { app: true, windowTitle: false, url: false }, trayMaxItems: 25, showCaptureBar: true, autoOcr: true, programs: [{ name: 'Editor de imagem', path: 'C:\\Programas\\editor.exe' }], lang: 'auto' };
+  // Idioma (NF-06): `?lang=en-US` ou `#lang=en-US` (também pt-PT/auto) define settings.lang antes de os módulos carregarem.
+  const forcedLang = new URLSearchParams(location.search).get('lang') || (location.hash.match(/lang=([\w-]+)/) || [])[1];
+  if (forcedLang) settings.lang = forcedLang;
   const now = Date.now();
   const items = [0, 1, 2, 30, 31, 90].map((h, i) => ({
     id: 'id' + i, path: 'C:\\exemplo\\' + i + '.rcx', name: 'captura-' + i, kind: 'image',
@@ -40,7 +43,8 @@
     doc_put_asset: () => SAMPLE, doc_set_thumbnail: () => null, doc_save: (a) => log('doc_save', a.page.objects.length, 'objetos'),
     library_query: (a) => items.filter((i) => !a.query.app || i.app === a.query.app).filter((i) => !a.query.tag || i.tags.includes(a.query.tag)).slice(0, a.query.limit || 999),
     library_facets: () => ({ apps: [['Navegador', 3], ['Folha de cálculo', 1], ['Editor de texto', 1], ['Correio', 1]], tags: [['fatura', 3]], total: items.length }),
-    library_scan: () => 0, library_trash: () => null, export_image: () => 'C:\\exemplo\\export.png', clipboard_copy: () => null,
+    library_scan: () => 0, library_trash: () => null, export_image: (b, o) => { window.__lastExport = { bytes: b, headers: o?.headers }; return 'C:\\exemplo\\export.' + (o?.headers?.['x-format'] || 'png'); }, clipboard_copy: () => null,
+    share_email: (b, o) => { window.__email = { size: b.length, headers: o?.headers }; return 'opened'; },
     start_capture: (a) => log('captura', a), pick_folder: () => null, log_js: (a) => console.warn('[js]', a.message),
     overlay_ready: () => log('overlay pronta'), finish_selection: (a) => { window.__lastSelection = a; log('seleção', JSON.stringify(a)); }, cancel_selection: () => log('cancelada'),
     ocr_current: () => new Promise((ok) => setTimeout(() => ok('Painel de vendas\nReceita a subir\nT1  T2  T3  T4'), 300)),
@@ -67,6 +71,7 @@
     video_export: () => 'C:\exemplo\gravação.mp4',
     share_open_with: (_b, o) => log('abrir com', o), reveal_in_folder: (a) => log('mostrar na pasta', a), print_image: () => log('imprimir'),
     import_clipboard: () => { throw 'A área de transferência não tem nenhuma imagem.'; }, open_privacy_settings: () => log('abrir definições'), restart_app: () => log('reiniciar'),
+    set_ui_lang: (a) => { window.__lang = a.lang; },
   };
   window.__TAURI__ = {
     core: {

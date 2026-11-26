@@ -3,38 +3,38 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Recorte</title>
+  <title data-i18n="studio.title">Recorte</title>
   <link rel="stylesheet" href="css/studio.css" />
 </head>
 <body data-view="library">
   <header class="topbar">
     <div class="brand" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><rect x="1" y="1" width="22" height="22" rx="6" fill="#107a6e"/><path d="M6 10V6h4M14 6h4v4M18 14v4h-4M10 18H6v-4" stroke="#fff" stroke-width="2.2" fill="none"/><circle cx="12" cy="12" r="1.8" fill="#ffc43d"/></svg></div>
     <div class="seg views" role="tablist">
-      <button data-view="library" role="tab">Biblioteca</button>
-      <button data-view="editor" role="tab">Editor</button>
+      <button data-view="library" role="tab" data-i18n="studio.view.library">Biblioteca</button>
+      <button data-view="editor" role="tab" data-i18n="studio.view.editor">Editor</button>
     </div>
     <div class="split">
-      <button id="capture-btn" class="primary" title="Capturar região">Capturar</button>
-      <button id="capture-more" class="primary" aria-label="Escolher preset">▾</button>
+      <button id="capture-btn" class="primary" title="Capturar região" data-i18n="studio.capture" data-i18n-title="studio.capture.title">Capturar</button>
+      <button id="capture-more" class="primary" aria-label="Escolher preset" data-i18n-aria="studio.capture.more">▾</button>
       <div id="capture-menu" class="menu"></div>
     </div>
     <span class="doc-only" id="doc-name"></span>
     <span class="grow"></span>
     <div class="doc-only toolbar">
-      <button id="undo-btn" title="Desfazer (Ctrl/⌘+Z)">↶</button>
-      <button id="redo-btn" title="Refazer (Ctrl/⌘+Shift+Z)">↷</button>
+      <button id="undo-btn" title="Desfazer (Ctrl/⌘+Z)" data-i18n-title="studio.undo.title">↶</button>
+      <button id="redo-btn" title="Refazer (Ctrl/⌘+Shift+Z)" data-i18n-title="studio.redo.title">↷</button>
       <span class="sep"></span>
-      <button id="zoom-out" title="Reduzir">−</button>
-      <button id="zoom-fit" title="Ajustar (Ctrl/⌘+0)">Ajustar</button>
-      <button id="zoom-100" title="Tamanho real (Ctrl/⌘+1)">100%</button>
-      <button id="zoom-in" title="Ampliar">+</button>
+      <button id="zoom-out" title="Reduzir" data-i18n-title="studio.zoomOut.title">−</button>
+      <button id="zoom-fit" title="Ajustar (Ctrl/⌘+0)" data-i18n="studio.zoomFit" data-i18n-title="studio.zoomFit.title">Ajustar</button>
+      <button id="zoom-100" title="Tamanho real (Ctrl/⌘+1)" data-i18n-title="studio.zoom100.title">100%</button>
+      <button id="zoom-in" title="Ampliar" data-i18n-title="studio.zoomIn.title">+</button>
       <span class="sep"></span>
-      <button id="ocr-btn" title="Extrair o texto da imagem (Ctrl/⌘+Shift+T)">Texto</button>
-      <button id="copy-btn" title="Copiar imagem (Ctrl/⌘+Shift+C)">Copiar</button>
-      <div class="split"><button id="share-btn" title="Imprimir, abrir com outro programa, mostrar na pasta">Partilhar ▾</button><div id="share-menu" class="menu right"></div></div>
-      <div class="split"><button id="export-btn" class="primary" title="Exportar (Ctrl/⌘+S = PNG)">Exportar ▾</button><div id="export-menu" class="menu right"></div></div>
+      <button id="ocr-btn" title="Extrair o texto da imagem (Ctrl/⌘+Shift+T)" data-i18n="studio.ocr" data-i18n-title="studio.ocr.title">Texto</button>
+      <button id="copy-btn" title="Copiar imagem (Ctrl/⌘+Shift+C)" data-i18n="studio.copy" data-i18n-title="studio.copy.title">Copiar</button>
+      <div class="split"><button id="share-btn" title="Imprimir, abrir com outro programa, mostrar na pasta" data-i18n="studio.share" data-i18n-title="studio.share.title">Partilhar ▾</button><div id="share-menu" class="menu right"></div></div>
+      <div class="split"><button id="export-btn" class="primary" title="Exportar (Ctrl/⌘+S = PNG)" data-i18n="studio.export" data-i18n-title="studio.export.title">Exportar ▾</button><div id="export-menu" class="menu right"></div></div>
     </div>
-    <button id="settings-btn" class="icon" title="Definições e presets" aria-label="Definições">⚙</button>
+    <button id="settings-btn" class="icon" title="Definições e presets" aria-label="Definições" data-i18n-title="studio.settings.title" data-i18n-aria="studio.settings">⚙</button>
   </header>
 
   <div id="permission" class="permission" role="alert" hidden></div>
@@ -45,10 +45,10 @@
   </main>
 
   <footer class="bottombar">
-    <div id="tray" class="tray doc-only" aria-label="Capturas recentes"></div>
+    <div id="tray" class="tray doc-only" aria-label="Capturas recentes" data-i18n-aria="studio.tray"></div>
     <div class="statusline">
       <span id="status-left"></span>
-      <label class="doc-only tags">Etiquetas <input id="tags" placeholder="ex.: fatura, projeto x" /></label>
+      <label class="doc-only tags" data-i18n="studio.tags">Etiquetas <input id="tags" placeholder="ex.: fatura, projeto x" data-i18n-placeholder="studio.tags.placeholder" /></label>
       <span class="grow"></span>
       <span id="status-right" class="doc-only"></span>
     </div>
