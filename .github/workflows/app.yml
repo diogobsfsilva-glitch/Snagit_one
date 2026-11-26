@@ -27,6 +27,8 @@ jobs:
             bundles: app,dmg
             extra_targets: aarch64-apple-darwin,x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
+    env:
+      WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
     defaults:
       run:
         working-directory: app
@@ -57,8 +59,39 @@ jobs:
         shell: bash
         run: for f in ui/js/*.js harness/*.js; do node --check "$f"; done
 
+      # Assinatura (PLT-02) — só corre se os segredos existirem no repositório; sem eles, gera pacotes
+      # não assinados. Segredos: ver docs/07-assinatura.md.
+      - name: Importar certificado de assinatura (Windows)
+        id: wincert
+        if: runner.os == 'Windows' && env.WINDOWS_CERTIFICATE != ''
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'cert.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $pw = ConvertTo-SecureString $env:WINDOWS_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $pw
+          Remove-Item $pfx
+          "config={""bundle"":{""windows"":{""certificateThumbprint"":""$($cert.Thumbprint)"",""digestAlgorithm"":""sha256"",""timestampUrl"":""http://timestamp.digicert.com""}}}" >> $env:GITHUB_OUTPUT
+
       - name: Compilar e empacotar
-        run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --ci
+        shell: bash
+        env:
+          # macOS: a CLI do Tauri importa o certificado, assina e notariza quando estas variáveis existem.
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          WIN_SIGN_CONFIG: ${{ steps.wincert.outputs.config }}
+        run: |
+          args=(--target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --ci)
+          if [ -n "$WIN_SIGN_CONFIG" ]; then args+=(--config "$WIN_SIGN_CONFIG"); fi
+          if [ -z "$APPLE_CERTIFICATE" ]; then unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; fi
+          npx tauri build "${args[@]}"
 
       # O runner Windows tem sessão gráfica: corre o autoteste (exclusão do HUD + latências).
       # No macOS o runner não tem a permissão «Gravação do ecrã», por isso o autoteste não corre aí.

@@ -11,17 +11,17 @@ interface). **macOS: compila e empacota no CI**, sem verificação de comportame
 | Req. | Estado | Notas |
 |---|---|---|
 | PLT-01 núcleo comum + adaptadores | ✅ | só `cursor.rs` e as permissões têm código por SO |
-| PLT-02 instaladores | 🟡 | NSIS/MSI (Windows) e `.app`/`.dmg` universal (macOS) gerados no CI; **sem assinatura nem notarização** (precisam de certificados) |
-| PLT-03 permissões macOS | 🟡 | Gravação do ecrã verificada e pedida no arranque, com aviso no HUD; ainda sem *onboarding* guiado |
+| PLT-02 instaladores | 🟡 | NSIS/MSI e `.app`/`.dmg` universal gerados no CI. **Assinatura e notarização prontas no CI** e ativadas assim que existirem os segredos ([docs/07](07-assinatura.md)); **faltam os certificados** (decisão e custo do titular) |
+| PLT-03 permissões macOS | ✅ | pedido no arranque + aviso no Estúdio com «Abrir definições» (painel Gravação do ecrã), «Verificar de novo» e «Reiniciar o Recorte»; *não testado num Mac* |
 | PLT-04 convenções | ✅ | bandeja / barra de menus (`Accessory`), `Ctrl` vs `⌘`, atalhos sem colidir com ⌘⇧3/4/5 |
 | PLT-05 escala | ✅ | captura em píxeis físicos; `pixelScale` e `dpi` guardados na página |
 | PLT-06 formato idêntico | ✅ | `.rcx` sem caminhos absolutos nem dados do SO |
-| CAP-01 região | 🟡 | escurecimento, mira, lupa ×8, setas, Espaço/Enter, `F`, `M`, `Esc`; **falta** fixar 16:9/4:3 |
+| CAP-01 região | ✅ | escurecimento, mira, lupa ×8, setas, Espaço/Enter, `F`, `M`, `Esc`, **Ctrl/⌘ = 16:9 e Shift = 4:3** durante o arrasto |
 | CAP-02 janela | 🟡 | janela de topo sob o cursor; **faltam** elementos de UI (UI Automation/Accessibility) |
-| CAP-03 ecrã inteiro | 🟡 | monitor sob o cursor; **falta** «todos os monitores» |
-| CAP-04 / 04b cursor | 🟡 | **Windows**: cursor capturado à parte (alfa correto) e **editável** no documento; **macOS: por fazer** |
+| CAP-03 ecrã inteiro | ✅ | monitor sob o cursor e preset **«Todos os ecrãs»** (junta os monitores; com escalas diferentes amplia para a maior). Junção verificada por teste unitário; *a captura real só foi feita com um monitor ligado* |
+| CAP-04 / 04b cursor | 🟡 | **Windows**: cursor capturado à parte (alfa correto) e **editável**. **macOS: adiado para o backend ScreenCaptureKit**, porque a API clássica (`NSCursor.currentSystemCursor`) está obsoleta e a Apple avisa que vai passar a devolver sempre `nil` |
 | CAP-08 atalhos globais | ✅ | definidos por preset, com deteção de atalho ocupado |
-| CAP-09 área de transferência | 🟡 | preset «→ área de transferência»; colar imagens no editor; **falta** «importar da área de transferência» como captura nova |
+| CAP-09 área de transferência | ✅ | preset «→ área de transferência»; colar imagens no editor; **«Nova a partir da área de transferência»** (menu Capturar e bandeja) |
 | CAP-10b HUD excluído | ✅ | verificado pelo autoteste (0 % vs 94–99 % no controlo), também no runner do CI |
 | DOC-01 modelo | ✅ | uma página por documento (várias páginas: v1) |
 | DOC-02 não destrutivo | ✅ | objetos, efeitos, recorte, rotação e tamanho de saída são parâmetros; o fundo original nunca é alterado |
@@ -34,15 +34,15 @@ interface). **macOS: compila e empacota no CI**, sem verificação de comportame
 | TL-07 ocultar | ✅ | pixelizar, desfocar (sem `ctx.filter`, compatível com WKWebView), sólido |
 | TL-09 passos | ✅ | três sequências, renumeração automática |
 | TL-11 imagem | ✅ | inserir ficheiro ou colar |
-| RS-01 recortar/redimensionar/rodar | 🟡 | recorte, rotação 90° e tamanho de saída; **falta** espelhar |
+| RS-01 recortar/redimensionar/rodar | ✅ | recorte, rotação 90°, tamanho de saída e **espelhar na horizontal e na vertical** (só o fundo; as anotações mantêm-se legíveis), tudo não destrutivo |
 | ST-01 estilos rápidos | ✅ | paleta, cor personalizada, até 8 estilos favoritos |
 | FX-01/02 borda, sombra | ✅ | WYSIWYG no editor e na exportação |
 | LIB-01/02/06 biblioteca | ✅ | pasta configurável, índice SQLite reconstruível, miniaturas, pesquisa, filtros, etiquetas, lixo recuperável, faixa de recentes |
 | OUT-01 exportar | 🟡 | PNG, JPEG, WebP, PDF, TIFF, BMP, GIF; **SVG fica para v1** |
 | OUT-02 copiar | ✅ | imagem composta para a área de transferência |
-| PRE-01/03 presets | 🟡 | modo, atraso (com contagem no HUD), cursor, copiar, abrir no Estúdio, atalho; **o esquema aceita efeitos por preset, mas ainda não há UI para os editar** |
+| PRE-01/03 presets | ✅ | modo (região, janela, ecrã, todos os ecrãs), atraso com contagem no HUD, cursor, copiar, abrir no Estúdio, **efeitos (borda, sombra)**, atalho |
 | NF-03 privacidade | ✅ | sem telemetria; só o nome da app por omissão; título da janela opcional |
-| NF-07 robustez | 🟡 | gravação atómica e escritor único; **falta** recuperação após falha a meio de uma edição |
+| NF-07 robustez | ✅ | gravação atómica + escritor único; autosave 0,7 s após cada alteração e também ao esconder, ao perder o foco e ao sair («Sair» espera pela gravação). Numa falha perde-se no máximo o último 0,7 s, e o ficheiro anterior fica sempre íntegro |
 
 ## 2. Medições (Windows 11, monitor 3840×2160 a 125 %, autoteste «a quente»)
 
@@ -76,10 +76,22 @@ Relatório completo: [`app/selftest-windows.json`](../app/selftest-windows.json)
 3. Zoom «−6 %» ao abrir: o ajuste era calculado com a vista oculta → mostrar primeiro e recalcular ao redimensionar.
 4. Amostra de cor selecionada sem cor (especificidade CSS), datas com maiúsculas a mais, faixa de recentes a piscar a cada autosave.
 5. Teste do PDF com offsets errados (texto em vez de bytes).
+6. **Na seleção, o retângulo não aparecia durante o arrasto** (defeito herdado do protótipo; só a lupa mostrava as dimensões). Corrigido ao implementar as proporções fixas e verificado no banco de ensaio.
 
-## 5. Próximos passos (para fechar o MVP e passar a v1)
-1. **Testar num Mac** (Apple Silicon): seleção em Retina, exclusão do HUD, permissão, atalhos, exportação.
-2. Backends de captura nativos (Windows.Graphics.Capture/DXGI; ScreenCaptureKit) e cursor no macOS.
-3. Assinatura (Authenticode) e notarização (Developer ID) dos instaladores.
-4. Lacunas 🟡 acima, sobretudo: 16:9/4:3, todos os monitores, efeitos por preset na UI, espelhar, importar da área de transferência.
-5. Depois, v1: vídeo, rolagem, OCR, modelos, temas.
+## 5. Fecho das lacunas (2.ª iteração)
+
+Fechadas: CAP-01 (16:9/4:3), CAP-03 (todos os ecrãs), CAP-09 (nova a partir da área de transferência),
+RS-01 (espelhar), PRE-01 (efeitos por preset), PLT-03 (guia de permissões), NF-07 (gravação ao
+esconder/sair), PLT-02 preparado (assinatura condicionada aos segredos). Testes do núcleo: **14**.
+Autoteste nativo: 3 ciclos de região + 1 de todos os ecrãs, 4 `.rcx` gravados, indexados e reabertos.
+
+## 6. O que fica em aberto (e porquê)
+
+| Item | Porquê | Próximo passo |
+|---|---|---|
+| Testar num Mac | não há Mac neste ambiente | teste manual em Apple Silicon (checklist no `app/README.md`) |
+| Certificados de assinatura | exigem contas pagas (Apple Developer; certificado de código ou Azure Trusted Signing) | criar os segredos de [docs/07](07-assinatura.md) |
+| Cursor no macOS + backends nativos | o caminho suportado é o ScreenCaptureKit (`showsCursor`); no Windows, WGC/DXGI | adaptador ScreenCaptureKit atrás de `capture.rs` |
+| CAP-02 elementos de UI | exige enumerar UI Automation/Accessibility antes de congelar o ecrã | v1 |
+| TL-04 texto com vários estilos na mesma caixa | requer um editor de texto rico na tela | v1 |
+| OUT-01 SVG | previsto para v1 na especificação | v1 |

@@ -12,6 +12,7 @@ instalada no PC (versão 27.0.1.13273, Windows x64), e o código da app nova —
 | [docs/04-observacao-runtime.md](docs/04-observacao-runtime.md) | Observação em execução (autorizada): UX, ficheiros gravados, vídeo, efeitos, presets |
 | [docs/05-prototipo-tecnico.md](docs/05-prototipo-tecnico.md) | Fase 2, passo 0: protótipo Rust + Tauri 2, resultados e decisão |
 | [docs/06-mvp.md](docs/06-mvp.md) | **MVP** em [`app/`](app/): cobertura dos requisitos, medições, verificação e próximos passos |
+| [docs/07-assinatura.md](docs/07-assinatura.md) | Assinatura (Windows) e notarização (macOS) no CI: segredos necessários |
 | [docs/evidence-index.json](docs/evidence-index.json) | Índice das evidências REA (ID, operação, artefacto, SHA-256) |
 
 ## Metodologia

@@ -11,16 +11,18 @@ Captura, anotação e partilha de ecrã para **Windows e macOS** (Rust + Tauri 2
 | Capturar janela | `Ctrl+Shift+1` | `⌘⇧1` |
 | Capturar ecrã inteiro | `Ctrl+Shift+9` | `⌘⇧9` |
 | Região → só para a área de transferência | `Ctrl+Shift+8` | `⌘⇧8` |
+| Todos os ecrãs · Nova a partir da área de transferência | menu Capturar / bandeja | menu Capturar / barra de menus |
 
 Os atalhos e os presets editam-se em **Estúdio → ⚙ Definições**. Durante a seleção: arrastar = região,
-clique = janela sob o cursor, setas = 1 px (Shift = 10), Espaço/Enter, `F` ecrã inteiro, `M` lupa, `Esc`.
+clique = janela sob o cursor, Ctrl/⌘ = 16:9 e Shift = 4:3 durante o arrasto, setas = 1 px (Shift = 10),
+Espaço/Enter, `F` ecrã inteiro, `M` lupa, `Esc`.
 
 Cada captura é gravada logo na biblioteca (`Documentos/Recorte/AAAA-MM-DD_hh-mm-ss.rcx`) e abre no
 **Estúdio**, que tem:
 * **Editor**: seta, linha, retângulo/elipse (cantos, preenchimento, tracejado), texto (fundo, contorno,
   alinhamento, quebra por largura), realce, ocultar (pixelizar, desfocar, sólido), passos numerados
   (1 2 3 / A B C / a b c, renumerados ao apagar), imagem (inserir ou colar), cursor editável; seleção,
-  mover, redimensionar, duplicar, ordem; desfazer/refazer; recortar, rodar e tamanho de saída
+  mover, redimensionar, duplicar, ordem; desfazer/refazer; recortar, rodar, espelhar e tamanho de saída
   **não destrutivos**; efeitos de borda e sombra; cores rápidas e estilos favoritos; gravação automática.
 * **Biblioteca**: grelha por dia, pesquisa, filtros por aplicação e etiqueta, etiquetas, lixo recuperável (`.lixo`).
 * **Exportar** para PNG, JPEG, WebP, PDF, TIFF, BMP e GIF; **Copiar** para a área de transferência.
@@ -47,6 +49,17 @@ simulada em `harness/mock-tauri.js` e as imagens de exemplo são próprias.
 > Use um `CARGO_TARGET_DIR` curto (por exemplo `C:\t\recorte`).
 >
 > **macOS:** na primeira captura o sistema pede a permissão **Gravação do ecrã**.
+
+## Teste manual num Mac (checklist)
+
+1. Instalar o `.dmg` do CI; abrir o Recorte (ícone na barra de menus, sem ícone na Dock).
+2. Aceitar a permissão **Gravação do ecrã**; confirmar que o aviso do Estúdio desaparece depois de «Reiniciar o Recorte».
+3. `⌘⇧2`: a seleção cobre o ecrã todo, **incluindo a barra de menus**; a lupa mostra píxeis nítidos (Retina).
+4. Arrastar com `⌘` (16:9) e `⇧` (4:3); clique simples = janela.
+5. A barra de captura **não aparece** nas capturas (sobrepor a barra à zona capturada).
+6. Editor: desenhar, recortar, rodar, espelhar, exportar PNG/PDF, copiar e colar noutra app.
+7. Biblioteca: a captura aparece com o nome da app; pesquisar; mover para o lixo.
+8. Com dois monitores (de escalas diferentes, se possível): «Todos os ecrãs».
 
 ## Estrutura
 

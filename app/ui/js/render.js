@@ -20,7 +20,28 @@ export async function ensureAssets(page) {
   for (const o of page.objects) if (o.asset) names.add(o.asset);
   const images = new Map();
   await Promise.all([...names].map(async (n) => images.set(n, await loadAsset(n))));
+  await ensureFlipped(page, images);
   return images;
+}
+
+// Espelhar (RS-01) é um parâmetro do fundo: o original nunca muda; a versão espelhada vive em memória.
+const flipKey = (page) => {
+  const f = page.background.flip || {};
+  return f.h || f.v ? `${page.background.asset}#${f.h ? 'h' : ''}${f.v ? 'v' : ''}` : page.background.asset;
+};
+export const backgroundOf = (page, images) => images.get(flipKey(page)) || images.get(page.background.asset);
+export async function ensureFlipped(page, images) {
+  const key = flipKey(page);
+  if (images.has(key)) return;
+  const src = images.get(page.background.asset);
+  if (!src) return;
+  const f = page.background.flip, c = document.createElement('canvas');
+  c.width = src.width; c.height = src.height;
+  const x = c.getContext('2d');
+  x.translate(f.h ? c.width : 0, f.v ? c.height : 0);
+  x.scale(f.h ? -1 : 1, f.v ? -1 : 1);
+  x.drawImage(src, 0, 0);
+  images.set(key, await createImageBitmap(c));
 }
 
 export function rotatePoint(page, [x, y]) {
@@ -68,7 +89,7 @@ export function compose(page, images, { skip = null, effects = true } = {}) {
   const ctx = pageCanvas.getContext('2d');
   ctx.save();
   applyRotation(ctx, page);
-  const bg = images.get(page.background.asset);
+  const bg = backgroundOf(page, images);
   const [ax, ay] = page.background.at;
   if (bg) ctx.drawImage(bg, ax, ay);
   const k = page.pixelScale || 1;
@@ -193,7 +214,7 @@ function drawBlur(ctx, o, images, page) {
   const w = Math.round(Math.abs(o.w)), h = Math.round(Math.abs(o.h));
   if (w < 2 || h < 2) return;
   if (o.mode === 'solid') { ctx.fillStyle = o.color; ctx.fillRect(x, y, w, h); return; }
-  const bg = images.get(page.background.asset);
+  const bg = backgroundOf(page, images);
   if (!bg) return;
   const [ax, ay] = page.background.at;
   const f = Math.max(2, o.strength);

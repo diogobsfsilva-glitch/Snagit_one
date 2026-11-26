@@ -2,7 +2,13 @@
 import { invoke, hotkeyLabel, isMac } from './api.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const MODES = { region: 'Região', window: 'Janela', fullscreen: 'Ecrã inteiro' };
+const MODES = { region: 'Região', window: 'Janela', fullscreen: 'Ecrã inteiro', allscreens: 'Todos os ecrãs' };
+// Efeitos que um preset pode aplicar logo na captura (PRE-01), no mesmo esquema que `page.effects`.
+const FX = {
+  border: { type: 'border', color: '#1C2024FF', width: 4 },
+  shadow: { type: 'shadow', color: 'rgba(0,0,0,0.45)', blur: 16, dx: 0, dy: 6 },
+};
+const hasFx = (p, t) => (p.effects || []).some((e) => e.type === t);
 
 /** Converte um evento de teclado num atalho no formato do Tauri (ex.: "CommandOrControl+Shift+2"). */
 export function shortcutFromEvent(e) {
@@ -32,7 +38,7 @@ export function openSettings(dialog, { onSaved }) {
       <header><h2>Definições</h2><button value="cancel" class="icon" aria-label="Fechar">✕</button></header>
       <div class="tabs"><button type="button" data-tab="presets" class="on">Presets de captura</button><button type="button" data-tab="geral">Geral e privacidade</button></div>
       <section data-pane="presets">
-        <table class="presets"><thead><tr><th>Nome</th><th>Seleção</th><th>Atraso</th><th>Cursor</th><th>Copiar</th><th>Abrir no Estúdio</th><th>Atalho</th><th></th></tr></thead>
+        <table class="presets"><thead><tr><th>Nome</th><th>Seleção</th><th>Atraso</th><th>Cursor</th><th>Copiar</th><th>Abrir no Estúdio</th><th>Efeitos</th><th>Atalho</th><th></th></tr></thead>
         <tbody>${presets.map((p, i) => `<tr data-i="${i}">
           <td><input data-f="name" value="${esc(p.name)}" required maxlength="40"></td>
           <td><select data-f="mode">${Object.entries(MODES).map(([k, v]) => `<option value="${k}" ${p.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
@@ -40,6 +46,8 @@ export function openSettings(dialog, { onSaved }) {
           <td><input data-f="captureCursor" type="checkbox" ${p.captureCursor ? 'checked' : ''}></td>
           <td><input data-f="copyToClipboard" type="checkbox" ${p.copyToClipboard ? 'checked' : ''}></td>
           <td><input data-f="openInStudio" type="checkbox" ${p.openInStudio ? 'checked' : ''}></td>
+          <td class="fx"><label title="Borda"><input data-fx="border" type="checkbox" ${hasFx(p, 'border') ? 'checked' : ''}> Borda</label>
+              <label title="Sombra projetada"><input data-fx="shadow" type="checkbox" ${hasFx(p, 'shadow') ? 'checked' : ''}> Sombra</label></td>
           <td><input data-f="hotkey" class="hotkey" readonly placeholder="clique e prima…" value="${esc(hotkeyLabel(p.hotkey))}" data-raw="${esc(p.hotkey || '')}">
               <button type="button" data-clear="${i}" class="icon" title="Sem atalho">⌫</button></td>
           <td><button type="button" data-del="${i}" class="icon" title="Apagar preset">🗑</button></td></tr>`).join('')}</tbody></table>
@@ -94,6 +102,8 @@ export function openSettings(dialog, { onSaved }) {
   function collect() {
     dialog.querySelectorAll('tr[data-i]').forEach((tr) => {
       const p = presets[+tr.dataset.i];
+      const keep = (p.effects || []).filter((e) => !(e.type in FX));
+      p.effects = [...keep, ...[...tr.querySelectorAll('[data-fx]')].filter((c) => c.checked).map((c) => ({ ...FX[c.dataset.fx] }))];
       tr.querySelectorAll('[data-f]').forEach((el) => {
         const f = el.dataset.f;
         if (f === 'hotkey') p.hotkey = el.dataset.raw || null;

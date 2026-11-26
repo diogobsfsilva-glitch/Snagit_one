@@ -109,6 +109,65 @@ pub fn freeze_monitor(m: &Monitor) -> Result<Frozen, String> {
     })
 }
 
+/// Captura de um monitor posicionada no ecrã virtual (unidades do `xcap`).
+pub struct Tile {
+    pub x: i32,
+    pub y: i32,
+    pub w: u32,
+    pub h: u32,
+    pub img: image::RgbaImage,
+}
+
+/// Junta várias capturas numa só imagem do ecrã virtual, à escala `scale` (px por unidade).
+/// Devolve a moldura e a origem/tamanho do ecrã virtual em unidades. Zonas sem monitor ficam transparentes.
+pub fn compose_tiles(tiles: &[Tile], scale: f64) -> (Frame, i32, i32, u32, u32) {
+    let min_x = tiles.iter().map(|t| t.x).min().unwrap_or(0);
+    let min_y = tiles.iter().map(|t| t.y).min().unwrap_or(0);
+    let max_x = tiles.iter().map(|t| t.x + t.w as i32).max().unwrap_or(0);
+    let max_y = tiles.iter().map(|t| t.y + t.h as i32).max().unwrap_or(0);
+    let (uw, uh) = ((max_x - min_x).max(1) as u32, (max_y - min_y).max(1) as u32);
+    let (pw, ph) = ((uw as f64 * scale).round() as u32, (uh as f64 * scale).round() as u32);
+    let mut canvas = image::RgbaImage::new(pw, ph);
+    for t in tiles {
+        let (tw, th) = ((t.w as f64 * scale).round() as u32, (t.h as f64 * scale).round() as u32);
+        let img = if (t.img.width(), t.img.height()) == (tw, th) {
+            t.img.clone()
+        } else {
+            image::imageops::resize(&t.img, tw, th, image::imageops::FilterType::Triangle)
+        };
+        let ox = ((t.x - min_x) as f64 * scale).round() as i64;
+        let oy = ((t.y - min_y) as f64 * scale).round() as i64;
+        image::imageops::replace(&mut canvas, &img, ox, oy);
+    }
+    let frame = Frame { width: pw, height: ph, rgba: std::sync::Arc::new(canvas.into_raw()) };
+    (frame, min_x, min_y, uw, uh)
+}
+
+/// Captura TODOS os monitores numa só imagem (CAP-03 «todos os monitores»).
+/// Com escalas diferentes (macOS), usa a maior e amplia os restantes.
+pub fn freeze_all_monitors() -> Result<Frozen, String> {
+    let t = Instant::now();
+    let monitors = Monitor::all().map_err(|e| format!("Monitor::all: {e}"))?;
+    let mut tiles = Vec::new();
+    let mut scale: f64 = 1.0;
+    for m in &monitors {
+        let img = m.capture_image().map_err(|e| format!("capture_image: {e}"))?;
+        let (w, h) = (m.width().unwrap_or(img.width()), m.height().unwrap_or(img.height()));
+        if w > 0 {
+            scale = scale.max(img.width() as f64 / w as f64);
+        }
+        tiles.push(Tile { x: m.x().unwrap_or(0), y: m.y().unwrap_or(0), w, h, img });
+    }
+    if tiles.is_empty() {
+        return Err("Nenhum monitor encontrado".into());
+    }
+    let (frame, mon_x, mon_y, mon_w, mon_h) = compose_tiles(&tiles, scale);
+    let capture_ms = ms(t);
+    let t = Instant::now();
+    let windows = list_windows(mon_x, mon_y, scale, frame.width as i32, frame.height as i32);
+    Ok(Frozen { frame, windows, mon_x, mon_y, mon_w, mon_h, scale, capture_ms, windows_ms: ms(t) })
+}
+
 /// Lista as janelas de topo que intersetam o monitor, em coordenadas da imagem.
 /// A ordem do `xcap` segue a ordem Z (a primeira é a de cima). As janelas desta app são excluídas.
 fn list_windows(mon_x: i32, mon_y: i32, scale: f64, img_w: i32, img_h: i32) -> Vec<WinRect> {
@@ -234,6 +293,21 @@ mod tests {
         let c = crop(&f, -5, -5, 8, 8).unwrap();
         assert_eq!((c.width, c.height), (3, 3));
         assert!(crop(&f, 20, 20, 5, 5).is_err());
+    }
+
+    #[test]
+    fn tiles_compose_into_the_virtual_desktop() {
+        // Monitor A 4×2 em (0,0); monitor B 2×2 em (4,-1) com o dobro da densidade (Retina).
+        let a = image::RgbaImage::from_pixel(4, 2, image::Rgba([255, 0, 0, 255]));
+        let b = image::RgbaImage::from_pixel(4, 4, image::Rgba([0, 0, 255, 255]));
+        let tiles = [Tile { x: 0, y: 0, w: 4, h: 2, img: a }, Tile { x: 4, y: -1, w: 2, h: 2, img: b }];
+        let (f, ox, oy, uw, uh) = compose_tiles(&tiles, 2.0);
+        assert_eq!((ox, oy, uw, uh), (0, -1, 6, 3));
+        assert_eq!((f.width, f.height), (12, 6));
+        let px = |x: u32, y: u32| &f.rgba[((y * f.width + x) * 4) as usize..((y * f.width + x) * 4 + 4) as usize];
+        assert_eq!(px(0, 2), &[255, 0, 0, 255]); // A ampliado, deslocado 1 unidade para baixo
+        assert_eq!(px(9, 0), &[0, 0, 255, 255]); // B
+        assert_eq!(px(0, 0)[3], 0); // zona sem monitor: transparente
     }
 
     #[test]

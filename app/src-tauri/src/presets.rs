@@ -10,6 +10,8 @@ pub enum Mode {
     Region,
     Window,
     Fullscreen,
+    /// Todos os monitores numa só imagem.
+    AllScreens,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -86,6 +88,7 @@ pub fn default_presets() -> Vec<Preset> {
         p("janela", "Janela", Mode::Window, Some("CommandOrControl+Shift+1"), false, true),
         p("ecra", "Ecrã inteiro", Mode::Fullscreen, Some("CommandOrControl+Shift+9"), false, true),
         p("rapida", "Região → área de transferência", Mode::Region, Some("CommandOrControl+Shift+8"), true, false),
+        p("todos", "Todos os ecrãs", Mode::AllScreens, None, false, true),
     ]
 }
 
@@ -191,5 +194,12 @@ mod tests {
         p[0].hotkey = Some("Banana+Q".into());
         assert!(validate(&p).is_err());
         assert!(validate(&[]).is_err());
+    }
+
+    #[test]
+    fn modes_serialize_in_lowercase() {
+        assert_eq!(serde_json::to_string(&Mode::AllScreens).unwrap(), "\"allscreens\"");
+        let p: Preset = serde_json::from_str(r#"{"id":"x","name":"X","mode":"allscreens"}"#).unwrap();
+        assert!(p.capture_cursor && p.open_in_studio && p.hotkey.is_none());
     }
 }

@@ -1,4 +1,18 @@
 {
+  "all_screens": {
+    "image": [
+      1920,
+      1200
+    ],
+    "monitors": [
+      [
+        0,
+        0,
+        1920,
+        1200
+      ]
+    ]
+  },
   "arch": "x86_64",
   "hotkeys": [
     [
@@ -24,55 +38,55 @@
     "pass": true
   },
   "library": {
-    "indexed": 3,
-    "rcx_files": 3,
+    "indexed": 4,
+    "rcx_files": 4,
     "reopened_ok": true
   },
   "pass": true,
   "platform": "windows",
   "runs": [
     {
-      "captureMs": 71.1,
+      "captureMs": 81.2,
       "cursorCaptured": true,
-      "documentMs": 15.6,
+      "documentMs": 18.4,
       "image": [
         1920,
         1200
       ],
-      "monitorMs": 40.6,
-      "overlayFetchMs": 22.8,
-      "overlayVisibleMs": 135.0,
-      "studioVisibleMs": 110.0,
-      "windowsFound": 4,
-      "windowsMs": 3.6
-    },
-    {
-      "captureMs": 44.8,
-      "cursorCaptured": true,
-      "documentMs": 25.8,
-      "image": [
-        1920,
-        1200
-      ],
-      "monitorMs": 41.0,
-      "overlayFetchMs": 25.9,
-      "overlayVisibleMs": 93.2,
-      "studioVisibleMs": 32.8,
+      "monitorMs": 38.6,
+      "overlayFetchMs": 23.3,
+      "overlayVisibleMs": 147.1,
+      "studioVisibleMs": 100.6,
       "windowsFound": 3,
-      "windowsMs": 2.3
+      "windowsMs": 3.8
     },
     {
-      "captureMs": 62.9,
+      "captureMs": 39.3,
       "cursorCaptured": true,
-      "documentMs": 24.5,
+      "documentMs": 8.6,
       "image": [
         1920,
         1200
       ],
-      "monitorMs": 59.0,
-      "overlayFetchMs": 24.5,
-      "overlayVisibleMs": 108.5,
-      "studioVisibleMs": 32.9,
+      "monitorMs": 34.5,
+      "overlayFetchMs": 20.9,
+      "overlayVisibleMs": 90.9,
+      "studioVisibleMs": 34.5,
+      "windowsFound": 3,
+      "windowsMs": 3.7
+    },
+    {
+      "captureMs": 51.3,
+      "cursorCaptured": true,
+      "documentMs": 14.8,
+      "image": [
+        1920,
+        1200
+      ],
+      "monitorMs": 46.8,
+      "overlayFetchMs": 19.7,
+      "overlayVisibleMs": 95.4,
+      "studioVisibleMs": 67.7,
       "windowsFound": 3,
       "windowsMs": 2.5
     }
@@ -80,8 +94,8 @@
   "screen_permission": true,
   "version": "0.2.0",
   "warm_avg": {
-    "capture_ms": 53.9,
-    "overlay_visible_ms": 100.9,
-    "studio_visible_ms": 32.8
+    "capture_ms": 45.3,
+    "overlay_visible_ms": 93.2,
+    "studio_visible_ms": 51.1
   }
 }

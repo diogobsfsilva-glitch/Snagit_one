@@ -42,6 +42,15 @@
     const windowAt = (p) => info.windows.find((w) => p.x >= w.x && p.y >= w.y && p.x < w.x + w.w && p.y < w.y + w.h)
       || { x: 0, y: 0, w: info.width, h: info.height, app: 'Ecrã' };
     const norm = (a, b) => ({ x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), w: Math.abs(a.x - b.x), h: Math.abs(a.y - b.y) });
+    let ratio = null;            // proporção fixa durante o arrasto: Ctrl/⌘ = 16:9, Shift = 4:3 (CAP-01)
+    function dragRect() {
+      let w = mouse.x - drag.x, h = mouse.y - drag.y;
+      if (ratio && w && h) {
+        if (Math.abs(w) / Math.abs(h) > ratio) w = Math.sign(w) * Math.abs(h) * ratio;
+        else h = Math.sign(h) * Math.abs(w) / ratio;
+      }
+      return norm(drag, { x: Math.round(drag.x + w), y: Math.round(drag.y + h) });
+    }
 
     listen('overlay:frame', async ({ payload }) => {
       info = payload; drag = null; sel = null;
@@ -56,7 +65,7 @@
       bmp.close();
       help.innerHTML = info.mode === 'window'
         ? 'Clique numa <b>janela</b> · <b>Esc</b> cancela · <b>F</b> ecrã inteiro'
-        : 'Arraste para selecionar · clique = janela · <b>Enter</b> confirma · <b>setas</b> 1 px · <b>M</b> lupa · <b>F</b> ecrã · <b>Esc</b>';
+        : 'Arraste para selecionar · clique = janela · <b>Ctrl/⌘</b> 16:9 · <b>Shift</b> 4:3 · <b>Enter</b> confirma · <b>setas</b> 1 px · <b>M</b> lupa · <b>F</b> ecrã · <b>Esc</b>';
       mouse = { x: info.width / 2, y: info.height / 2, inside: false };
       render();
       await invoke('overlay_ready', { fetchMs: t1 - t0 });
@@ -75,12 +84,12 @@
       tctx.fillStyle = 'rgba(0, 0, 0, .45)';
       tctx.fillRect(0, 0, W, H);
 
-      const r = sel || (drag ? null : (mouse.inside || info.mode === 'window' ? windowAt(mouse) : null));
+      const r = sel || (drag ? dragRect() : (mouse.inside || info.mode === 'window' ? windowAt(mouse) : null));
       if (r) {
         tctx.clearRect(r.x, r.y, r.w, r.h);
         tctx.strokeStyle = ACCENT; tctx.lineWidth = 2 * px;
         tctx.strokeRect(r.x + px, r.y + px, r.w - 2 * px, r.h - 2 * px);
-        label(`${r.w} × ${r.h}${r.app && !sel ? '  ·  ' + r.app : ''}`, r.x, r.y, px);
+        label(`${r.w} × ${r.h}${drag && ratio ? (ratio > 1.5 ? '  ·  16:9' : '  ·  4:3') : ''}${r.app && !sel && !drag ? '  ·  ' + r.app : ''}`, r.x, r.y, px);
       }
       if (!sel) {                   // mira
         tctx.strokeStyle = 'rgba(94, 234, 212, .8)'; tctx.lineWidth = px;
@@ -112,7 +121,7 @@
       tctx.strokeStyle = ACCENT; tctx.lineWidth = px;
       tctx.strokeRect(mx + (src >> 1) * zoom * px, my + (src >> 1) * zoom * px, zoom * px, zoom * px);
       tctx.font = `${11 * px}px ui-monospace, monospace`; tctx.fillStyle = '#e8f2f0';
-      const d = drag ? norm(drag, mouse) : null;
+      const d = drag ? dragRect() : null;
       tctx.fillText(d ? `${d.w} × ${d.h}` : `${mouse.x}, ${mouse.y}`, mx + 4 * px, my + size + 16 * px);
       tctx.restore();
     }
@@ -129,6 +138,7 @@
     top_.addEventListener('mousemove', (e) => {
       if (!info) return;
       mouse = { ...toImg(e), inside: true };
+      ratio = e.ctrlKey || e.metaKey ? 16 / 9 : e.shiftKey ? 4 / 3 : null;
       if (drag) sel = null;
       schedule();
     });
@@ -140,7 +150,8 @@
     });
     top_.addEventListener('mouseup', (e) => {
       if (!info || !drag) return;
-      const r = norm(drag, toImg(e));
+      mouse = { ...toImg(e), inside: true };
+      const r = dragRect();
       drag = null;
       if (r.w < 4 && r.h < 4) return confirm(windowAt(mouse)); // clique simples = janela sob o cursor
       sel = r; schedule();
@@ -159,7 +170,7 @@
         case 'ArrowUp': mouse.y = Math.max(0, mouse.y - step); break;
         case 'ArrowDown': mouse.y = Math.min(info.height - 1, mouse.y + step); break;
         case ' ':
-          if (!drag) { drag = { x: mouse.x, y: mouse.y }; } else { sel = norm(drag, mouse); drag = null; }
+          if (!drag) { drag = { x: mouse.x, y: mouse.y }; } else { sel = dragRect(); drag = null; }
           break;
         default: return;
       }

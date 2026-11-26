@@ -31,13 +31,15 @@
   const commands = {
     settings_get: () => settings, settings_set: (a) => { settings = a.settings; },
     presets_get: () => presets, presets_set: (a) => { presets = a.presets; return presets.filter((p) => p.hotkey).map((p) => [`${p.name}: ${p.hotkey}`, true]); },
-    app_info: () => ({ version: '0.2.0', platform: 'windows', selftest: false, screenPermission: true, hotkeys: [['Região: CommandOrControl+Shift+2', true]], configDir: 'C:\\exemplo\\config' }),
-    doc_current: () => (location.hash === '#biblioteca' ? null : doc), doc_open: () => doc,
+    app_info: () => ({ version: '0.2.0', platform: 'windows', selftest: false, screenPermission: !location.hash.includes('sem-permissao'), hotkeys: [['Região: CommandOrControl+Shift+2', true]], configDir: 'C:\\exemplo\\config' }),
+    doc_current: () => (location.hash.includes('biblioteca') ? null : doc), doc_open: () => doc,
     doc_put_asset: () => SAMPLE, doc_set_thumbnail: () => null, doc_save: (a) => log('doc_save', a.page.objects.length, 'objetos'),
     library_query: (a) => items.filter((i) => !a.query.app || i.app === a.query.app).filter((i) => !a.query.tag || i.tags.includes(a.query.tag)).slice(0, a.query.limit || 999),
     library_facets: () => ({ apps: [['Navegador', 3], ['Folha de cálculo', 1], ['Editor de texto', 1], ['Correio', 1]], tags: [['fatura', 3]], total: items.length }),
     library_scan: () => 0, library_trash: () => null, export_image: () => 'C:\\exemplo\\export.png', clipboard_copy: () => null,
     start_capture: (a) => log('captura', a), pick_folder: () => null, log_js: (a) => console.warn('[js]', a.message),
+    overlay_ready: () => log('overlay pronta'), finish_selection: (a) => { window.__lastSelection = a; log('seleção', JSON.stringify(a)); }, cancel_selection: () => log('cancelada'),
+    import_clipboard: () => { throw 'A área de transferência não tem nenhuma imagem.'; }, open_privacy_settings: () => log('abrir definições'), restart_app: () => log('reiniciar'),
   };
   window.__TAURI__ = {
     core: {

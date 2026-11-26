@@ -143,9 +143,12 @@ fn run_capture(app: &AppHandle, preset: Preset) -> Result<(), String> {
     }
     let started = Instant::now();
     let cursor_img = if preset.capture_cursor { cursor::grab() } else { None };
-    let cursor_pos = app.cursor_position().ok().map(|p| (p.x, p.y));
-    let monitor = capture::pick_monitor(cursor_pos)?;
-    let frozen = capture::freeze_monitor(&monitor)?;
+    let frozen = if preset.mode == Mode::AllScreens {
+        capture::freeze_all_monitors()?
+    } else {
+        let cursor_pos = app.cursor_position().ok().map(|p| (p.x, p.y));
+        capture::freeze_monitor(&capture::pick_monitor(cursor_pos)?)?
+    };
     let source = source_info(&frozen, &st.settings.lock());
 
     let seq = st.seq.fetch_add(1, Ordering::SeqCst) + 1;
@@ -169,11 +172,14 @@ fn run_capture(app: &AppHandle, preset: Preset) -> Result<(), String> {
         selftest: st.selftest,
     };
     let (w, h) = (frozen.frame.width as i32, frozen.frame.height as i32);
-    let overlay = app.get_webview_window("overlay").ok_or("janela overlay em falta")?;
-    place_over_monitor(&overlay, &frozen)?;
+    let direct = matches!(mode, Mode::Fullscreen | Mode::AllScreens);
+    if !direct {
+        let overlay = app.get_webview_window("overlay").ok_or("janela overlay em falta")?;
+        place_over_monitor(&overlay, &frozen)?;
+    }
     *st.session.lock() = Some(Session { frozen, preset, cursor: cursor_img, source, started });
 
-    if mode == Mode::Fullscreen {
+    if direct {
         return finish_selection_inner(app, 0, 0, w, h);
     }
     app.emit_to("overlay", "overlay:frame", payload).map_err(|e| e.to_string())
@@ -598,6 +604,61 @@ fn app_info(app: AppHandle) -> AppInfo {
     }
 }
 
+/// Abre um documento novo (já criado em memória): grava na biblioteca e mostra-o no Estúdio.
+fn open_new_document(app: &AppHandle, doc: Document) -> PathBuf {
+    let st = state(app);
+    let path = new_library_path(&st.settings.lock().library_dir);
+    queue_write(app, WriteJob::Save { path: path.clone(), doc: Box::new(doc.clone()) });
+    *st.open_doc.lock() = Some(OpenDoc { path: path.clone(), doc });
+    *st.selection_done.lock() = Some(Instant::now());
+    let seq = st.seq.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = app.emit_to("studio", "studio:open", json!({ "path": path, "seq": seq, "fromCapture": false, "selftest": false }));
+    path
+}
+
+/// CAP-09: cria uma captura nova a partir da imagem que está na área de transferência.
+#[tauri::command]
+async fn import_clipboard(app: AppHandle) -> Result<String, String> {
+    let img = app.clipboard().read_image().map_err(|_| "A área de transferência não tem nenhuma imagem.".to_string())?;
+    let doc = Document::from_capture(
+        &Rgba { width: img.width(), height: img.height(), data: img.rgba() },
+        1.0,
+        None,
+        Source { app: "Área de transferência".into(), ..Default::default() },
+        APP_VERSION,
+    )?;
+    Ok(open_new_document(&app, doc).to_string_lossy().to_string())
+}
+
+/// PLT-03: abre o painel de privacidade «Gravação do ecrã» do macOS (noutros sistemas não faz nada).
+#[tauri::command]
+fn open_privacy_settings() -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    std::process::Command::new("open")
+        .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// O macOS só aplica a permissão de Gravação do ecrã depois de a app reiniciar.
+#[tauri::command]
+fn restart_app(app: AppHandle) {
+    flush_writer(&app);
+    app.restart();
+}
+
+/// Sai depois de o Estúdio gravar alterações pendentes e de o escritor esvaziar a fila (NF-07).
+fn quit_gracefully(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let _ = app.emit_to("studio", "studio:flush", ());
+        std::thread::sleep(Duration::from_millis(900));
+        flush_writer(&app);
+        app.exit(0);
+    });
+}
+
 /// Erros de JavaScript das páginas, reencaminhados para o stderr do processo (diagnóstico).
 #[tauri::command]
 fn log_js(window: tauri::Window, message: String) {
@@ -658,11 +719,13 @@ fn selftest_next(app: AppHandle) {
         r.push(t);
         r.len()
     };
-    if n < SELFTEST_RUNS {
+    if n <= SELFTEST_RUNS {
+        // 3 ciclos de região e, no fim, 1 captura de todos os ecrãs (CAP-03).
+        let preset = if n < SELFTEST_RUNS { "regiao" } else { "todos" };
         let app2 = app.clone();
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(600));
-            begin_capture(&app2, "regiao");
+            begin_capture(&app2, preset);
         });
     } else {
         let app2 = app.clone();
@@ -813,11 +876,19 @@ fn finish_selftest(app: &AppHandle) {
     let st = state(app);
     flush_writer(app);
     let mut report = st.selftest_report.lock().clone();
-    let runs = st.selftest_runs.lock().clone();
+    let all_runs = st.selftest_runs.lock().clone();
+    let (region_runs, all_screens) = all_runs.split_at(all_runs.len().min(SELFTEST_RUNS));
+    // Média «a quente»: só os ciclos de região, sem o 1.º (arranque a frio).
     let avg = |f: fn(&RunTimings) -> f64| {
-        let v: Vec<f64> = runs.iter().skip(1).map(f).collect();
+        let v: Vec<f64> = region_runs.iter().skip(1).map(f).collect();
         if v.is_empty() { 0.0 } else { (v.iter().sum::<f64>() / v.len() as f64 * 10.0).round() / 10.0 }
     };
+    let monitors: Vec<Value> = xcap::Monitor::all()
+        .map(|ms| ms.iter().map(|m| json!([m.x().unwrap_or(0), m.y().unwrap_or(0), m.width().unwrap_or(0), m.height().unwrap_or(0)])).collect())
+        .unwrap_or_default();
+    report["all_screens"] = json!({ "monitors": monitors, "image": all_screens.first().map(|r| r.image) });
+    let all_ok = all_screens.first().map(|a| region_runs.iter().all(|r| a.image.0 >= r.image.0 && a.image.1 >= r.image.1)).unwrap_or(false);
+    let runs = region_runs.to_vec();
     report["runs"] = serde_json::to_value(&runs).unwrap_or_default();
     report["warm_avg"] = json!({
         "capture_ms": avg(|r| r.capture_ms),
@@ -838,8 +909,9 @@ fn finish_selftest(app: &AppHandle) {
     let pass = report["hud_exclusion"]["pass"].as_bool().unwrap_or(false)
         && runs.len() == SELFTEST_RUNS
         && runs.iter().all(|r| r.overlay_visible_ms > 0.0 && r.studio_visible_ms > 0.0)
-        && files == SELFTEST_RUNS
-        && indexed == SELFTEST_RUNS
+        && all_ok
+        && files == SELFTEST_RUNS + 1
+        && indexed == SELFTEST_RUNS + 1
         && reopened;
     report["pass"] = json!(pass);
     let out = std::env::temp_dir().join("recorte-selftest.json");
@@ -943,6 +1015,9 @@ pub fn run() {
             settings_set,
             pick_folder,
             log_js,
+            import_clipboard,
+            open_privacy_settings,
+            restart_app,
             selftest_next
         ])
         .setup(move |app| {
@@ -969,11 +1044,13 @@ pub fn run() {
             let mi_region = MenuItem::with_id(app, "p:regiao", "Capturar região", true, None::<&str>)?;
             let mi_window = MenuItem::with_id(app, "p:janela", "Capturar janela", true, None::<&str>)?;
             let mi_full = MenuItem::with_id(app, "p:ecra", "Capturar ecrã inteiro", true, None::<&str>)?;
+            let mi_all = MenuItem::with_id(app, "p:todos", "Capturar todos os ecrãs", true, None::<&str>)?;
+            let mi_clip = MenuItem::with_id(app, "clipboard", "Nova a partir da área de transferência", true, None::<&str>)?;
             let mi_hud = MenuItem::with_id(app, "hud", "Mostrar barra de captura", true, None::<&str>)?;
             let mi_quit = MenuItem::with_id(app, "quit", "Sair do Recorte", true, None::<&str>)?;
             let sep = PredefinedMenuItem::separator(app)?;
             let sep2 = PredefinedMenuItem::separator(app)?;
-            let menu = Menu::with_items(app, &[&mi_studio, &sep, &mi_region, &mi_window, &mi_full, &sep2, &mi_hud, &mi_quit])?;
+            let menu = Menu::with_items(app, &[&mi_studio, &sep, &mi_region, &mi_window, &mi_full, &mi_all, &mi_clip, &sep2, &mi_hud, &mi_quit])?;
             let mut tray = TrayIconBuilder::with_id("main").tooltip("Recorte").menu(&menu).on_menu_event(|app, event| {
                 let id = event.id.as_ref();
                 if let Some(p) = id.strip_prefix("p:") {
@@ -987,9 +1064,15 @@ pub fn run() {
                     if let Some(w) = app.get_webview_window("hud") {
                         let _ = w.show();
                     }
+                } else if id == "clipboard" {
+                    let app = app.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Err(e) = import_clipboard(app.clone()).await {
+                            let _ = app.emit("capture:error", e);
+                        }
+                    });
                 } else if id == "quit" {
-                    flush_writer(app);
-                    app.exit(0);
+                    quit_gracefully(app);
                 }
             });
             if let Some(icon) = app.default_window_icon() {

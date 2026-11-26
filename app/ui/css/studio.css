@@ -6,7 +6,7 @@
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; background: var(--bg); color: var(--fg);
   font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
-body { display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
+body { display: grid; grid-template-rows: auto auto 1fr auto; overflow: hidden; }
 button, input, select, textarea { font: inherit; color: inherit; }
 button { background: var(--panel2); border: 1px solid var(--line); border-radius: var(--radius); padding: 6px 11px; cursor: pointer; }
 button:hover { border-color: #3c5550; }
@@ -145,3 +145,9 @@ table.presets { width: 100%; border-collapse: collapse; margin: 8px 0; }
 .toast.show { opacity: 1; transform: translateX(-50%); }
 .toast.err { border-color: var(--danger); }
 @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+
+/* aviso de permissões (macOS) */
+.permission { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 14px; background: #3a2a12; border-bottom: 1px solid #6b4b1c; }
+.permission[hidden] { display: none; }
+.permission span { color: #e9d3ad; flex: 1 1 320px; }
+.presets td.fx label { display: inline-flex; gap: 4px; margin: 0 8px 0 0; color: var(--fg); }

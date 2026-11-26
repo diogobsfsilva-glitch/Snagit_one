@@ -3,7 +3,7 @@ import { invoke, invokeRaw, modKey } from './api.js';
 import {
   History, PALETTE, bbox, contentSize, defaultsFor, hitTest, moveBy, normRect, normalizePage, renumberSteps, stepLabel, uid,
 } from './model.js';
-import { compose, ensureAssets, renderPng, renderThumbnail, rotatePoint, unrotatePoint, layoutText } from './render.js';
+import { compose, ensureAssets, ensureFlipped, renderPng, renderThumbnail, rotatePoint, unrotatePoint, layoutText } from './render.js';
 
 const TOOLS = [
   ['select', 'Selecionar', 'V'], ['arrow', 'Seta', 'A'], ['line', 'Linha', 'L'], ['rect', 'Retângulo', 'R'],
@@ -382,6 +382,14 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     page.size = page.rotation % 180 === 0 ? [Math.round(w), Math.round(h)] : [Math.round(h), Math.round(w)];
     cropRect = null; setTool('select'); change();
   }
+  async function flip(axis) {
+    snapshot();
+    const f = { h: false, v: false, ...page.background.flip };
+    f[axis] = !f[axis];
+    page.background.flip = f;
+    await ensureFlipped(page, images);
+    change();
+  }
   function rotate(deg) {
     snapshot();
     page.rotation = (page.rotation + deg + 360) % 360;
@@ -469,6 +477,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     const border = page.effects.find((e) => e.type === 'border'), shadow = page.effects.find((e) => e.type === 'shadow');
     h += `<h3>Imagem</h3>
       <div class="row"><button data-a="rotl" title="Rodar à esquerda">⟲ 90°</button><button data-a="rotr" title="Rodar à direita">⟳ 90°</button><button data-a="croptool">Recortar</button></div>
+      <div class="row"><button data-a="fliph" class="${page.background.flip?.h ? 'on' : ''}" title="Espelhar o fundo na horizontal (as anotações não mudam)">⇋ Espelhar</button><button data-a="flipv" class="${page.background.flip?.v ? 'on' : ''}" title="Espelhar o fundo na vertical">⇵ Inverter</button></div>
       <label>Tamanho de saída <output>${Math.round(page.outputScale * 100)}% · ${Math.round(page.size[0] * page.outputScale)} × ${Math.round(page.size[1] * page.outputScale)} px</output></label>
       <input type="range" min="10" max="200" step="5" value="${Math.round(page.outputScale * 100)}" data-a="outscale">
       <h3>Efeitos</h3>
@@ -499,6 +508,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       case 'del': return removeSelected();
       case 'rotl': return rotate(-90);
       case 'rotr': return rotate(90);
+      case 'fliph': return flip('h');
+      case 'flipv': return flip('v');
       case 'croptool': return setTool('crop');
       case 'crop-apply': return applyCrop();
       case 'crop-cancel': cropRect = null; return setTool('select');

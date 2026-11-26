@@ -63,7 +63,7 @@ const settingsDialog = openSettings($('#settings'), { onSaved: async () => { awa
 async function loadPresets() {
   const presets = await invoke('presets_get');
   $('#capture-menu').innerHTML = presets.map((p) => `<button data-preset="${p.id}"><span>${p.name}</span><kbd>${hotkeyLabel(p.hotkey)}</kbd></button>`).join('')
-    + '<hr><button data-open-settings>Gerir presets…</button>';
+    + '<hr><button data-clipboard>Nova a partir da área de transferência</button><button data-open-settings>Gerir presets…</button>';
 }
 $('#capture-btn').addEventListener('click', () => invoke('start_capture', { presetId: 'regiao' }));
 $('#capture-more').addEventListener('click', (e) => { e.stopPropagation(); $('#capture-menu').classList.toggle('open'); });
@@ -72,6 +72,7 @@ $('#capture-menu').addEventListener('click', (e) => {
   $('#capture-menu').classList.remove('open');
   if (b.dataset.preset) invoke('start_capture', { presetId: b.dataset.preset });
   if (b.dataset.openSettings !== undefined) settingsDialog.open();
+  if (b.dataset.clipboard !== undefined) invoke('import_clipboard').catch((err) => toast(String(err), 'err'));
 });
 document.addEventListener('click', () => { $('#capture-menu').classList.remove('open'); $('#export-menu').classList.remove('open'); });
 
@@ -129,12 +130,34 @@ listen('library:error', ({ payload }) => toast('Erro na biblioteca: ' + payload,
 listen('capture:done', ({ payload }) => { if (payload.copied) toast('Captura copiada para a área de transferência'); });
 listen('capture:error', ({ payload }) => toast('Erro na captura: ' + payload, 'err'));
 listen('presets:changed', loadPresets);
+// Gravar alterações pendentes ao esconder, ao perder o foco e antes de sair (NF-07).
+listen('studio:flush', () => editor.save());
+document.addEventListener('visibilitychange', () => { if (document.hidden) editor.save(); });
+window.addEventListener('blur', () => editor.save());
+
+// PLT-03: guia de permissão de Gravação do ecrã (macOS).
+async function checkPermission() {
+  const info = await invoke('app_info');
+  const bar = $('#permission');
+  if (info.screenPermission) { bar.hidden = true; return; }
+  bar.hidden = false;
+  bar.innerHTML = `<b>O Recorte precisa da permissão «Gravação do ecrã».</b>
+    <span>Abra Definições do Sistema → Privacidade e segurança → Gravação do ecrã, ative o Recorte e reinicie a app.</span>
+    <button data-p="open">Abrir definições</button><button data-p="check">Verificar de novo</button><button data-p="restart" class="primary">Reiniciar o Recorte</button>`;
+}
+$('#permission').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-p]'); if (!b) return;
+  if (b.dataset.p === 'open') invoke('open_privacy_settings');
+  if (b.dataset.p === 'check') checkPermission();
+  if (b.dataset.p === 'restart') invoke('restart_app');
+});
 
 // ---------- arranque ----------
 (async () => {
   settings = await invoke('settings_get');
   tray.setMax(settings.trayMaxItems);
   await loadPresets();
+  checkPermission();
   const doc = await invoke('doc_current');
   if (doc) await openDoc(doc); else setView('library');
   tray.refresh(currentPath);
