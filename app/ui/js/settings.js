@@ -2,7 +2,7 @@
 import { invoke, hotkeyLabel, isMac } from './api.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const MODES = { region: 'Região', window: 'Janela', fullscreen: 'Ecrã inteiro', allscreens: 'Todos os ecrãs' };
+const MODES = { region: 'Região', window: 'Janela', fullscreen: 'Ecrã inteiro', allscreens: 'Todos os ecrãs', scrolling: 'Rolagem' };
 // Efeitos que um preset pode aplicar logo na captura (PRE-01), no mesmo esquema que `page.effects`.
 const FX = {
   border: { type: 'border', color: '#1C2024FF', width: 4 },

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <title>Recorte — rolagem</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+    body { font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; color: #e6f0ee; }
+    .bar { box-sizing: border-box; height: 100%; display: flex; align-items: center; gap: 10px; padding: 0 12px;
+      background: #151f1d; border: 1px solid #273733; border-radius: 12px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #ef6b73; animation: pulse 1s infinite alternate; flex: none; }
+    @keyframes pulse { to { opacity: .35; } }
+    .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .txt b { font-weight: 600; }
+    .txt small { color: #88a19c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .txt small.warn { color: #ffc53d; }
+    button { font: inherit; color: inherit; background: #1b2725; border: 1px solid #273733; border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+    button.primary { background: #14b8a6; color: #032621; border-color: #14b8a6; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="bar" role="status" aria-live="polite">
+    <span class="dot" aria-hidden="true"></span>
+    <div class="txt"><b id="state">A rolar e a capturar…</b><small id="info">Esc ou «Parar» para terminar</small></div>
+    <button id="cancel" title="Descartar a captura">Cancelar</button>
+    <button id="stop" class="primary" title="Terminar e guardar o que já foi capturado (Esc)">Parar</button>
+  </div>
+  <script type="module">
+    const { invoke } = window.__TAURI__.core;
+    const { listen } = window.__TAURI__.event;
+    const fmt = (n) => n.toLocaleString('pt-PT');
+    const info = document.getElementById('info');
+    let warnTimer = 0;
+    await listen('scroll:progress', ({ payload: p }) => {
+      document.getElementById('state').textContent = `${p.frames} fotograma${p.frames === 1 ? '' : 's'} · ${fmt(p.height)} px`;
+      if (p.warn) {
+        info.textContent = p.warn; info.className = 'warn';
+        clearTimeout(warnTimer);
+        warnTimer = setTimeout(() => { info.textContent = 'Esc ou «Parar» para terminar'; info.className = ''; }, 2500);
+      }
+    });
+    document.getElementById('stop').addEventListener('click', () => invoke('scroll_stop', { cancel: false }));
+    document.getElementById('cancel').addEventListener('click', () => invoke('scroll_stop', { cancel: true }));
+  </script>
+</body>
+</html>

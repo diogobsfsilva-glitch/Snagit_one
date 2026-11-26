@@ -9,13 +9,16 @@ mod capture;
 mod cursor;
 mod ocr;
 mod share;
+mod stitch;
+mod scroll;
+mod scrollcap;
 pub mod document;
 pub mod export;
 pub mod library;
 pub mod presets;
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU8, Ordering};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -102,6 +105,9 @@ pub struct AppState {
     print_png: Mutex<Option<Vec<u8>>>,
     /// Documentos carregados para o diálogo «Combinar» (id da biblioteca → documento).
     combine_docs: Mutex<std::collections::HashMap<String, Document>>,
+    /// Captura com rolagem: 0 a correr, 1 parar e guardar, 2 cancelar (ver `scrollcap`).
+    scroll_stop: AtomicU8,
+    scrolling: AtomicBool,
 }
 
 fn state(app: &AppHandle) -> State<'_, AppState> {
@@ -229,6 +235,17 @@ fn finish_selection_inner(app: &AppHandle, x: i32, y: i32, w: i32, h: i32) -> Re
     let st = state(app);
     let session = st.session.lock().take().ok_or("não há captura em curso")?;
     hide_overlay(app);
+    if session.preset.mode == Mode::Scrolling {
+        let app2 = app.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = run_scrolling(&app2, session, x, y, w, h) {
+                eprintln!("[recorte] rolagem: {e}");
+                state(&app2).busy.store(false, Ordering::SeqCst);
+                let _ = app2.emit("capture:error", e);
+            }
+        });
+        return Ok(());
+    }
     let t = Instant::now();
     let crop = capture::crop(&session.frozen.frame, x, y, w, h)?;
 
@@ -245,6 +262,12 @@ fn finish_selection_inner(app: &AppHandle, x: i32, y: i32, w: i32, h: i32) -> Re
             hotspot: c.hotspot,
         })
     });
+    deliver(app, &session, &crop, cursor_obj, t)
+}
+
+/// Cria o documento de uma captura e entrega-o (área de transferência, biblioteca, OCR, Estúdio).
+fn deliver(app: &AppHandle, session: &Session, crop: &capture::Frame, cursor_obj: Option<document::CursorObject>, t: Instant) -> Result<(), String> {
+    let st = state(app);
     let img = Rgba { width: crop.width, height: crop.height, data: &crop.rgba };
     let mut doc = Document::from_capture(&img, session.frozen.scale, cursor_obj, session.source.clone(), APP_VERSION)?;
     if let Some((_, page)) = doc.pages.first_mut() {
@@ -281,6 +304,145 @@ fn finish_selection_inner(app: &AppHandle, x: i32, y: i32, w: i32, h: i32) -> Re
         let _ = app.emit("capture:done", json!({ "path": path, "copied": session.preset.copy_to_clipboard }));
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Captura com rolagem (SCR-01…05)
+// ---------------------------------------------------------------------------------------------
+
+fn escape_shortcut() -> Shortcut {
+    Shortcut::new(None, tauri_plugin_global_shortcut::Code::Escape)
+}
+
+fn run_scrolling(app: &AppHandle, session: Session, x: i32, y: i32, w: i32, h: i32) -> Result<(), String> {
+    let st = state(app);
+    let f = &session.frozen;
+    // Seleção em píxeis da imagem → unidades do monitor (xcap) e centro em píxeis físicos do ecrã.
+    let k = f.scale.max(0.1);
+    let u = |v: i32| (v as f64 / k).round() as i32;
+    let (ux, uy, uw, uh) = (u(x), u(y), u(w).max(1), u(h).max(1));
+    let phys = if cfg!(target_os = "macos") { k } else { 1.0 };
+    let (cx, cy) = (f.mon_x + ux + uw / 2, f.mon_y + uy + uh / 2);
+    let center = ((cx as f64 * phys).round() as i32, (cy as f64 * phys).round() as i32);
+    let monitor = xcap::Monitor::from_point(cx, cy).map_err(|e| e.to_string())?;
+    let region = scrollcap::Region { x: ux.max(0) as u32, y: uy.max(0) as u32, w: uw as u32, h: uh as u32, center };
+
+    st.scroll_stop.store(scrollcap::RUNNING, Ordering::SeqCst);
+    st.scrolling.store(true, Ordering::SeqCst);
+    let _ = app.global_shortcut().register(escape_shortcut());
+    show_scroll_hud(app, f);
+    std::thread::sleep(Duration::from_millis(250)); // a camada de seleção acabou de esconder-se
+    let t = Instant::now();
+    let tmp = st.data_dir.join("rolagem-tmp").join(uuid::Uuid::new_v4().to_string());
+    let app2 = app.clone();
+    let result = scrollcap::run(&monitor, &region, &st.scroll_stop, tmp, false, move |p| {
+        let _ = app2.emit_to("scroll-hud", "scroll:progress", p);
+    });
+    let _ = app.global_shortcut().unregister(escape_shortcut());
+    st.scrolling.store(false, Ordering::SeqCst);
+    if let Some(hud) = app.get_webview_window("scroll-hud") {
+        let _ = hud.close();
+    }
+    match result? {
+        None => {
+            st.busy.store(false, Ordering::SeqCst);
+            let _ = app.emit("capture:cancelled", Value::Null);
+            Ok(())
+        }
+        Some(shot) => {
+            let frame = capture::Frame { width: shot.width, height: shot.height, rgba: std::sync::Arc::new(shot.rgba) };
+            deliver(app, &session, &frame, None, t)
+        }
+    }
+}
+
+/// HUD da rolagem: no topo do monitor, sem roubar o foco e excluído das capturas.
+fn show_scroll_hud(app: &AppHandle, f: &Frozen) {
+    if let Some(old) = app.get_webview_window("scroll-hud") {
+        let _ = old.close();
+    }
+    let (w, h) = (460.0, 64.0);
+    // Posição lógica: no Windows `mon_*` são píxeis físicos (dividir pela escala); no macOS já são pontos.
+    let div = if cfg!(target_os = "macos") { 1.0 } else { app.get_webview_window("studio").and_then(|s| s.scale_factor().ok()).unwrap_or(1.0) };
+    let lx = (f.mon_x as f64 + f.mon_w as f64 / 2.0) / div - w / 2.0;
+    let ly = f.mon_y as f64 / div + 12.0;
+    let built = WebviewWindowBuilder::new(app, "scroll-hud", WebviewUrl::App("scroll.html".into()))
+        .title("Recorte — rolagem")
+        .inner_size(w, h)
+        .position(lx, ly)
+        .decorations(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .content_protected(true)
+        .build();
+    if let Err(e) = built {
+        eprintln!("[recorte] HUD da rolagem: {e}");
+    }
+}
+
+/// Botões do HUD: parar e guardar (`cancel = false`) ou cancelar.
+#[tauri::command]
+fn scroll_stop(app: AppHandle, cancel: bool) {
+    state(&app).scroll_stop.store(if cancel { scrollcap::CANCEL } else { scrollcap::STOP }, Ordering::SeqCst);
+}
+
+/// Autoteste da rolagem (Windows): uma janela própria com uma página longa, sempre por cima; a captura
+/// só rola enquanto essa janela for a que está visível no ponto (nunca mexe noutras aplicações).
+fn selftest_scroll(app: &AppHandle) -> Value {
+    if !cfg!(windows) {
+        return json!({ "skipped": "rolagem automática ainda não disponível neste sistema" });
+    }
+    let run = || -> Result<Value, String> {
+        let win = WebviewWindowBuilder::new(app, "scroll-test", WebviewUrl::App("scrolltest.html".into()))
+            .title("Recorte — ensaio de rolagem")
+            .inner_size(640.0, 520.0)
+            .position(60.0, 60.0)
+            .always_on_top(true)
+            .build()
+            .map_err(|e| e.to_string())?;
+        std::thread::sleep(Duration::from_millis(2500));
+        let (pos, size) = (win.inner_position().map_err(|e| e.to_string())?, win.inner_size().map_err(|e| e.to_string())?);
+        let scale = win.scale_factor().unwrap_or(1.0);
+        let center = (pos.x + size.width as i32 / 2, pos.y + size.height as i32 / 2);
+        if !scroll::owned_by_us(center.0, center.1) {
+            let _ = win.close();
+            return Err("a janela de ensaio está tapada por outra janela".into());
+        }
+        let m = xcap::Monitor::from_point(center.0, center.1).map_err(|e| e.to_string())?;
+        let (mx, my) = (m.x().unwrap_or(0), m.y().unwrap_or(0));
+        let region = scrollcap::Region { x: (pos.x - mx).max(0) as u32, y: (pos.y - my).max(0) as u32, w: size.width, h: size.height, center };
+        let stop = AtomicU8::new(scrollcap::RUNNING);
+        let t = Instant::now();
+        let mut last = None;
+        let mut warnings = 0;
+        let tmp = state(app).data_dir.join("rolagem-tmp").join("autoteste");
+        let shot = scrollcap::run(&m, &region, &stop, tmp, true, |p| {
+            if p.warn.is_some() {
+                warnings += 1;
+            }
+            last = Some(p);
+        });
+        let _ = win.close();
+        let shot = shot?.ok_or("cancelada")?;
+        let last = last.ok_or("sem progresso")?;
+        // Imagem do ensaio (só a página de teste da app), para inspeção em modo de diagnóstico.
+        if std::env::var_os("RECORTE_DEBUG_SCROLL").is_some() {
+            if let Some(img) = image::RgbaImage::from_raw(shot.width, shot.height, shot.rgba.clone()) {
+                let _ = img.save(std::env::temp_dir().join("recorte-selftest-rolagem.png"));
+            }
+        }
+        // A página de ensaio tem 3 648 px CSS de altura (cabeçalho fixo de 48 + 120 linhas de 30).
+        let expected = (3648.0 * scale).round();
+        let err = (shot.height as f64 - expected).abs() / expected;
+        Ok(json!({
+            "method": last.method, "frames": last.frames, "warnings": warnings,
+            "image": [shot.width, shot.height], "expected_height": expected,
+            "height_error": (err * 1000.0).round() / 1000.0, "ms": capture::ms(t), "pass": err < 0.02,
+        }))
+    };
+    run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
 }
 
 fn new_library_path(dir: &Path) -> PathBuf {
@@ -1136,13 +1298,16 @@ fn finish_selftest(app: &AppHandle) {
         (files, items.len(), reopened)
     };
     report["library"] = json!({ "rcx_files": files, "indexed": indexed, "reopened_ok": reopened });
+    report["scrolling"] = selftest_scroll(app);
+    let scroll_ok = report["scrolling"]["skipped"].is_string() || report["scrolling"]["pass"].as_bool().unwrap_or(false);
     let pass = report["hud_exclusion"]["pass"].as_bool().unwrap_or(false)
         && runs.len() == SELFTEST_RUNS
         && runs.iter().all(|r| r.overlay_visible_ms > 0.0 && r.studio_visible_ms > 0.0)
         && all_ok
         && files == SELFTEST_RUNS + 1
         && indexed == SELFTEST_RUNS + 1
-        && reopened;
+        && reopened
+        && scroll_ok;
     report["pass"] = json!(pass);
     let out = std::env::temp_dir().join("recorte-selftest.json");
     let text = serde_json::to_string_pretty(&report).unwrap_or_default();
@@ -1168,6 +1333,10 @@ pub fn run() {
     let shortcuts = tauri_plugin_global_shortcut::Builder::new()
         .with_handler(|app, shortcut, event| {
             if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            if state(app).scrolling.load(Ordering::SeqCst) && *shortcut == escape_shortcut() {
+                state(app).scroll_stop.store(scrollcap::STOP, Ordering::SeqCst);
                 return;
             }
             let id = state(app).hotkeys.lock().iter().find(|(s, _)| s == shortcut).map(|(_, id)| id.clone());
@@ -1215,6 +1384,8 @@ pub fn run() {
         data_dir,
         print_png: Mutex::new(None),
         combine_docs: Mutex::new(Default::default()),
+        scroll_stop: AtomicU8::new(0),
+        scrolling: AtomicBool::new(false),
     };
 
     tauri::Builder::default()
@@ -1236,6 +1407,7 @@ pub fn run() {
             doc_save,
             ocr_current,
             combine_load,
+            scroll_stop,
             combine_release,
             doc_create_from_png,
             clipboard_text,

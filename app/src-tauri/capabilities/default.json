@@ -7,7 +7,9 @@
     "overlay",
     "studio",
     "control",
-    "print"
+    "print",
+    "scroll-hud",
+    "scroll-test"
   ],
   "permissions": [
     "core:default",

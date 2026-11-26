@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <title>Recorte — ensaio de rolagem</title>
+  <!-- Página do autoteste da captura com rolagem: 48 px de cabeçalho fixo + 120 linhas de 30 px = 3 648 px. -->
+  <style>
+    html, body { margin: 0; padding: 0; }
+    html { scroll-behavior: auto; }
+    body { font: 15px system-ui, -apple-system, "Segoe UI", sans-serif; background: #fff; color: #1c2024; }
+    header { position: sticky; top: 0; height: 48px; box-sizing: border-box; display: flex; align-items: center; padding: 0 16px;
+      background: #107a6e; color: #fff; font-weight: 600; }
+    .row { height: 30px; box-sizing: border-box; display: flex; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid #e4e8e7; }
+    .row i { width: 6px; height: 18px; border-radius: 3px; flex: none; }
+    .row span { white-space: nowrap; }
+  </style>
+</head>
+<body>
+  <header>Ensaio da captura com rolagem</header>
+  <main id="rows"></main>
+  <script>
+    const words = ['captura', 'rolagem', 'página', 'junção', 'fotograma', 'sobreposição', 'cabeçalho', 'linha', 'teste', 'imagem'];
+    document.getElementById('rows').innerHTML = Array.from({ length: 120 }, (_, i) => {
+      const n = i + 1, text = Array.from({ length: 2 + (n % 7) }, (_, k) => words[(n * 3 + k * 7) % words.length]).join(' ');
+      return `<div class="row"><i style="background:hsl(${(n * 47) % 360} 70% 50%)"></i><span><b>Linha ${String(n).padStart(3, '0')}</b> · ${text}</span></div>`;
+    }).join('');
+  </script>
+</body>
+</html>

@@ -12,6 +12,8 @@ pub enum Mode {
     Fullscreen,
     /// Todos os monitores numa só imagem.
     AllScreens,
+    /// Região com rolagem automática (SCR-01).
+    Scrolling,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -102,6 +104,7 @@ pub fn default_presets() -> Vec<Preset> {
         p("janela", "Janela", Mode::Window, Some("CommandOrControl+Shift+1"), false, true),
         p("ecra", "Ecrã inteiro", Mode::Fullscreen, Some("CommandOrControl+Shift+9"), false, true),
         p("rapida", "Região → área de transferência", Mode::Region, Some("CommandOrControl+Shift+8"), true, false),
+        p("rolagem", "Rolagem (página longa)", Mode::Scrolling, Some("CommandOrControl+Shift+7"), false, true),
         p("todos", "Todos os ecrãs", Mode::AllScreens, None, false, true),
     ]
 }
