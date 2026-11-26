@@ -6,11 +6,13 @@
     "hud",
     "overlay",
     "studio",
-    "control"
+    "control",
+    "print"
   ],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
-    "core:window:allow-hide"
+    "core:window:allow-hide",
+    "core:window:allow-close"
   ]
 }

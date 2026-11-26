@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <title>Imprimir — Recorte</title>
+  <style>
+    :root { color-scheme: light; }
+    body { margin: 0; font: 14px system-ui, sans-serif; background: #e9eeed; color: #1c2024; }
+    header { display: flex; gap: 10px; align-items: center; padding: 10px 14px; background: #fff; border-bottom: 1px solid #cfd8d6; }
+    header .grow { flex: 1; }
+    button, select { font: inherit; padding: 6px 12px; border-radius: 7px; border: 1px solid #b9c6c3; background: #fff; }
+    button.primary { background: #107a6e; color: #fff; border-color: #107a6e; }
+    main { display: grid; place-items: center; padding: 24px; }
+    .sheet { background: #fff; box-shadow: 0 6px 24px #0002; padding: 12mm; max-width: 100%; box-sizing: border-box; }
+    .sheet img { display: block; max-width: 100%; height: auto; margin: 0 auto; }
+    body.fit .sheet img { max-height: calc(100vh - 140px); }
+    @media print {
+      @page { margin: 12mm; }
+      header { display: none; }
+      body { background: #fff; }
+      main { padding: 0; display: block; }
+      .sheet { box-shadow: none; padding: 0; }
+      body.fit .sheet img { max-width: 100%; max-height: 100vh; width: auto; }
+      body.actual .sheet img { max-width: none; }
+    }
+  </style>
+</head>
+<body class="fit">
+  <header>
+    <strong>Pré-visualização</strong>
+    <label>Tamanho <select id="mode"><option value="fit">Ajustar à página</option><option value="actual">Tamanho real</option></select></label>
+    <span class="grow"></span>
+    <button id="cancel">Fechar</button>
+    <button id="print" class="primary">Imprimir…</button>
+  </header>
+  <main><div class="sheet"><img id="img" alt="Imagem a imprimir" /></div></main>
+  <script type="module">
+    const { invoke } = window.__TAURI__.core;
+    const bytes = await invoke('print_payload');
+    const img = document.getElementById('img');
+    img.src = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: 'image/png' }));
+    await img.decode().catch(() => {});
+    document.getElementById('mode').addEventListener('change', (e) => { document.body.className = e.target.value; });
+    const doPrint = () => invoke('print_now').catch(() => window.print());
+    document.getElementById('print').addEventListener('click', doPrint);
+    document.getElementById('cancel').addEventListener('click', () => window.__TAURI__.window.getCurrentWindow().close());
+    doPrint();
+  </script>
+</body>
+</html>

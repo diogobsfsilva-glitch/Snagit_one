@@ -47,7 +47,8 @@ input[type=color] { width: 34px; height: 28px; padding: 2px; }
 .menu hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
 body[data-view="library"] .doc-only { display: none !important; }
 
-main { position: relative; min-height: 0; }
+main { position: relative; min-height: 0; grid-row: 3; }
+.topbar { grid-row: 1; } .permission { grid-row: 2; } .bottombar { grid-row: 4; }
 main > section { position: absolute; inset: 0; }
 body[data-view="library"] .view-editor, body[data-view="editor"] .view-library { display: none; }
 
@@ -151,3 +152,14 @@ table.presets { width: 100%; border-collapse: collapse; margin: 8px 0; }
 .permission[hidden] { display: none; }
 .permission span { color: #e9d3ad; flex: 1 1 320px; }
 .presets td.fx label { display: inline-flex; gap: 4px; margin: 0 8px 0 0; color: var(--fg); }
+
+/* v1: carimbos, cor da imagem, temas, partilha */
+.stamps { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
+.stamps .stamp { padding: 4px; aspect-ratio: 1; display: grid; place-items: center; }
+.stamps .stamp img { width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.props details { margin: 6px 0; }
+.props details summary { cursor: pointer; color: var(--muted); padding: 4px 0; }
+.props .sides { flex-wrap: wrap; gap: 4px 10px; }
+.theme-preview { display: flex; gap: 4px; margin: 6px 0; }
+.theme-preview span { flex: 1; height: 14px; border-radius: 3px; background: var(--c); border: 1px solid #0b100f; }
+dialog textarea.ocr { width: 100%; min-height: 220px; font: 13px/1.45 ui-monospace, Consolas, monospace; }

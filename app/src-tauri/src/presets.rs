@@ -58,6 +58,18 @@ pub struct Settings {
     pub tray_max_items: u32,
     #[serde(default = "yes")]
     pub show_capture_bar: bool,
+    /// Reconhecer texto das capturas em segundo plano, para a pesquisa (OCR-03).
+    #[serde(default = "yes")]
+    pub auto_ocr: bool,
+    /// Programas para «Abrir com» (OUT-03).
+    #[serde(default)]
+    pub programs: Vec<Program>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Program {
+    pub name: String,
+    pub path: String,
 }
 
 impl Default for Settings {
@@ -67,6 +79,8 @@ impl Default for Settings {
             capture_metadata: CaptureMetadata { app: true, window_title: false, url: false },
             tray_max_items: 25,
             show_capture_bar: true,
+            auto_ocr: true,
+            programs: Vec::new(),
         }
     }
 }

@@ -51,7 +51,7 @@ export function openSettings(dialog, { onSaved }) {
           <td><input data-f="hotkey" class="hotkey" readonly placeholder="clique e prima…" value="${esc(hotkeyLabel(p.hotkey))}" data-raw="${esc(p.hotkey || '')}">
               <button type="button" data-clear="${i}" class="icon" title="Sem atalho">⌫</button></td>
           <td><button type="button" data-del="${i}" class="icon" title="Apagar preset">🗑</button></td></tr>`).join('')}</tbody></table>
-        <button type="button" data-add>+ Novo preset</button>
+        <div class="row"><button type="button" data-add>+ Novo preset</button><span class="grow"></span><button type="button" data-export>Exportar presets…</button><button type="button" data-import>Importar presets…</button></div>
         <p class="hint">Atalhos com ${isMac ? '⌘' : 'Ctrl'}/Alt/Shift + letra, número ou F-tecla. Estado atual: ${info.hotkeys.map(([n, ok]) => `${esc(hotkeyLabel(n))} ${ok ? '✓' : '<b class="err">ocupado</b>'}`).join(' · ') || '—'}</p>
       </section>
       <section data-pane="geral" hidden>
@@ -59,6 +59,9 @@ export function openSettings(dialog, { onSaved }) {
         <div class="row"><input data-s="libraryDir" value="${esc(settings.libraryDir)}" readonly><button type="button" data-pick>Escolher…</button></div>
         <label>Máximo de recentes na faixa inferior</label><input data-s="trayMaxItems" type="number" min="5" max="100" value="${settings.trayMaxItems}">
         <label class="check"><input data-s="showCaptureBar" type="checkbox" ${settings.showCaptureBar ? 'checked' : ''}> Mostrar a barra de captura</label>
+        <label class="check"><input data-s="autoOcr" type="checkbox" ${settings.autoOcr ? 'checked' : ''} ${info.platform === 'windows' ? '' : 'disabled'}> Reconhecer o texto das capturas para a pesquisa <small>(no dispositivo; ${info.platform === 'windows' ? 'motor do Windows' : 'ainda não disponível neste sistema'})</small></label>
+        <label>Programas para «Abrir com» <small>(um por linha: Nome = caminho do programa)</small></label>
+        <textarea data-s="programs" rows="3" placeholder="${isMac ? 'Pré-visualização = Preview' : 'Paint = mspaint.exe'}">${esc((settings.programs || []).map((p) => `${p.name} = ${p.path}`).join('\n'))}</textarea>
         <h3>Metadados guardados com cada captura</h3>
         <label class="check"><input data-m="app" type="checkbox" ${settings.captureMetadata.app ? 'checked' : ''}> Nome da aplicação</label>
         <label class="check"><input data-m="windowTitle" type="checkbox" ${settings.captureMetadata.windowTitle ? 'checked' : ''}> Título da janela <small>(pode conter dados pessoais)</small></label>
@@ -78,6 +81,23 @@ export function openSettings(dialog, { onSaved }) {
     if (b.dataset.add !== undefined) { collect(); presets.push({ id: 'p' + Date.now().toString(36), name: 'Novo preset', mode: 'region', delaySec: 0, captureCursor: true, copyToClipboard: false, openInStudio: true, hotkey: null, effects: [] }); render(); dialog.querySelector('[data-tab="presets"]').click(); }
     if (b.dataset.del !== undefined) { collect(); presets.splice(+b.dataset.del, 1); render(); }
     if (b.dataset.clear !== undefined) { const i = dialog.querySelector(`tr[data-i="${b.dataset.clear}"] .hotkey`); i.value = ''; i.dataset.raw = ''; }
+    if (b.dataset.export !== undefined) {
+      collect();
+      const content = JSON.stringify({ format: 'recorte-presets', version: 1, presets }, null, 2);
+      const p = await invoke('save_text_file', { name: 'presets-recorte', content, filter: 'Presets do Recorte', ext: 'json' }).catch((x) => { dialog.querySelector('[data-err]').textContent = String(x); });
+      if (p) dialog.querySelector('[data-err]').textContent = 'Presets exportados para ' + p;
+    }
+    if (b.dataset.import !== undefined) {
+      collect();
+      const err = dialog.querySelector('[data-err]');
+      try {
+        const text = await invoke('open_text_file', { filter: 'Presets do Recorte', ext: 'json' });
+        if (!text) return;
+        const added = parsePresets(text, presets);
+        presets.push(...added); render(); dialog.querySelector('[data-tab="presets"]').click();
+        dialog.querySelector('[data-err]').textContent = `${added.length} preset(s) importado(s). Reveja os atalhos e carregue em Guardar.`;
+      } catch (x) { err.textContent = 'Ficheiro inválido: ' + (x.message || x); }
+    }
     if (b.dataset.pick !== undefined) { const p = await invoke('pick_folder'); if (p) dialog.querySelector('[data-s="libraryDir"]').value = p; }
     if (b.dataset.save !== undefined) {
       collect();
@@ -117,10 +137,33 @@ export function openSettings(dialog, { onSaved }) {
       settings.libraryDir = s('libraryDir').value;
       settings.trayMaxItems = Math.max(5, Math.min(100, Number(s('trayMaxItems').value) || 25));
       settings.showCaptureBar = s('showCaptureBar').checked;
+      settings.autoOcr = s('autoOcr').checked;
+      settings.programs = s('programs').value.split('\n').map((l) => l.split('=')).filter((p) => p.length >= 2)
+        .map(([n, ...r]) => ({ name: n.trim(), path: r.join('=').trim() })).filter((p) => p.name && p.path);
       settings.captureMetadata.app = dialog.querySelector('[data-m="app"]').checked;
       settings.captureMetadata.windowTitle = dialog.querySelector('[data-m="windowTitle"]').checked;
     }
   }
 
   return { open: load };
+}
+
+/** Lê um ficheiro de presets exportado; ids e atalhos repetidos não substituem os existentes. */
+export function parsePresets(text, existing) {
+  const j = JSON.parse(text);
+  if (j.format !== 'recorte-presets' || !Array.isArray(j.presets)) throw new Error('não é um ficheiro de presets do Recorte');
+  const ids = new Set(existing.map((p) => p.id)), keys = new Set(existing.map((p) => p.hotkey).filter(Boolean));
+  return j.presets.slice(0, 50).map((p) => {
+    if (typeof p.name !== 'string' || !(p.mode in MODES)) throw new Error('preset inválido');
+    let id = String(p.id || 'p').replace(/[^\w-]/g, '').slice(0, 40) || 'p';
+    while (ids.has(id)) id = id + '-' + Math.random().toString(36).slice(2, 5);
+    ids.add(id);
+    const hotkey = p.hotkey && !keys.has(p.hotkey) ? String(p.hotkey) : null;
+    if (hotkey) keys.add(hotkey);
+    return {
+      id, name: p.name.slice(0, 40), mode: p.mode, delaySec: Math.max(0, Math.min(60, Number(p.delaySec) || 0)),
+      captureCursor: !!p.captureCursor, copyToClipboard: !!p.copyToClipboard, openInStudio: p.openInStudio !== false,
+      hotkey, effects: Array.isArray(p.effects) ? p.effects.filter((e) => e && typeof e.type === 'string').slice(0, 10) : [],
+    };
+  });
 }

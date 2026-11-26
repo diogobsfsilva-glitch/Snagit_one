@@ -10,6 +10,10 @@
 //   blur        { x,y,w,h, mode:'pixelate'|'blur'|'solid', strength, color }
 //   step        { x,y, r, label, seq:'numeric'|'lower'|'upper', color, textColor, shadow }
 //   image|cursor{ x,y,w,h, asset, hotspot? }
+//   callout     { x,y,w,h, tail:[x,y], shape:'rounded'|'ellipse'|'rect', fill, stroke, text, font, color, align, shadow }
+//   magnify     { x,y,w,h, scale, shape:'ellipse'|'rect', stroke, shadow }
+//   pen         { points:[[x,y]…], stroke, opacity }
+//   spotlight   { x,y,w,h, shape:'rounded'|'ellipse', dim }
 
 export const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
 
@@ -57,6 +61,11 @@ export function bbox(o) {
       return { x, y, w: Math.abs(o.b[0] - o.a[0]), h: Math.abs(o.b[1] - o.a[1]) };
     }
     case 'step': return { x: o.x - o.r, y: o.y - o.r, w: o.r * 2, h: o.r * 2 };
+    case 'pen': {
+      const xs = o.points.map((p) => p[0]), ys = o.points.map((p) => p[1]);
+      const x = Math.min(...xs), y = Math.min(...ys);
+      return { x, y, w: Math.max(...xs) - x, h: Math.max(...ys) - y };
+    }
     case 'text': return { x: o.x, y: o.y, w: o.w || o._mw || 10, h: o._mh || o.font.size * 1.3 };
     default: return { x: o.x, y: o.y, w: o.w, h: o.h };
   }
@@ -64,7 +73,15 @@ export function bbox(o) {
 
 export function moveBy(o, dx, dy) {
   if (o.a) { o.a = [o.a[0] + dx, o.a[1] + dy]; o.b = [o.b[0] + dx, o.b[1] + dy]; }
-  else { o.x += dx; o.y += dy; }
+  else if (o.points) o.points = o.points.map(([x, y]) => [x + dx, y + dy]);
+  else { o.x += dx; o.y += dy; if (o.tail) o.tail = [o.tail[0] + dx, o.tail[1] + dy]; }
+}
+
+/** Distância de um ponto a uma linha poligonal (caneta). */
+export function distToPolyline(p, pts) {
+  let d = Infinity;
+  for (let i = 1; i < pts.length; i++) d = Math.min(d, distToSegment(p, pts[i - 1], pts[i]));
+  return pts.length === 1 ? Math.hypot(p[0] - pts[0][0], p[1] - pts[0][1]) : d;
 }
 
 /** Normaliza retângulos com largura/altura negativas depois de redimensionar. */
@@ -89,6 +106,15 @@ export function hitTest(page, p, tol) {
       continue;
     }
     if (o.type === 'step') { if (Math.hypot(p[0] - o.x, p[1] - o.y) <= o.r + tol) return o; continue; }
+    if (o.type === 'pen') { if (distToPolyline(p, o.points) <= Math.max(tol, o.stroke.width)) return o; continue; }
+    if (o.type === 'callout' && distToSegment(p, o.tail, [o.x + o.w / 2, o.y + o.h / 2]) <= tol) return o;
+    if (o.type === 'spotlight') {
+      // Só a moldura é «agarrável»: o interior deixa clicar nos objetos que estão por baixo.
+      const b = bbox(o), inX = p[0] > b.x + tol && p[0] < b.x + b.w - tol, inY = p[1] > b.y + tol && p[1] < b.y + b.h - tol;
+      const onBox = p[0] >= b.x - tol && p[0] <= b.x + b.w + tol && p[1] >= b.y - tol && p[1] <= b.y + b.h + tol;
+      if (onBox && !(inX && inY)) return o;
+      continue;
+    }
     const b = bbox(o);
     if (p[0] >= b.x - tol && p[0] <= b.x + b.w + tol && p[1] >= b.y - tol && p[1] <= b.y + b.h + tol) return o;
   }
@@ -116,8 +142,20 @@ export class History {
   clear() { this.undoStack = []; this.redoStack = []; }
 }
 
-// --- estilos rápidos (ST-01) -----------------------------------------------------------------------
-export const PALETTE = ['#E5484DFF', '#F76B15FF', '#FFC53DFF', '#30A46CFF', '#0090FFFF', '#8E4EC6FF', '#1C2024FF', '#FFFFFFFF'];
+// --- temas (ST-02/03): 8 cores + fonte; criados de raiz para o Recorte --------------------------------
+export const THEMES = [
+  { id: 'recorte', name: 'Recorte', font: 'system-ui', colors: ['#E5484DFF', '#F76B15FF', '#FFC53DFF', '#30A46CFF', '#0090FFFF', '#8E4EC6FF', '#1C2024FF', '#FFFFFFFF'] },
+  { id: 'pastel', name: 'Pastel', font: 'system-ui', colors: ['#F2A7B6FF', '#F7C59FFF', '#F9E79FFF', '#A9DFBFFF', '#A9CCE3FF', '#D2B4DEFF', '#5D6D7EFF', '#FFFFFFFF'] },
+  { id: 'contraste', name: 'Alto contraste', font: 'system-ui', colors: ['#FF0033FF', '#FFDD00FF', '#00E5FFFF', '#00FF66FF', '#FF00CCFF', '#FFFFFFFF', '#000000FF', '#3A3A3AFF'] },
+  { id: 'sobrio', name: 'Sóbrio', font: 'Georgia', colors: ['#1F3A5FFF', '#3E6990FF', '#8BA6C1FF', '#C9A227FF', '#7A1F1FFF', '#4A4A4AFF', '#111111FF', '#F4F1EAFF'] },
+];
+export function currentTheme() {
+  const custom = JSON.parse(localStorage.getItem('recorte.customThemes') || '[]');
+  const id = localStorage.getItem('recorte.theme') || 'recorte';
+  return [...THEMES, ...custom].find((t) => t.id === id) || THEMES[0];
+}
+export const allThemes = () => [...THEMES, ...JSON.parse(localStorage.getItem('recorte.customThemes') || '[]')];
+export const PALETTE = currentTheme().colors;
 
 export function defaultsFor(tool, color, width) {
   const stroke = { color, width, dash: 'solid' };
@@ -130,6 +168,16 @@ export function defaultsFor(tool, color, width) {
     case 'blur': return { type: 'blur', mode: 'pixelate', strength: 12, color: '#1C2024FF' };
     case 'text': return { type: 'text', text: '', w: 0, font: { family: 'system-ui', size: Math.max(18, width * 4), bold: true, italic: false }, color, background: null, outline: true, align: 'left', opacity: 1 };
     case 'step': return { type: 'step', r: Math.max(16, width * 2.4), seq: 'numeric', color, textColor: '#FFFFFFFF', shadow: true };
+    case 'callout': return { type: 'callout', shape: 'rounded', fill: color, stroke: { color: '#00000000', width: 0, dash: 'solid' }, text: '', font: { family: currentTheme().font, size: Math.max(18, width * 3.5), bold: true, italic: false }, color: contrastOn(color), align: 'center', shadow: true, opacity: 1 };
+    case 'magnify': return { type: 'magnify', scale: 2, shape: 'ellipse', stroke: { color: '#FFFFFFFF', width: Math.max(3, width / 2), dash: 'solid' }, shadow: true };
+    case 'pen': return { type: 'pen', points: [], stroke: { color, width, dash: 'solid' }, opacity: 1 };
+    case 'spotlight': return { type: 'spotlight', shape: 'rounded', dim: 0.55 };
     default: return {};
   }
+}
+
+/** Cor de texto legível (preto ou branco) sobre um fundo #RRGGBBAA. */
+export function contrastOn(hex) {
+  const n = parseInt(hex.slice(1, 7), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#1C2024FF' : '#FFFFFFFF';
 }

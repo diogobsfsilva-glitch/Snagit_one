@@ -19,7 +19,7 @@
     { id: 'regiao', name: 'Região', mode: 'region', delaySec: 0, captureCursor: true, copyToClipboard: false, openInStudio: true, hotkey: 'CommandOrControl+Shift+2', effects: [] },
     { id: 'janela', name: 'Janela', mode: 'window', delaySec: 0, captureCursor: true, copyToClipboard: false, openInStudio: true, hotkey: 'CommandOrControl+Shift+1', effects: [] },
   ];
-  let settings = { libraryDir: 'C:\\Users\\exemplo\\Documents\\Recorte', captureMetadata: { app: true, windowTitle: false, url: false }, trayMaxItems: 25, showCaptureBar: true };
+  let settings = { libraryDir: 'C:\\Users\\exemplo\\Documents\\Recorte', captureMetadata: { app: true, windowTitle: false, url: false }, trayMaxItems: 25, showCaptureBar: true, autoOcr: true, programs: [{ name: 'Editor de imagem', path: 'C:\\Programas\\editor.exe' }] };
   const now = Date.now();
   const items = [0, 1, 2, 30, 31, 90].map((h, i) => ({
     id: 'id' + i, path: 'C:\\exemplo\\' + i + '.rcx', name: 'captura-' + i, kind: 'image',
@@ -39,11 +39,16 @@
     library_scan: () => 0, library_trash: () => null, export_image: () => 'C:\\exemplo\\export.png', clipboard_copy: () => null,
     start_capture: (a) => log('captura', a), pick_folder: () => null, log_js: (a) => console.warn('[js]', a.message),
     overlay_ready: () => log('overlay pronta'), finish_selection: (a) => { window.__lastSelection = a; log('seleção', JSON.stringify(a)); }, cancel_selection: () => log('cancelada'),
+    ocr_current: () => new Promise((ok) => setTimeout(() => ok('Painel de vendas\nReceita a subir\nT1  T2  T3  T4'), 300)),
+    clipboard_text: (a) => { window.__lastClipboardText = a.text; log('texto copiado', a.text.length); },
+    save_text_file: (a) => { window.__lastSaved = a; return 'C:\\exemplo\\' + a.name + '.' + a.ext; },
+    open_text_file: () => window.__nextOpenText ?? null,
+    share_open_with: (_b, o) => log('abrir com', o), reveal_in_folder: (a) => log('mostrar na pasta', a), print_image: () => log('imprimir'),
     import_clipboard: () => { throw 'A área de transferência não tem nenhuma imagem.'; }, open_privacy_settings: () => log('abrir definições'), restart_app: () => log('reiniciar'),
   };
   window.__TAURI__ = {
     core: {
-      invoke: async (cmd, args) => { if (!(cmd in commands)) throw new Error('mock: comando desconhecido ' + cmd); return commands[cmd](args || {}); },
+      invoke: async (cmd, args, opts) => { if (!(cmd in commands)) throw new Error('mock: comando desconhecido ' + cmd); window.__calls = [...(window.__calls || []), cmd]; return commands[cmd](args || {}, opts); },
       convertFileSrc: (path) => (path.startsWith('thumb') ? '/harness/assets/thumb.png' : '/harness/assets/sample.png'),
     },
     event: { listen: async (name, cb) => { (listeners[name] ??= []).push(cb); return () => {}; } },

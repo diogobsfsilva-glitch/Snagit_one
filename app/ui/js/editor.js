@@ -1,20 +1,24 @@
 // Editor do Estúdio: tela, ferramentas, seleção, propriedades e autosave.
 import { invoke, invokeRaw, modKey } from './api.js';
 import {
-  History, PALETTE, bbox, contentSize, defaultsFor, hitTest, moveBy, normRect, normalizePage, renumberSteps, stepLabel, uid,
+  History, bbox, contentSize, defaultsFor, hitTest, moveBy, normRect, normalizePage, renumberSteps, stepLabel, uid,
+  currentTheme, allThemes, contrastOn,
 } from './model.js';
-import { compose, ensureAssets, ensureFlipped, renderPng, renderThumbnail, rotatePoint, unrotatePoint, layoutText } from './render.js';
+import { compose, ensureAssets, ensureDerived, renderPng, renderThumbnail, rotatePoint, unrotatePoint, layoutText, trimBounds, backgroundOf } from './render.js';
 
 const TOOLS = [
   ['select', 'Selecionar', 'V'], ['arrow', 'Seta', 'A'], ['line', 'Linha', 'L'], ['rect', 'Retângulo', 'R'],
   ['ellipse', 'Elipse', 'E'], ['text', 'Texto', 'T'], ['highlight', 'Realce', 'H'], ['blur', 'Ocultar', 'B'],
-  ['step', 'Passo', 'S'], ['crop', 'Recortar', 'C'],
+  ['step', 'Passo', 'S'], ['callout', 'Balão', 'K'], ['magnify', 'Lupa', 'M'], ['pen', 'Caneta', 'P'],
+  ['spotlight', 'Destaque', 'D'], ['stamp', 'Carimbo', 'G'], ['crop', 'Recortar', 'C'],
 ];
 const ICONS = {
   select: 'M5 3l13 8-6 1.5L9 19z', arrow: 'M5 19L19 5M19 5h-8M19 5v8', line: 'M5 19L19 5', rect: 'M4 6h16v12H4z',
   ellipse: 'M12 6c4.4 0 8 2.7 8 6s-3.6 6-8 6-8-2.7-8-6 3.6-6 8-6z', text: 'M5 6h14M12 6v13M9 19h6',
   highlight: 'M4 15h16v4H4zM8 5l8 0 0 8-8 0z', blur: 'M5 5h4v4H5zM10 10h4v4h-4zM15 15h4v4h-4zM15 5h4v4h-4zM5 15h4v4H5z',
   step: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM11 9l2-1v8', crop: 'M7 3v14h14M3 7h14v14',
+  callout: 'M4 5h16v10H10l-4 4v-4H4z', magnify: 'M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM14.5 14.5L20 20',
+  pen: 'M4 20c3-1 4-5 7-8s6-6 9-8', spotlight: 'M3 3h18v18H3zM8 8h8v8H8z', stamp: 'M9 4h6l-1 6h3l1 4H6l1-4h3zM5 18h14v2H5z',
 };
 const svg = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 
@@ -40,19 +44,20 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
 
   let page = null, images = new Map(), meta = null, docName = '';
   let tool = 'select', selected = null, drag = null, editingText = null, cropRect = null;
-  let zoom = 'fit', dirty = false, saveTimer = 0, renderPending = false, lastPad = 0;
+  let zoom = 'fit', dirty = false, saveTimer = 0, renderPending = false, lastOx = 0, lastOy = 0;
+  let stamps = null, stampQuery = '';
   const history = new History();
-  let style = JSON.parse(localStorage.getItem('recorte.style') || 'null') || { color: PALETTE[0], width: 6 };
+  let style = JSON.parse(localStorage.getItem('recorte.style') || 'null') || { color: currentTheme().colors[0], width: 6 };
   let favorites = JSON.parse(localStorage.getItem('recorte.favorites') || '[]');
 
   // ---------- coordenadas ----------
   const ratio = () => view.width / view.getBoundingClientRect().width; // px do canvas por px CSS
   const toContent = (e) => {
     const r = view.getBoundingClientRect(), k = view.width / r.width;
-    const X = (e.clientX - r.left) * k - lastPad, Y = (e.clientY - r.top) * k - lastPad;
+    const X = (e.clientX - r.left) * k - lastOx, Y = (e.clientY - r.top) * k - lastOy;
     return unrotatePoint(page, [X, Y]);
   };
-  const toCanvas = (p) => { const [X, Y] = rotatePoint(page, p); return [X + lastPad, Y + lastPad]; };
+  const toCanvas = (p) => { const [X, Y] = rotatePoint(page, p); return [X + lastOx, Y + lastOy]; };
 
   // ---------- render ----------
   function render() {
@@ -62,8 +67,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       renderPending = false;
       if (!page) return;
       const t = performance.now();
-      const { canvas, pad } = compose(page, images, { skip: editingText });
-      lastPad = pad;
+      const { canvas, ox, oy } = compose(page, images, { skip: editingText });
+      lastOx = ox; lastOy = oy;
       if (view.width !== canvas.width || view.height !== canvas.height) {
         view.width = ui.width = canvas.width; view.height = ui.height = canvas.height; applyZoom();
       }
@@ -104,7 +109,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       se: [b.x + b.w, b.y + b.h], s: [b.x + b.w / 2, b.y + b.h], sw: [b.x, b.y + b.h], w: [b.x, b.y + b.h / 2],
     };
     const keys = o.type === 'text' ? ['e', 'w'] : o.type === 'step' ? ['se'] : Object.keys(pts);
-    return keys.map((k) => [k, toCanvas(pts[k])]);
+    const list = keys.map((k) => [k, toCanvas(pts[k])]);
+    if (o.type === 'callout') list.push(['tail', toCanvas(o.tail)]);
+    return list;
   }
 
   // ---------- zoom ----------
@@ -163,14 +170,14 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     if (f) await insertImage(new Uint8Array(await f.arrayBuffer()));
   });
 
-  async function insertImage(bytes, at) {
+  async function insertImage(bytes, at, maxSide) {
     if (!page) return;
     try {
       const asset = await invokeRaw('doc_put_asset', bytes);
       images = await ensureAssets({ ...page, objects: [...page.objects, { asset }] });
       const img = images.get(asset);
       const [cw, ch] = contentSize(page);
-      const s = Math.min(1, (cw * .6) / img.width, (ch * .6) / img.height);
+      const s = maxSide ? Math.min(maxSide / img.width, maxSide / img.height) : Math.min(1, (cw * .6) / img.width, (ch * .6) / img.height);
       const w = Math.round(img.width * s), h = Math.round(img.height * s);
       const [x, y] = at || [Math.round((cw - w) / 2), Math.round((ch - h) / 2)];
       snapshot();
@@ -200,7 +207,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       selected = o;
       if (o) drag = { kind: 'move', last: p, snap: false };
       render(); renderProps();
-      if (o && e.detail === 2 && o.type === 'text') startTextEdit(o);
+      if (o && e.detail === 2 && (o.type === 'text' || o.type === 'callout')) startTextEdit(o);
       return;
     }
     if (tool === 'crop') { drag = { kind: 'crop', start: p }; cropRect = { x: p[0], y: p[1], w: 0, h: 0 }; return; }
@@ -215,6 +222,12 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       snapshot();
       const o = { id: uid(), ...defaultsFor('text', style.color, style.width), x: p[0], y: p[1] };
       page.objects.push(o); selected = o; render(); startTextEdit(o, true);
+      return;
+    }
+    if (tool === 'stamp') return;
+    if (tool === 'pen') {
+      const o = { id: uid(), ...defaultsFor('pen', style.color, style.width), points: [[...p]] };
+      drag = { kind: 'pen', obj: o };
       return;
     }
     const base = defaultsFor(tool, style.color, style.width);
@@ -233,6 +246,12 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     if (drag.kind === 'crop') {
       cropRect = { x: Math.min(drag.start[0], p[0]), y: Math.min(drag.start[1], p[1]), w: Math.abs(p[0] - drag.start[0]), h: Math.abs(p[1] - drag.start[1]) };
       drawUi(); return;
+    }
+    if (drag.kind === 'pen') {
+      const o = drag.obj, last = o.points[o.points.length - 1];
+      if (!page.objects.includes(o)) { snapshot(); page.objects.push(o); }
+      if (Math.hypot(p[0] - last[0], p[1] - last[1]) >= 2 * ratio()) o.points.push([...p]);
+      render(); return;
     }
     if (drag.kind === 'create') {
       const o = drag.obj;
@@ -254,14 +273,20 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
   ui.addEventListener('pointerup', () => {
     if (!drag) return;
     const d = drag; drag = null;
+    if (d.kind === 'pen') {
+      const o = d.obj;
+      if (!page.objects.includes(o) || o.points.length < 2) { page.objects = page.objects.filter((x) => x !== o); render(); return; }
+      selected = o; change(); return;
+    }
     if (d.kind === 'create') {
       const o = d.obj, b = bbox(o);
       if (!page.objects.includes(o) || Math.max(b.w, b.h) < 4) { page.objects = page.objects.filter((x) => x !== o); render(); return; }
       if (!o.a) normRect(o);
+      if (o.type === 'callout') { o.tail = [o.x + o.w * 0.2, o.y + o.h + Math.max(24, o.h * 0.6)]; selected = o; change(); startTextEdit(o, true); return; }
       selected = o; change(); return;
     }
     if (d.kind === 'crop') { renderProps(); return; }
-    if (selected && !selected.a && selected.type !== 'step' && selected.type !== 'text') normRect(selected);
+    if (selected && !selected.a && !selected.points && selected.type !== 'step' && selected.type !== 'text') normRect(selected);
     if (d.snap) change();
   });
 
@@ -273,6 +298,17 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
   function resize(o, d, p, keep) {
     const O = d.orig;
     if (o.a) { o[d.h] = [...p]; return; }
+    if (d.h === 'tail') { o.tail = [...p]; return; }
+    if (o.type === 'pen') {
+      const b0 = bbox(O), r = { ...b0 };
+      if (d.h.includes('w')) { r.w = b0.x + b0.w - p[0]; r.x = p[0]; }
+      if (d.h.includes('e')) r.w = p[0] - b0.x;
+      if (d.h.includes('n')) { r.h = b0.y + b0.h - p[1]; r.y = p[1]; }
+      if (d.h.includes('s')) r.h = p[1] - b0.y;
+      const sx = b0.w ? r.w / b0.w : 1, sy = b0.h ? r.h / b0.h : 1;
+      o.points = O.points.map(([x, y]) => [r.x + (x - b0.x) * sx, r.y + (y - b0.y) * sy]);
+      return;
+    }
     if (o.type === 'step') { o.r = Math.max(8, Math.hypot(p[0] - o.x, p[1] - o.y) / Math.SQRT2); return; }
     if (o.type === 'text') {
       if (d.h === 'e') o.w = Math.max(o.font.size * 2, p[0] - O.x);
@@ -297,13 +333,15 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
   function startTextEdit(o, isNew = false) {
     editingText = o;
     const r = view.getBoundingClientRect(), k = view.width / r.width;
-    const [X, Y] = toCanvas([o.x, o.y]);
+    const pad = o.type === 'callout' ? o.font.size * 0.6 : 0;
+    const [X, Y] = toCanvas([o.x + pad, o.y + (o.type === 'callout' ? Math.max(0, o.h / 2 - o.font.size) : 0)]);
     ta.hidden = false;
     ta.value = o.text;
     Object.assign(ta.style, {
       left: X / k + 'px', top: Y / k + 'px', fontSize: o.font.size / k + 'px', color: o.color.slice(0, 7),
       fontWeight: o.font.bold ? 700 : 400, fontStyle: o.font.italic ? 'italic' : 'normal',
-      width: Math.max(160, (o.w || 0) / k) + 'px', minHeight: o.font.size * 1.4 / k + 'px',
+      width: Math.max(160, ((o.w || 0) - pad * 2) / k) + 'px', minHeight: o.font.size * 1.4 / k + 'px',
+      textAlign: o.align || 'left',
     });
     ta.dataset.isNew = isNew ? '1' : '';
     render();
@@ -319,7 +357,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     if (!editingText) return;
     const o = editingText; editingText = null; ta.hidden = true;
     o.text = ta.value.replace(/\s+$/, '');
-    if (!o.text) { page.objects = page.objects.filter((x) => x !== o); selected = null; }
+    if (!o.text && o.type === 'text') { page.objects = page.objects.filter((x) => x !== o); selected = null; }
     change();
   }
 
@@ -387,8 +425,33 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     const f = { h: false, v: false, ...page.background.flip };
     f[axis] = !f[axis];
     page.background.flip = f;
-    await ensureFlipped(page, images);
+    await ensureDerived(page, images);
     change();
+  }
+  async function setAdjust(key, value) {
+    snapshot();
+    page.background.adjust = { brightness: 100, contrast: 100, saturation: 100, grayscale: false, invert: false, ...page.background.adjust, [key]: value };
+    await ensureDerived(page, images);
+    change();
+  }
+  function autoTrim() {
+    const bg = backgroundOf(page, images), b = bg && trimBounds(bg);
+    if (!b) return onStatus({ error: 'Não há margens uniformes para aparar.' });
+    const [ax, ay] = page.background.at;
+    cropRect = { x: b.x + ax, y: b.y + ay, w: b.w, h: b.h };
+    applyCrop();
+  }
+  async function insertStamp(st) {
+    const svgText = await (await fetch(new URL('../stamps/' + st.file, import.meta.url))).text();
+    const img = new Image();
+    img.src = URL.createObjectURL(new Blob([svgText], { type: 'image/svg+xml' }));
+    await img.decode();
+    const size = Math.round(256 * (page.pixelScale || 1)), c = document.createElement('canvas');
+    c.width = size; c.height = size;
+    c.getContext('2d').drawImage(img, 0, 0, size, size);
+    URL.revokeObjectURL(img.src);
+    const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
+    await insertImage(new Uint8Array(await blob.arrayBuffer()), null, Math.round(size / 2));
   }
   function rotate(deg) {
     snapshot();
@@ -418,20 +481,26 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
   function renderProps() {
     if (!page) { props.innerHTML = ''; return; }
     const o = target();
-    const color = o ? (o.stroke?.color || o.color || style.color) : style.color;
+    const color = o ? (o.type === 'callout' ? o.fill : o.stroke?.color || o.color || style.color) : style.color;
     const width = o?.stroke?.width ?? style.width;
     let h = '';
-    if (cropRect) {
+    if (tool === 'stamp' && !selected) {
+      const q = stampQuery.trim().toLowerCase();
+      const list = (stamps || []).filter((s) => !q || s.keywords.some((k) => k.includes(q)) || s.name.toLowerCase().includes(q));
+      h += `<h3>Carimbos</h3><input type="search" data-c="stampq" placeholder="Pesquisar (ex.: certo, aviso)" value="${stampQuery}" style="width:100%">
+        <div class="stamps">${stamps ? list.map((s) => `<button class="stamp" data-stamp="${s.id}" title="${s.name}"><img src="${new URL('../stamps/' + s.file, import.meta.url)}" alt="${s.name}"></button>`).join('') || '<p class="hint">Nenhum carimbo encontrado.</p>' : '<p class="hint">A carregar…</p>'}</div>`;
+      if (!stamps) fetch(new URL('../stamps/index.json', import.meta.url)).then((r) => r.json()).then((j) => { stamps = j; renderProps(); });
+    } else if (cropRect) {
       h += `<h3>Recortar</h3><p class="hint">${Math.round(cropRect.w)} × ${Math.round(cropRect.h)} px</p>
         <div class="row"><button data-a="crop-apply" class="primary">Aplicar (Enter)</button><button data-a="crop-cancel">Cancelar</button></div>`;
     } else if (o) {
-      const name = { arrow: 'Seta', line: 'Linha', rect: 'Retângulo', ellipse: 'Elipse', text: 'Texto', highlight: 'Realce', blur: 'Ocultar', step: 'Passo', image: 'Imagem', cursor: 'Cursor' }[o.type];
+      const name = { arrow: 'Seta', line: 'Linha', rect: 'Retângulo', ellipse: 'Elipse', text: 'Texto', highlight: 'Realce', blur: 'Ocultar', step: 'Passo', image: 'Imagem', cursor: 'Cursor', callout: 'Balão', magnify: 'Lupa', pen: 'Caneta', spotlight: 'Destaque' }[o.type];
       h += `<h3>${name}${o._tool ? ' <small>(estilo da ferramenta)</small>' : ''}</h3>`;
-      if (!['image', 'cursor', 'blur'].includes(o.type) || o.mode === 'solid') {
-        h += `<label>Cor</label><div class="swatches">${PALETTE.map((c) => `<button class="sw${c === color ? ' on' : ''}" data-color="${c}" style="--c:${c}" aria-label="${c}"></button>`).join('')}
+      if (!['image', 'cursor', 'blur', 'spotlight'].includes(o.type) || o.mode === 'solid') {
+        h += `<label>Cor</label><div class="swatches">${currentTheme().colors.map((c) => `<button class="sw${c === color ? ' on' : ''}" data-color="${c}" style="--c:${c}" aria-label="${c}"></button>`).join('')}
           <input type="color" data-a="color" value="${color.slice(0, 7)}" title="Outra cor"></div>`;
       }
-      if (['arrow', 'line', 'rect', 'ellipse'].includes(o.type) || o._tool) {
+      if (['arrow', 'line', 'rect', 'ellipse', 'pen', 'magnify'].includes(o.type) || o._tool) {
         h += `<label>Espessura <output>${Math.round(width)}</output></label><input type="range" min="1" max="40" value="${width}" data-a="width">`;
       }
       if (['arrow', 'line', 'rect', 'ellipse'].includes(o.type) && !o._tool) {
@@ -458,13 +527,25 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
         h += `<label>Modo</label><div class="seg">${['pixelate', 'blur', 'solid'].map((m) => `<button data-mode="${m}" class="${o.mode === m ? 'on' : ''}">${{ pixelate: 'Pixelizar', blur: 'Desfocar', solid: 'Sólido' }[m]}</button>`).join('')}</div>
           ${o.mode !== 'solid' ? `<label>Intensidade <output>${o.strength}</output></label><input type="range" min="3" max="40" value="${o.strength}" data-a="strength">` : ''}`;
       }
+      if (o.type === 'callout' && !o._tool) {
+        h += `<label>Forma</label><div class="seg">${['rounded', 'ellipse', 'rect'].map((f) => `<button data-shape="${f}" class="${o.shape === f ? 'on' : ''}">${{ rounded: 'Arredondado', ellipse: 'Oval', rect: 'Retângulo' }[f]}</button>`).join('')}</div>
+          <label>Tamanho do texto <output>${o.font.size}</output></label><input type="range" min="8" max="120" value="${o.font.size}" data-a="fontsize">
+          <div class="seg"><button data-a="bold" class="${o.font.bold ? 'on' : ''}"><b>N</b></button>${['left', 'center', 'right'].map((a) => `<button data-align="${a}" class="${o.align === a ? 'on' : ''}">${{ left: '⯇', center: '≡', right: '⯈' }[a]}</button>`).join('')}</div>
+          <button data-a="edittext">Editar texto…</button>`;
+      }
+      if ((o.type === 'magnify' || o.type === 'spotlight') && !o._tool) {
+        h += `<label>Forma</label><div class="seg">${(o.type === 'magnify' ? ['ellipse', 'rect'] : ['rounded', 'ellipse', 'rect']).map((f) => `<button data-shape="${f}" class="${o.shape === f ? 'on' : ''}">${{ rounded: 'Arredondado', ellipse: 'Oval', rect: 'Retângulo' }[f]}</button>`).join('')}</div>`;
+        h += o.type === 'magnify'
+          ? `<label>Ampliação <output>${o.scale.toFixed(1)}×</output></label><input type="range" min="1.2" max="5" step="0.1" value="${o.scale}" data-a="magscale">`
+          : `<label>Escurecer <output>${Math.round(o.dim * 100)}%</output></label><input type="range" min="10" max="90" value="${Math.round(o.dim * 100)}" data-a="dim">`;
+      }
       if (o.type === 'step' && !o._tool) {
         h += `<label>Sequência</label><div class="seg">${['numeric', 'upper', 'lower'].map((s) => `<button data-seq="${s}" class="${o.seq === s ? 'on' : ''}">${{ numeric: '1 2 3', upper: 'A B C', lower: 'a b c' }[s]}</button>`).join('')}</div>`;
       }
-      if (['arrow', 'line', 'rect', 'ellipse', 'step'].includes(o.type) && !o._tool) {
+      if (['arrow', 'line', 'rect', 'ellipse', 'step', 'callout', 'magnify'].includes(o.type) && !o._tool) {
         h += `<label class="check"><input type="checkbox" data-a="shadow" ${o.shadow ? 'checked' : ''}> Sombra</label>`;
       }
-      if (!o._tool && o.type !== 'blur') {
+      if (!o._tool && !['blur', 'spotlight', 'magnify'].includes(o.type)) {
         h += `<label>Opacidade <output>${Math.round((o.opacity ?? 1) * 100)}%</output></label><input type="range" min="10" max="100" value="${Math.round((o.opacity ?? 1) * 100)}" data-a="opacity">`;
       }
       if (!o._tool) h += `<div class="row"><button data-a="front">Para a frente</button><button data-a="back">Para trás</button></div>
@@ -474,29 +555,58 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     if (favorites.length) {
       h += `<h3>Estilos favoritos</h3><div class="favs">${favorites.map((f, i) => `<button class="fav" data-fav="${i}" title="${f.tool} · ${f.width}px" style="--c:${f.color}"><span></span>${f.tool}</button>`).join('')}</div>`;
     }
-    const border = page.effects.find((e) => e.type === 'border'), shadow = page.effects.find((e) => e.type === 'shadow');
+    const fx = (t) => page.effects.find((e) => e.type === t);
+    const border = fx('border'), shadow = fx('shadow'), edge = fx('edge'), wm = fx('watermark'), cap = fx('caption');
+    const adj = { brightness: 100, contrast: 100, saturation: 100, grayscale: false, invert: false, ...page.background.adjust };
+    const theme = currentTheme();
     h += `<h3>Imagem</h3>
       <div class="row"><button data-a="rotl" title="Rodar à esquerda">⟲ 90°</button><button data-a="rotr" title="Rodar à direita">⟳ 90°</button><button data-a="croptool">Recortar</button></div>
       <div class="row"><button data-a="fliph" class="${page.background.flip?.h ? 'on' : ''}" title="Espelhar o fundo na horizontal (as anotações não mudam)">⇋ Espelhar</button><button data-a="flipv" class="${page.background.flip?.v ? 'on' : ''}" title="Espelhar o fundo na vertical">⇵ Inverter</button></div>
+      <div class="row"><button data-a="trim" title="Remove margens de cor uniforme (não destrutivo)">✂ Aparar margens</button></div>
       <label>Tamanho de saída <output>${Math.round(page.outputScale * 100)}% · ${Math.round(page.size[0] * page.outputScale)} × ${Math.round(page.size[1] * page.outputScale)} px</output></label>
       <input type="range" min="10" max="200" step="5" value="${Math.round(page.outputScale * 100)}" data-a="outscale">
+      <details ${!isNeutralAdj(adj) ? 'open' : ''}><summary>Cor da imagem</summary>
+        <label>Brilho <output>${adj.brightness}%</output></label><input type="range" min="20" max="200" value="${adj.brightness}" data-c="adj:brightness">
+        <label>Contraste <output>${adj.contrast}%</output></label><input type="range" min="20" max="200" value="${adj.contrast}" data-c="adj:contrast">
+        <label>Saturação <output>${adj.saturation}%</output></label><input type="range" min="0" max="200" value="${adj.saturation}" data-c="adj:saturation">
+        <label class="check"><input type="checkbox" data-c="adj:grayscale" ${adj.grayscale ? 'checked' : ''}> Tons de cinzento</label>
+        <label class="check"><input type="checkbox" data-c="adj:invert" ${adj.invert ? 'checked' : ''}> Inverter cores</label>
+        ${!isNeutralAdj(adj) ? '<button data-a="adjreset">Repor cores originais</button>' : ''}
+      </details>
       <h3>Efeitos</h3>
       <label class="check"><input type="checkbox" data-a="border" ${border ? 'checked' : ''}> Borda</label>
       ${border ? `<div class="row"><input type="color" data-a="bordercolor" value="${border.color.slice(0, 7)}"><input type="range" min="1" max="40" value="${border.width}" data-a="borderwidth"></div>` : ''}
       <label class="check"><input type="checkbox" data-a="shadowfx" ${shadow ? 'checked' : ''}> Sombra projetada</label>
-      ${shadow ? `<input type="range" min="4" max="80" value="${shadow.blur}" data-a="shadowblur">` : ''}`;
+      ${shadow ? `<input type="range" min="4" max="80" value="${shadow.blur}" data-a="shadowblur">` : ''}
+      <label>Arestas</label><div class="seg">${['none', 'torn', 'wave', 'fade'].map((st) => `<button data-edge="${st}" class="${(edge?.style || 'none') === st ? 'on' : ''}">${{ none: 'Nenhuma', torn: 'Rasgada', wave: 'Ondulada', fade: 'Esbatida' }[st]}</button>`).join('')}</div>
+      ${edge ? `<div class="row sides">${['top', 'right', 'bottom', 'left'].map((sd) => `<label class="check"><input type="checkbox" data-c="side:${sd}" ${(edge.sides || ['top', 'right', 'bottom', 'left']).includes(sd) ? 'checked' : ''}>${{ top: 'Cima', right: 'Direita', bottom: 'Baixo', left: 'Esquerda' }[sd]}</label>`).join('')}</div>` : ''}
+      <label class="check"><input type="checkbox" data-a="wm" ${wm ? 'checked' : ''}> Marca de água</label>
+      ${wm ? `<input data-c="wmtext" value="${escAttr(wm.text)}" placeholder="Texto da marca de água" style="width:100%">
+        <div class="seg">${['corner', 'center', 'tile'].map((ps) => `<button data-wmpos="${ps}" class="${(wm.position || 'corner') === ps ? 'on' : ''}">${{ corner: 'Canto', center: 'Centro', tile: 'Mosaico' }[ps]}</button>`).join('')}</div>` : ''}
+      <label class="check"><input type="checkbox" data-a="caption" ${cap ? 'checked' : ''}> Legenda / informações da captura</label>
+      ${cap ? `<input data-c="captext" value="${escAttr(cap.text)}" style="width:100%">
+        <div class="seg"><button data-cappos="top" class="${cap.position === 'top' ? 'on' : ''}">Em cima</button><button data-cappos="bottom" class="${cap.position !== 'top' ? 'on' : ''}">Em baixo</button></div>` : ''}
+      <h3>Tema</h3>
+      <select data-c="theme" style="width:100%">${allThemes().map((t) => `<option value="${t.id}" ${t.id === theme.id ? 'selected' : ''}>${t.name}</option>`).join('')}</select>
+      <div class="theme-preview">${theme.colors.map((c) => `<span style="--c:${c}"></span>`).join('')}</div>
+      <div class="row"><button data-a="themeexport">Exportar tema…</button><button data-a="themeimport">Importar tema…</button></div>`;
     props.innerHTML = h;
   }
 
   props.addEventListener('click', (e) => {
     const b = e.target.closest('button'); if (!b || !page) return;
     const a = b.dataset.a;
-    if (b.dataset.color) return edit((o) => { if (o.stroke) o.stroke.color = b.dataset.color; o.color = b.dataset.color; if (o.type === 'blur') o.color = b.dataset.color; });
+    if (b.dataset.color) return edit((o) => { setColor(o, b.dataset.color); });
     if (b.dataset.dash) return edit((o) => { o.stroke.dash = b.dataset.dash; });
     if (b.dataset.heads) return edit((o) => { const [s, en] = b.dataset.heads.split(','); o.heads = { start: s, end: en }; });
     if (b.dataset.align) return edit((o) => { o.align = b.dataset.align; });
     if (b.dataset.mode) return edit((o) => { o.mode = b.dataset.mode; });
     if (b.dataset.seq) return edit((o) => { o.seq = b.dataset.seq; });
+    if (b.dataset.shape) return edit((o) => { o.shape = b.dataset.shape; });
+    if (b.dataset.stamp) return insertStamp(stamps.find((x) => x.id === b.dataset.stamp));
+    if (b.dataset.edge) { const st = b.dataset.edge; return setEffect('edge', st !== 'none', { style: st, size: 14, sides: fxOf('edge')?.sides || ['top', 'right', 'bottom', 'left'] }); }
+    if (b.dataset.wmpos) { snapshot(); fxOf('watermark').position = b.dataset.wmpos; return change(); }
+    if (b.dataset.cappos) { snapshot(); fxOf('caption').position = b.dataset.cappos; return change(); }
     if (b.dataset.fav) { const f = favorites[+b.dataset.fav]; style = { color: f.color, width: f.width }; return setTool(f.tool); }
     switch (a) {
       case 'bold': return edit((o) => { o.font.bold = !o.font.bold; });
@@ -511,6 +621,10 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       case 'fliph': return flip('h');
       case 'flipv': return flip('v');
       case 'croptool': return setTool('crop');
+      case 'trim': return autoTrim();
+      case 'adjreset': snapshot(); delete page.background.adjust; return ensureDerived(page, images).then(change);
+      case 'themeexport': return onThemeIO('export', currentTheme());
+      case 'themeimport': return onThemeIO('import');
       case 'crop-apply': return applyCrop();
       case 'crop-cancel': cropRect = null; return setTool('select');
       case 'fav': {
@@ -525,7 +639,11 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     const v = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
     const out = el.previousElementSibling?.querySelector?.('output');
     switch (a) {
-      case 'color': return edit((o) => { if (o.stroke) o.stroke.color = v.toUpperCase() + 'FF'; o.color = v.toUpperCase() + 'FF'; });
+      case 'color': return edit((o) => { setColor(o, v.toUpperCase() + 'FF'); });
+      case 'magscale': return edit((o) => { o.scale = v; });
+      case 'dim': return edit((o) => { o.dim = v / 100; });
+      case 'wm': return setEffect('watermark', v, { text: '© ' + new Date().getFullYear(), position: 'corner', opacity: 0.3 });
+      case 'caption': return setEffect('caption', v, { text: captionText(), position: 'bottom' });
       case 'width': if (out) out.textContent = v; return edit((o) => { if (o.stroke) o.stroke.width = v; });
       case 'radius': return edit((o) => { o.radius = v; });
       case 'fill': return edit((o) => { o.fill = v ? o.stroke.color.slice(0, 7) + '55' : null; });
@@ -543,6 +661,35 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       case 'shadowblur': { const s = page.effects.find((x) => x.type === 'shadow'); snapshot(); s.blur = v; return change(); }
     }
   });
+
+  props.addEventListener('change', async (e) => {
+    const el = e.target, c = el.dataset.c; if (!c || !page) return;
+    const v = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
+    if (c.startsWith('adj:')) return setAdjust(c.slice(4), v);
+    if (c.startsWith('side:')) {
+      const ed = fxOf('edge'); snapshot();
+      const set = new Set(ed.sides || ['top', 'right', 'bottom', 'left']);
+      v ? set.add(c.slice(5)) : set.delete(c.slice(5));
+      ed.sides = [...set]; return change();
+    }
+    if (c === 'wmtext') { snapshot(); fxOf('watermark').text = v; return change(); }
+    if (c === 'captext') { snapshot(); fxOf('caption').text = v; return change(); }
+    if (c === 'theme') { localStorage.setItem('recorte.theme', v); style.color = currentTheme().colors[0]; return renderProps(); }
+  });
+  props.addEventListener('input', (e) => {
+    if (e.target.dataset.c === 'stampq') { stampQuery = e.target.value; const pos = e.target.selectionStart; renderProps(); const i = props.querySelector('[data-c="stampq"]'); i.focus(); i.setSelectionRange(pos, pos); }
+  });
+  const fxOf = (t) => page.effects.find((e) => e.type === t);
+  function setColor(o, c) {
+    if (o.type === 'callout') { o.fill = c; o.color = contrastOn(c); return; }
+    if (o.stroke) o.stroke.color = c;
+    o.color = c;
+  }
+  function captionText() {
+    const src = meta?.source?.app, when = meta?.createdAt ? new Date(meta.createdAt) : new Date();
+    return [src, when.toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' })].filter(Boolean).join(' · ');
+  }
+  let onThemeIO = () => {};
 
   // ---------- API pública ----------
   return {
@@ -567,8 +714,15 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     setZoom(z) { zoom = z; applyZoom(); render(); },
     zoomBy(f) { zoom = Math.min(8, Math.max(.05, currentZoom() * f)); applyZoom(); render(); },
     undo, redo,
+    setThemeIO(fn) { onThemeIO = fn; },
+    refreshProps() { renderProps(); },
     save,
     async exportPng() { await save(); return renderPng(page, images); },
     async renderBlob() { return renderPng(page, images); },
   };
 }
+
+function isNeutralAdj(a) {
+  return a.brightness === 100 && a.contrast === 100 && a.saturation === 100 && !a.grayscale && !a.invert;
+}
+function escAttr(t) { return String(t ?? '').replace(/[&"<>]/g, (c) => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' }[c])); }

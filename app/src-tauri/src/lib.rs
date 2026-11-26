@@ -7,6 +7,8 @@
 
 mod capture;
 mod cursor;
+mod ocr;
+mod share;
 pub mod document;
 pub mod export;
 pub mod library;
@@ -72,6 +74,8 @@ struct OpenDoc {
 
 enum WriteJob {
     Save { path: PathBuf, doc: Box<Document> },
+    /// Guarda o texto reconhecido (OCR) no documento, aberto ou não.
+    SetOcr { path: PathBuf, text: String },
     /// Responde quando todos os trabalhos anteriores terminaram.
     Flush(mpsc::Sender<()>),
 }
@@ -94,6 +98,8 @@ pub struct AppState {
     selftest_report: Mutex<Value>,
     /// Pasta de dados (índice SQLite da biblioteca).
     data_dir: PathBuf,
+    /// Imagem à espera da janela de impressão.
+    print_png: Mutex<Option<Vec<u8>>>,
 }
 
 fn state(app: &AppHandle) -> State<'_, AppState> {
@@ -253,6 +259,14 @@ fn finish_selection_inner(app: &AppHandle, x: i32, y: i32, w: i32, h: i32) -> Re
 
     let path = new_library_path(&st.settings.lock().library_dir);
     queue_write(app, WriteJob::Save { path: path.clone(), doc: Box::new(doc.clone()) });
+    if cfg!(windows) && st.settings.lock().auto_ocr && !st.selftest {
+        let (app2, path2, w, h, rgba) = (app.clone(), path.clone(), crop.width, crop.height, crop.rgba.to_vec());
+        std::thread::spawn(move || match ocr::recognize(w, h, &rgba) {
+            Ok(text) if !text.trim().is_empty() => queue_write(&app2, WriteJob::SetOcr { path: path2, text }),
+            Ok(_) => {}
+            Err(e) => eprintln!("[recorte] OCR: {e}"),
+        });
+    }
     let seq = st.seq.load(Ordering::SeqCst);
     *st.selection_done.lock() = Some(Instant::now());
 
@@ -295,6 +309,14 @@ fn start_writer(app: AppHandle) -> mpsc::Sender<WriteJob> {
                     }
                     path
                 }
+                WriteJob::SetOcr { path, text } => {
+                    if let Err(e) = set_ocr_text(&app, &path, &text) {
+                        eprintln!("[recorte] OCR: {e}");
+                        continue;
+                    }
+                    let _ = app.emit("doc:ocr", json!({ "path": path, "text": text }));
+                    path
+                }
                 WriteJob::Flush(done) => {
                     let _ = done.send(());
                     continue;
@@ -307,6 +329,27 @@ fn start_writer(app: AppHandle) -> mpsc::Sender<WriteJob> {
         }
     });
     tx
+}
+
+/// Grava o texto do OCR: no documento aberto (se for esse) ou diretamente no ficheiro.
+fn set_ocr_text(app: &AppHandle, path: &Path, text: &str) -> Result<(), String> {
+    let st = state(app);
+    let open = {
+        let mut g = st.open_doc.lock();
+        g.as_mut().filter(|o| o.path == path).map(|o| {
+            o.doc.meta.ocr_text = text.to_string();
+            o.doc.clone()
+        })
+    };
+    let mut doc = match open {
+        Some(d) => d,
+        None => {
+            let mut d = Document::load(path)?;
+            d.meta.ocr_text = text.to_string();
+            d
+        }
+    };
+    doc.save(path)
 }
 
 fn queue_write(app: &AppHandle, job: WriteJob) {
@@ -572,6 +615,123 @@ async fn clipboard_copy(app: AppHandle, request: tauri::ipc::Request<'_>) -> Res
     let img = image::load_from_memory(png).map_err(|e| e.to_string())?.to_rgba8();
     let (w, h) = (img.width(), img.height());
     app.clipboard().write_image(&tauri::image::Image::new_owned(img.into_raw(), w, h)).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------------------------
+// v1: OCR, texto, partilha local e impressão
+// ---------------------------------------------------------------------------------------------
+
+/// Reconhece o texto do fundo do documento aberto e guarda-o (OCR-01/03).
+#[tauri::command]
+async fn ocr_current(app: AppHandle) -> Result<String, String> {
+    let (path, png) = {
+        let st = state(&app);
+        let g = st.open_doc.lock();
+        let o = g.as_ref().ok_or("nenhum documento aberto")?;
+        let page = o.doc.first_page().ok_or("documento sem páginas")?;
+        let name = page["background"]["asset"].as_str().unwrap_or_default().to_string();
+        (o.path.clone(), o.doc.assets.get(&name).cloned().ok_or("fundo em falta")?)
+    };
+    let text = tauri::async_runtime::spawn_blocking(move || {
+        let img = image::load_from_memory(&png).map_err(|e| e.to_string())?.to_rgba8();
+        ocr::recognize(img.width(), img.height(), img.as_raw())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    queue_write(&app, WriteJob::SetOcr { path, text: text.clone() });
+    Ok(text)
+}
+
+#[tauri::command]
+fn clipboard_text(app: AppHandle, text: String) -> Result<(), String> {
+    app.clipboard().write_text(text).map_err(|e| e.to_string())
+}
+
+/// Guarda texto (tema ou presets exportados, PRE-02/ST-03) num ficheiro escolhido pelo utilizador.
+#[tauri::command]
+async fn save_text_file(app: AppHandle, name: String, content: String, filter: String, ext: String) -> Result<Option<String>, String> {
+    let picked = app.dialog().file().add_filter(&filter, &[ext.as_str()]).set_file_name(format!("{}.{ext}", share::safe_name(&name))).blocking_save_file();
+    let Some(p) = picked else { return Ok(None) };
+    let path = p.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&path, content).map_err(|e| e.to_string())?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+#[tauri::command]
+async fn open_text_file(app: AppHandle, filter: String, ext: String) -> Result<Option<String>, String> {
+    let picked = app.dialog().file().add_filter(&filter, &[ext.as_str()]).blocking_pick_file();
+    let Some(p) = picked else { return Ok(None) };
+    let path = p.into_path().map_err(|e| e.to_string())?;
+    if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 2 * 1024 * 1024 {
+        return Err("ficheiro demasiado grande".into());
+    }
+    std::fs::read_to_string(&path).map(Some).map_err(|e| e.to_string())
+}
+
+/// Grava a imagem renderizada numa pasta de partilha temporária e devolve o caminho.
+fn share_file(app: &AppHandle, png: &[u8], name: &str) -> Result<PathBuf, String> {
+    let dir = state(app).data_dir.join("partilha");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    // Limpeza simples: ficheiros de partilha com mais de um dia.
+    if let Ok(rd) = std::fs::read_dir(&dir) {
+        for e in rd.flatten() {
+            let old = e.metadata().and_then(|m| m.modified()).map(|t| t.elapsed().unwrap_or_default() > Duration::from_secs(86_400));
+            if old.unwrap_or(false) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    }
+    let path = dir.join(format!("{}.png", share::safe_name(name)));
+    std::fs::write(&path, png).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+/// Abre a imagem renderizada noutro programa (OUT-03). Cabeçalhos: x-name, x-program (codificado em URL).
+#[tauri::command]
+async fn share_open_with(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let InvokeBody::Raw(png) = request.body() else { return Err("corpo binário esperado".into()) };
+    let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(percent_decode);
+    let path = share_file(&app, png, &header("x-name").unwrap_or_else(|| "recorte".into()))?;
+    share::open_with(&path, header("x-program").as_deref())
+}
+
+/// Mostra na pasta o documento aberto ou um item da biblioteca (OUT-05).
+#[tauri::command]
+fn reveal_in_folder(app: AppHandle, id: Option<String>) -> Result<(), String> {
+    let st = state(&app);
+    let path = match id {
+        Some(id) => st.library.lock().as_ref().and_then(|l| l.path_of(&id)),
+        None => st.open_doc.lock().as_ref().map(|o| o.path.clone()),
+    }
+    .ok_or("nada para mostrar")?;
+    flush_writer(&app);
+    share::reveal(&path)
+}
+
+/// Abre a janela de impressão com a imagem renderizada (OUT-03).
+#[tauri::command]
+async fn print_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let InvokeBody::Raw(png) = request.body() else { return Err("corpo binário esperado".into()) };
+    *state(&app).print_png.lock() = Some(png.clone());
+    if let Some(w) = app.get_webview_window("print") {
+        let _ = w.close();
+    }
+    WebviewWindowBuilder::new(&app, "print", WebviewUrl::App("print.html".into()))
+        .title("Imprimir — Recorte")
+        .inner_size(820.0, 640.0)
+        .build()
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn print_payload(app: AppHandle) -> tauri::ipc::Response {
+    tauri::ipc::Response::new(state(&app).print_png.lock().clone().unwrap_or_default())
+}
+
+#[tauri::command]
+fn print_now(window: tauri::WebviewWindow) -> Result<(), String> {
+    window.print().map_err(|e| e.to_string())
 }
 
 #[derive(Serialize)]
@@ -983,6 +1143,7 @@ pub fn run() {
         selftest_runs: Mutex::new(Vec::new()),
         selftest_report: Mutex::new(Value::Null),
         data_dir,
+        print_png: Mutex::new(None),
     };
 
     tauri::Builder::default()
@@ -1002,6 +1163,15 @@ pub fn run() {
             doc_put_asset,
             doc_set_thumbnail,
             doc_save,
+            ocr_current,
+            clipboard_text,
+            save_text_file,
+            open_text_file,
+            share_open_with,
+            reveal_in_folder,
+            print_image,
+            print_payload,
+            print_now,
             library_query,
             library_facets,
             library_scan,

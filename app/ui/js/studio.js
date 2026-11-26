@@ -74,7 +74,7 @@ $('#capture-menu').addEventListener('click', (e) => {
   if (b.dataset.openSettings !== undefined) settingsDialog.open();
   if (b.dataset.clipboard !== undefined) invoke('import_clipboard').catch((err) => toast(String(err), 'err'));
 });
-document.addEventListener('click', () => { $('#capture-menu').classList.remove('open'); $('#export-menu').classList.remove('open'); });
+document.addEventListener('click', () => { ['#capture-menu', '#export-menu', '#share-menu'].forEach((m) => $(m).classList.remove('open')); });
 
 $('#export-menu').innerHTML = FORMATS.map(([f, l]) => `<button data-format="${f}">${l}</button>`).join('');
 $('#export-btn').addEventListener('click', (e) => { e.stopPropagation(); if (editor.page) $('#export-menu').classList.toggle('open'); });
@@ -99,6 +99,99 @@ async function copyImage() {
     toast('Imagem copiada para a área de transferência');
   } catch (e) { toast('Falha ao copiar: ' + e, 'err'); }
 }
+// ---------- partilha local (OUT-03, OUT-05) ----------
+$('#share-btn').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!editor.page) return;
+  const progs = settings?.programs || [];
+  $('#share-menu').innerHTML = `<button data-share="print"><span>Imprimir…</span><kbd>${hotkeyLabel('CmdOrCtrl+P')}</kbd></button>
+    <button data-share="openwith">Abrir com…</button>
+    ${progs.map((p, i) => `<button data-share="prog" data-i="${i}">Abrir em ${escHtml(p.name)}</button>`).join('')}
+    <hr><button data-share="reveal">Mostrar na pasta</button>
+    <button data-share="ocr">Copiar o texto da imagem…</button>`;
+  $('#share-menu').classList.toggle('open');
+});
+$('#share-menu').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-share]'); if (!b) return;
+  $('#share-menu').classList.remove('open');
+  const kind = b.dataset.share;
+  try {
+    if (kind === 'reveal') { await editor.save(); return await invoke('reveal_in_folder', { id: null }); }
+    if (kind === 'ocr') return showText();
+    if (kind === 'print') return printImage();
+    const blob = await editor.renderBlob();
+    const program = kind === 'prog' ? settings.programs[+b.dataset.i].path : '';
+    await invokeRaw('share_open_with', new Uint8Array(await blob.arrayBuffer()), { 'x-name': encodeURIComponent(editor.name || 'recorte'), 'x-program': encodeURIComponent(program) });
+  } catch (x) { toast('Não foi possível partilhar: ' + x, 'err'); }
+});
+async function printImage() {
+  if (!editor.page) return;
+  try {
+    const blob = await editor.renderBlob();
+    await invokeRaw('print_image', new Uint8Array(await blob.arrayBuffer()));
+  } catch (x) { toast('Falha ao preparar a impressão: ' + x, 'err'); }
+}
+
+// ---------- texto da imagem (OCR-01) ----------
+$('#ocr-btn').addEventListener('click', () => showText());
+async function showText(force = false) {
+  if (!editor.page) return;
+  const d = $('#ocr');
+  const draw = (body, text = '') => {
+    d.innerHTML = `<form method="dialog"><h3>Texto da imagem</h3>${body}
+      <footer><button value="close">Fechar</button><button type="button" data-ocr="again">Reconhecer de novo</button><button type="button" class="primary" data-ocr="copy" ${text ? '' : 'disabled'}>Copiar texto</button></footer></form>`;
+  };
+  if (!d.open) d.showModal();
+  let text = !force && editor.meta?.ocrText;
+  if (!text) {
+    draw('<p class="hint">A reconhecer o texto…</p>');
+    try { text = await invoke('ocr_current'); if (editor.meta) editor.meta.ocrText = text; }
+    catch (x) { return draw(`<p class="err">${escHtml(String(x))}</p>`); }
+  }
+  draw(text ? `<textarea class="ocr" spellcheck="false">${escHtml(text)}</textarea><p class="hint">O texto fica guardado com a captura e entra na pesquisa da biblioteca.</p>`
+            : '<p class="hint">Não foi encontrado texto nesta imagem.</p>', text);
+}
+$('#ocr').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-ocr]'); if (!b) return;
+  if (b.dataset.ocr === 'again') return showText(true);
+  const ta = $('#ocr textarea');
+  const sel = ta && ta.selectionStart !== ta.selectionEnd ? ta.value.slice(ta.selectionStart, ta.selectionEnd) : ta?.value;
+  try { await invoke('clipboard_text', { text: sel || '' }); toast('Texto copiado'); $('#ocr').close(); } catch (x) { toast(String(x), 'err'); }
+});
+listen('doc:ocr', ({ payload }) => {
+  if (payload.path === currentPath && editor.meta) editor.meta.ocrText = payload.text;
+  if (view === 'library') library.refresh();
+});
+
+// ---------- temas: importar/exportar (ST-03) ----------
+editor.setThemeIO(async (mode, theme) => {
+  try {
+    if (mode === 'export') {
+      const content = JSON.stringify({ format: 'recorte-theme', version: 1, theme: { name: theme.name, font: theme.font, colors: theme.colors } }, null, 2);
+      const p = await invoke('save_text_file', { name: 'tema-' + theme.name, content, filter: 'Tema do Recorte', ext: 'json' });
+      if (p) toast('Tema exportado: ' + p);
+      return;
+    }
+    const text = await invoke('open_text_file', { filter: 'Tema do Recorte', ext: 'json' });
+    if (!text) return;
+    const t = parseTheme(text);
+    const custom = JSON.parse(localStorage.getItem('recorte.customThemes') || '[]').filter((x) => x.id !== t.id);
+    localStorage.setItem('recorte.customThemes', JSON.stringify([...custom, t]));
+    localStorage.setItem('recorte.theme', t.id);
+    editor.refreshProps();
+    toast(`Tema «${t.name}» importado`);
+  } catch (x) { toast('Tema inválido: ' + (x.message || x), 'err'); }
+});
+function parseTheme(text) {
+  const j = JSON.parse(text), t = j.theme;
+  if (j.format !== 'recorte-theme' || !t || !Array.isArray(t.colors)) throw new Error('não é um tema do Recorte');
+  const colors = t.colors.slice(0, 12).map((c) => String(c).toUpperCase()).map((c) => /^#[0-9A-F]{6}$/.test(c) ? c + 'FF' : c);
+  if (colors.length < 2 || !colors.every((c) => /^#[0-9A-F]{8}$/.test(c))) throw new Error('cores inválidas');
+  const name = String(t.name || 'Importado').slice(0, 40);
+  return { id: 'custom-' + name.toLowerCase().normalize('NFD').replace(/[^\w]+/g, '-').slice(0, 30), name, font: String(t.font || 'system-ui').replace(/[^\w\s,-]/g, '').slice(0, 60), colors };
+}
+function escHtml(t) { return String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
+
 $('#undo-btn').addEventListener('click', () => editor.undo());
 $('#redo-btn').addEventListener('click', () => editor.redo());
 $('#zoom-fit').addEventListener('click', () => editor.setZoom('fit'));
@@ -112,6 +205,8 @@ document.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (modKey(e) && k === 's') { e.preventDefault(); return exportAs('png'); }
   if (modKey(e) && e.shiftKey && k === 'c' && view === 'editor') { e.preventDefault(); return copyImage(); }
+  if (modKey(e) && e.shiftKey && k === 't' && view === 'editor') { e.preventDefault(); return showText(); }
+  if (modKey(e) && !e.shiftKey && k === 'p' && view === 'editor') { e.preventDefault(); return printImage(); }
   if (modKey(e) && k === '0') { e.preventDefault(); return editor.setZoom('fit'); }
   if (modKey(e) && k === '1') { e.preventDefault(); return editor.setZoom(1); }
 });

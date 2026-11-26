@@ -20,28 +20,65 @@ export async function ensureAssets(page) {
   for (const o of page.objects) if (o.asset) names.add(o.asset);
   const images = new Map();
   await Promise.all([...names].map(async (n) => images.set(n, await loadAsset(n))));
-  await ensureFlipped(page, images);
+  await ensureDerived(page, images);
   return images;
 }
 
-// Espelhar (RS-01) é um parâmetro do fundo: o original nunca muda; a versão espelhada vive em memória.
-const flipKey = (page) => {
-  const f = page.background.flip || {};
-  return f.h || f.v ? `${page.background.asset}#${f.h ? 'h' : ''}${f.v ? 'v' : ''}` : page.background.asset;
+// Espelhar (RS-01) e ajuste de cor (FX-04) são parâmetros do fundo: o original nunca muda; a versão
+// derivada é gerada em memória a partir dele e guardada em cache pela combinação de parâmetros.
+const NEUTRAL = { brightness: 100, contrast: 100, saturation: 100, grayscale: false, invert: false };
+const isNeutral = (a) => !a || Object.keys(NEUTRAL).every((k) => (a[k] ?? NEUTRAL[k]) === NEUTRAL[k]);
+const derivedKey = (page) => {
+  const f = page.background.flip || {}, a = page.background.adjust;
+  if (!f.h && !f.v && isNeutral(a)) return page.background.asset;
+  return `${page.background.asset}#${f.h ? 'h' : ''}${f.v ? 'v' : ''}#${isNeutral(a) ? '' : JSON.stringify(a)}`;
 };
-export const backgroundOf = (page, images) => images.get(flipKey(page)) || images.get(page.background.asset);
-export async function ensureFlipped(page, images) {
-  const key = flipKey(page);
+export const backgroundOf = (page, images) => images.get(derivedKey(page)) || images.get(page.background.asset);
+export async function ensureDerived(page, images) {
+  const key = derivedKey(page);
   if (images.has(key)) return;
   const src = images.get(page.background.asset);
   if (!src) return;
-  const f = page.background.flip, c = document.createElement('canvas');
+  const f = page.background.flip || {}, c = document.createElement('canvas');
   c.width = src.width; c.height = src.height;
-  const x = c.getContext('2d');
+  const x = c.getContext('2d', { willReadFrequently: true });
   x.translate(f.h ? c.width : 0, f.v ? c.height : 0);
   x.scale(f.h ? -1 : 1, f.v ? -1 : 1);
   x.drawImage(src, 0, 0);
+  const a = page.background.adjust;
+  if (!isNeutral(a)) adjustPixels(x, c.width, c.height, { ...NEUTRAL, ...a });
   images.set(key, await createImageBitmap(c));
+}
+export const ensureFlipped = ensureDerived; // compatibilidade
+
+/** Brilho/contraste/saturação (0–200, 100 = neutro), tons de cinzento e inverter, por píxel. */
+export function adjustPixels(ctx, w, h, a) {
+  const img = ctx.getImageData(0, 0, w, h), d = img.data;
+  const br = a.brightness / 100, ct = a.contrast / 100, sat = a.grayscale ? 0 : a.saturation / 100;
+  for (let i = 0; i < d.length; i += 4) {
+    let r = d[i] * br, g = d[i + 1] * br, b = d[i + 2] * br;
+    r = (r - 128) * ct + 128; g = (g - 128) * ct + 128; b = (b - 128) * ct + 128;
+    const l = 0.299 * r + 0.587 * g + 0.114 * b;
+    r = l + (r - l) * sat; g = l + (g - l) * sat; b = l + (b - l) * sat;
+    if (a.invert) { r = 255 - r; g = 255 - g; b = 255 - b; }
+    d[i] = r; d[i + 1] = g; d[i + 2] = b; // Uint8ClampedArray limita a 0–255
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+/** Retângulo do conteúdo útil (sem margens uniformes) de um bitmap, em coordenadas do bitmap (RS-06). */
+export function trimBounds(bitmap, tolerance = 10) {
+  const c = document.createElement('canvas'); c.width = bitmap.width; c.height = bitmap.height;
+  const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(bitmap, 0, 0);
+  const { data: d, width: w, height: h } = x.getImageData(0, 0, c.width, c.height);
+  const ref = [d[0], d[1], d[2], d[3]];
+  const differs = (i) => Math.abs(d[i] - ref[0]) > tolerance || Math.abs(d[i + 1] - ref[1]) > tolerance
+    || Math.abs(d[i + 2] - ref[2]) > tolerance || Math.abs(d[i + 3] - ref[3]) > tolerance;
+  let top = h, left = w, right = -1, bottom = -1;
+  for (let y = 0; y < h; y++) for (let xx = 0; xx < w; xx++) {
+    if (differs((y * w + xx) * 4)) { if (y < top) top = y; if (y > bottom) bottom = y; if (xx < left) left = xx; if (xx > right) right = xx; }
+  }
+  return right < 0 ? null : { x: left, y: top, w: right - left + 1, h: bottom - top + 1 };
 }
 
 export function rotatePoint(page, [x, y]) {
@@ -69,19 +106,12 @@ function applyRotation(ctx, page) {
   else if (page.rotation === 270) { ctx.translate(0, H); ctx.rotate(-Math.PI / 2); }
 }
 
-/** Margem total acrescentada pelos efeitos (para mapear o ponteiro). */
-export function effectsPad(page) {
-  let pad = 0;
-  for (const e of page.effects) {
-    if (e.type === 'border') pad += e.width;
-    if (e.type === 'shadow') pad += e.blur + Math.max(Math.abs(e.dx), Math.abs(e.dy));
-  }
-  return pad;
-}
+// Ordem fixa dos efeitos de página (independente da ordem em que foram ligados).
+const EFFECT_ORDER = ['watermark', 'caption', 'edge', 'border', 'shadow'];
 
 /**
  * Compõe a página completa num canvas. `skip` permite esconder um objeto (ex.: texto em edição).
- * Devolve { canvas, pad }.
+ * Devolve { canvas, ox, oy } — deslocamento da página dentro do resultado (para mapear o ponteiro).
  */
 export function compose(page, images, { skip = null, effects = true } = {}) {
   const [W, H] = page.size;
@@ -95,25 +125,108 @@ export function compose(page, images, { skip = null, effects = true } = {}) {
   const k = page.pixelScale || 1;
   for (const o of page.objects) if (o !== skip && o.id !== skip?.id) drawObject(ctx, o, images, page, k);
   ctx.restore();
-  if (!effects || !page.effects.length) return { canvas: pageCanvas, pad: 0 };
+  if (!effects || !page.effects.length) return { canvas: pageCanvas, ox: 0, oy: 0, pad: 0 };
 
-  let cur = pageCanvas, pad = 0, slot = 1;
-  for (const e of page.effects) {
-    if (e.type === 'border' && e.width > 0) {
+  let cur = pageCanvas, ox = 0, oy = 0, slot = 1;
+  const list = [...page.effects].sort((a, b) => EFFECT_ORDER.indexOf(a.type) - EFFECT_ORDER.indexOf(b.type));
+  for (const e of list) {
+    if (e.type === 'watermark' && e.text) {
+      drawWatermark(cur.getContext('2d'), cur.width, cur.height, e);
+    } else if (e.type === 'caption' && e.text) {
+      const size = e.size || Math.round(Math.max(14 * k, cur.width / 70)), band = Math.round(size * 2.2);
+      const c = tmp(slot++, cur.width, cur.height + band), x = c.getContext('2d');
+      const top = e.position === 'top';
+      x.fillStyle = e.background || '#FFFFFFFF'; x.fillRect(0, top ? 0 : cur.height, c.width, band);
+      x.drawImage(cur, 0, top ? band : 0);
+      x.fillStyle = e.color || '#1C2024FF'; x.font = `${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+      x.textBaseline = 'middle'; x.textAlign = e.align === 'center' ? 'center' : 'left';
+      x.fillText(e.text, e.align === 'center' ? c.width / 2 : size * 0.8, (top ? 0 : cur.height) + band / 2, c.width - size * 1.6);
+      if (top) oy += band;
+      cur = c;
+    } else if (e.type === 'edge') {
+      const c = tmp(slot++, cur.width, cur.height);
+      applyEdge(c.getContext('2d'), cur, e, k);
+      cur = c;
+    } else if (e.type === 'border' && e.width > 0) {
       const c = tmp(slot++, cur.width + e.width * 2, cur.height + e.width * 2), x = c.getContext('2d');
+      // A borda segue a silhueta (ex.: arestas rasgadas): pinta-se a silhueta alargada e o conteúdo por cima.
       x.fillStyle = e.color; x.fillRect(0, 0, c.width, c.height);
-      x.clearRect(e.width, e.width, cur.width, cur.height);
-      x.drawImage(cur, e.width, e.width);
-      cur = c; pad += e.width;
+      x.globalCompositeOperation = 'destination-in';
+      const s = e.width;
+      for (const [dx, dy] of [[0, 0], [2, 0], [0, 2], [2, 2], [1, 0], [0, 1], [2, 1], [1, 2]]) x.drawImage(cur, dx * s, dy * s);
+      x.globalCompositeOperation = 'source-over';
+      x.drawImage(cur, s, s);
+      cur = c; ox += s; oy += s;
     } else if (e.type === 'shadow') {
       const m = Math.ceil(e.blur + Math.max(Math.abs(e.dx), Math.abs(e.dy)));
       const c = tmp(slot++, cur.width + m * 2, cur.height + m * 2), x = c.getContext('2d');
       x.shadowColor = e.color; x.shadowBlur = e.blur; x.shadowOffsetX = e.dx; x.shadowOffsetY = e.dy;
       x.drawImage(cur, m, m);
-      cur = c; pad += m;
+      cur = c; ox += m; oy += m;
     }
   }
-  return { canvas: cur, pad };
+  return { canvas: cur, ox, oy, pad: ox };
+}
+
+function drawWatermark(ctx, w, h, e) {
+  const size = e.size || Math.round(Math.max(18, Math.min(w, h) / 14));
+  ctx.save();
+  ctx.globalAlpha = e.opacity ?? 0.25;
+  ctx.fillStyle = e.color || '#FFFFFFFF';
+  ctx.strokeStyle = 'rgba(0,0,0,.5)'; ctx.lineWidth = Math.max(1, size / 16);
+  ctx.font = `700 ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
+  ctx.textBaseline = 'middle';
+  if (e.position === 'tile') {
+    ctx.rotate(-Math.PI / 8);
+    const step = ctx.measureText(e.text).width + size * 3;
+    for (let y = -h; y < h * 2; y += size * 4) for (let x = -w; x < w * 2; x += step) { ctx.strokeText(e.text, x, y); ctx.fillText(e.text, x, y); }
+  } else {
+    const tw = ctx.measureText(e.text).width, m = size * 0.8;
+    const [x, y] = e.position === 'center' ? [(w - tw) / 2, h / 2] : [w - tw - m, h - size * 0.9];
+    ctx.strokeText(e.text, x, y); ctx.fillText(e.text, x, y);
+  }
+  ctx.restore();
+}
+
+/** Arestas (FX-03): rasgada, ondulada ou esbatida, nos lados escolhidos. */
+function applyEdge(ctx, src, e, k) {
+  const w = src.width, h = src.height, size = Math.max(6, (e.size || 14) * k);
+  const sides = new Set(e.sides && e.sides.length ? e.sides : ['top', 'right', 'bottom', 'left']);
+  ctx.clearRect(0, 0, w, h);
+  if (e.style === 'fade') {
+    ctx.drawImage(src, 0, 0);
+    ctx.globalCompositeOperation = 'destination-out';
+    const f = size * 3;
+    const fade = (x0, y0, x1, y1, rx, ry, rw, rh) => {
+      const g = ctx.createLinearGradient(x0, y0, x1, y1);
+      g.addColorStop(0, 'rgba(0,0,0,1)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = g; ctx.fillRect(rx, ry, rw, rh);
+    };
+    if (sides.has('top')) fade(0, 0, 0, f, 0, 0, w, f);
+    if (sides.has('bottom')) fade(0, h, 0, h - f, 0, h - f, w, f);
+    if (sides.has('left')) fade(0, 0, f, 0, 0, 0, f, h);
+    if (sides.has('right')) fade(w, 0, w - f, 0, w - f, 0, f, h);
+    ctx.globalCompositeOperation = 'source-over';
+    return;
+  }
+  // Contorno pelos 4 lados; nos lados escolhidos, dentes (rasgado, pseudoaleatório estável) ou ondas.
+  let seed = 7;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const wave = e.style === 'wave';
+  const pts = [];
+  const side = (name, x0, y0, x1, y1, nx, ny) => {
+    const len = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.round(len / (wave ? size / 2 : size * 0.9)));
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      const d = !sides.has(name) ? 0 : wave ? (Math.sin((t * len) / (size * 2) * Math.PI * 2) + 1) / 2 * size : rnd() * size;
+      pts.push([x0 + (x1 - x0) * t + nx * d, y0 + (y1 - y0) * t + ny * d]);
+    }
+  };
+  side('top', 0, 0, w, 0, 0, 1); side('right', w, 0, w, h, -1, 0);
+  side('bottom', w, h, 0, h, 0, -1); side('left', 0, h, 0, 0, 1, 0);
+  ctx.save(); ctx.beginPath();
+  pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.closePath(); ctx.clip(); ctx.drawImage(src, 0, 0); ctx.restore();
 }
 
 /** Exporta a página composta à escala de saída, como Blob PNG. */
@@ -199,6 +312,43 @@ export function drawObject(ctx, o, images, page, k = 1) {
       ctx.fillText(o.label, o.x, o.y + o.r * .05);
       break;
     }
+    case 'pen': {
+      const p = o.points;
+      if (p.length < 2) break;
+      ctx.strokeStyle = o.stroke.color; ctx.lineWidth = o.stroke.width; dash(ctx, o.stroke);
+      ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]);
+      for (let i = 1; i < p.length - 1; i++) {
+        const mx = (p[i][0] + p[i + 1][0]) / 2, my = (p[i][1] + p[i + 1][1]) / 2;
+        ctx.quadraticCurveTo(p[i][0], p[i][1], mx, my);
+      }
+      ctx.lineTo(p[p.length - 1][0], p[p.length - 1][1]);
+      ctx.stroke();
+      break;
+    }
+    case 'callout': drawCallout(ctx, o, k); break;
+    case 'magnify': {
+      const bg = backgroundOf(page, images);
+      if (!bg) break;
+      const [ax, ay] = page.background.at, s = Math.max(1.1, o.scale);
+      const cx = o.x + o.w / 2, cy = o.y + o.h / 2, sw = o.w / s, sh = o.h / s;
+      ctx.save();
+      shapePath(ctx, o.shape, o.x, o.y, o.w, o.h);
+      withShadow(ctx, o.shadow, k);
+      ctx.fillStyle = '#000'; ctx.fill(); ctx.shadowColor = 'transparent';
+      ctx.clip();
+      ctx.drawImage(bg, cx - sw / 2 - ax, cy - sh / 2 - ay, sw, sh, o.x, o.y, o.w, o.h);
+      ctx.restore();
+      if (o.stroke.width > 0) { shapePath(ctx, o.shape, o.x, o.y, o.w, o.h); ctx.strokeStyle = o.stroke.color; ctx.lineWidth = o.stroke.width; ctx.stroke(); }
+      break;
+    }
+    case 'spotlight': {
+      const [cw, ch] = contentSize(page);
+      ctx.fillStyle = `rgba(0,0,0,${o.dim ?? 0.55})`;
+      ctx.beginPath(); ctx.rect(-cw, -ch, cw * 3, ch * 3);
+      shapePath(ctx, o.shape, o.x, o.y, o.w, o.h, true);
+      ctx.fill('evenodd');
+      break;
+    }
     case 'text': drawText(ctx, o, k); break;
     case 'image': case 'cursor': {
       const img = images.get(o.asset);
@@ -272,4 +422,39 @@ function drawText(ctx, o, k) {
     if (o.outline) { ctx.lineWidth = Math.max(2 * k, o.font.size / 7); ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(l, ax, y); }
     ctx.fillStyle = o.color; ctx.fillText(l, ax, y);
   });
+}
+
+function shapePath(ctx, shape, x, y, w, h, keep = false) {
+  if (!keep) ctx.beginPath();
+  if (shape === 'ellipse') { ctx.moveTo(x + w, y + h / 2); ctx.ellipse(x + w / 2, y + h / 2, Math.abs(w / 2), Math.abs(h / 2), 0, 0, Math.PI * 2); }
+  else if (shape === 'rounded' && ctx.roundRect) ctx.roundRect(x, y, w, h, Math.min(Math.abs(w), Math.abs(h)) * 0.18);
+  else ctx.rect(x, y, w, h);
+}
+
+/** Balão (TL-05): corpo + cauda até ao ponto `tail` + texto centrado com quebra de linha. */
+function drawCallout(ctx, o, k) {
+  const { x, y, w, h } = o, [tx, ty] = o.tail, cx = x + w / 2, cy = y + h / 2;
+  const ang = Math.atan2(ty - cy, tx - cx), base = Math.max(10 * k, Math.min(w, h) * 0.22);
+  const bx = Math.cos(ang + Math.PI / 2) * base / 2, by = Math.sin(ang + Math.PI / 2) * base / 2;
+  ctx.save();
+  withShadow(ctx, o.shadow, k);
+  ctx.fillStyle = o.fill;
+  shapePath(ctx, o.shape, x, y, w, h); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(cx + bx, cy + by); ctx.lineTo(tx, ty); ctx.lineTo(cx - bx, cy - by); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  if (o.stroke?.width > 0) {
+    ctx.save(); ctx.strokeStyle = o.stroke.color; ctx.lineWidth = o.stroke.width;
+    shapePath(ctx, o.shape, x, y, w, h); ctx.stroke(); ctx.restore();
+  }
+  if (!o.text) return;
+  const pad = o.font.size * 0.6;
+  const inner = { ...o, x: x + pad, w: Math.max(o.font.size, w - pad * 2), background: null, outline: false };
+  const { lines, lh } = layoutText(ctx, inner);
+  const total = lines.length * lh, top = cy - total / 2;
+  ctx.save();
+  ctx.fillStyle = o.color; ctx.textBaseline = 'top';
+  ctx.textAlign = o.align || 'center';
+  const axx = o.align === 'left' ? x + pad : o.align === 'right' ? x + w - pad : cx;
+  lines.forEach((l, i) => ctx.fillText(l, axx, top + i * lh + (lh - o.font.size) / 2));
+  ctx.restore();
 }

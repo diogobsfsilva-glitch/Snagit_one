@@ -1,0 +1,236 @@
+[
+ {
+  "id": "certo",
+  "name": "Certo",
+  "file": "certo.svg",
+  "keywords": [
+   "certo",
+   "ok",
+   "feito",
+   "sim",
+   "check",
+   "done",
+   "yes",
+   "correct"
+  ]
+ },
+ {
+  "id": "errado",
+  "name": "Errado",
+  "file": "errado.svg",
+  "keywords": [
+   "errado",
+   "não",
+   "erro",
+   "falha",
+   "wrong",
+   "no",
+   "error",
+   "cross"
+  ]
+ },
+ {
+  "id": "aviso",
+  "name": "Aviso",
+  "file": "aviso.svg",
+  "keywords": [
+   "aviso",
+   "atenção",
+   "cuidado",
+   "warning",
+   "caution",
+   "alert"
+  ]
+ },
+ {
+  "id": "info",
+  "name": "Informação",
+  "file": "info.svg",
+  "keywords": [
+   "info",
+   "informação",
+   "nota",
+   "dica",
+   "information",
+   "note",
+   "tip"
+  ]
+ },
+ {
+  "id": "pergunta",
+  "name": "Pergunta",
+  "file": "pergunta.svg",
+  "keywords": [
+   "pergunta",
+   "dúvida",
+   "ajuda",
+   "question",
+   "help",
+   "unknown"
+  ]
+ },
+ {
+  "id": "importante",
+  "name": "Importante",
+  "file": "importante.svg",
+  "keywords": [
+   "importante",
+   "urgente",
+   "exclamação",
+   "important",
+   "urgent"
+  ]
+ },
+ {
+  "id": "estrela",
+  "name": "Estrela",
+  "file": "estrela.svg",
+  "keywords": [
+   "estrela",
+   "favorito",
+   "destaque",
+   "star",
+   "favourite",
+   "rating"
+  ]
+ },
+ {
+  "id": "coracao",
+  "name": "Coração",
+  "file": "coracao.svg",
+  "keywords": [
+   "coração",
+   "gosto",
+   "amor",
+   "heart",
+   "like",
+   "love"
+  ]
+ },
+ {
+  "id": "lampada",
+  "name": "Ideia",
+  "file": "lampada.svg",
+  "keywords": [
+   "ideia",
+   "lâmpada",
+   "sugestão",
+   "idea",
+   "bulb",
+   "suggestion"
+  ]
+ },
+ {
+  "id": "alvo",
+  "name": "Alvo",
+  "file": "alvo.svg",
+  "keywords": [
+   "alvo",
+   "objetivo",
+   "foco",
+   "target",
+   "goal",
+   "focus"
+  ]
+ },
+ {
+  "id": "novo",
+  "name": "Novo",
+  "file": "novo.svg",
+  "keywords": [
+   "novo",
+   "novidade",
+   "new",
+   "badge"
+  ]
+ },
+ {
+  "id": "cadeado",
+  "name": "Cadeado",
+  "file": "cadeado.svg",
+  "keywords": [
+   "cadeado",
+   "seguro",
+   "privado",
+   "bloqueado",
+   "lock",
+   "secure",
+   "private"
+  ]
+ },
+ {
+  "id": "relogio",
+  "name": "Relógio",
+  "file": "relogio.svg",
+  "keywords": [
+   "relógio",
+   "tempo",
+   "espera",
+   "prazo",
+   "clock",
+   "time",
+   "wait"
+  ]
+ },
+ {
+  "id": "bandeira",
+  "name": "Bandeira",
+  "file": "bandeira.svg",
+  "keywords": [
+   "bandeira",
+   "marco",
+   "meta",
+   "flag",
+   "milestone"
+  ]
+ },
+ {
+  "id": "mais",
+  "name": "Adicionar",
+  "file": "mais.svg",
+  "keywords": [
+   "mais",
+   "adicionar",
+   "novo",
+   "plus",
+   "add"
+  ]
+ },
+ {
+  "id": "menos",
+  "name": "Remover",
+  "file": "menos.svg",
+  "keywords": [
+   "menos",
+   "remover",
+   "minus",
+   "remove"
+  ]
+ },
+ {
+  "id": "seta",
+  "name": "Seta",
+  "file": "seta.svg",
+  "keywords": [
+   "seta",
+   "aqui",
+   "próximo",
+   "arrow",
+   "here",
+   "next"
+  ]
+ },
+ {
+  "id": "clique",
+  "name": "Clicar",
+  "file": "clique.svg",
+  "keywords": [
+   "clicar",
+   "clique",
+   "carregar",
+   "click",
+   "tap",
+   "cursor"
+  ]
+ }
+]
