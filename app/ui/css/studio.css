@@ -163,3 +163,22 @@ table.presets { width: 100%; border-collapse: collapse; margin: 8px 0; }
 .theme-preview { display: flex; gap: 4px; margin: 6px 0; }
 .theme-preview span { flex: 1; height: 14px; border-radius: 3px; background: var(--c); border: 1px solid #0b100f; }
 dialog textarea.ocr { width: 100%; min-height: 220px; font: 13px/1.45 ui-monospace, Consolas, monospace; }
+
+/* M3: combinar capturas */
+.lib-selbar { position: sticky; top: -8px; z-index: 5; margin: -8px -20px 8px; display: flex; align-items: center; gap: 8px; padding: 8px 16px; background: var(--panel2); border-bottom: 1px solid var(--line); }
+.lib-selbar[hidden] { display: none; }
+.combine-dialog { width: min(1180px, 94vw); height: min(780px, 90vh); }
+.combine { display: flex; flex-direction: column; height: 100%; }
+.combine header, .combine footer { display: flex; align-items: center; gap: 8px; padding: 12px 16px; }
+.combine header h2 { margin: 0; font-size: 16px; flex: 1; }
+.combine footer { border-top: 1px solid var(--line); }
+.combine-body { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 290px; }
+.combine-stage { display: grid; place-items: center; overflow: hidden; min-height: 0;
+  background: repeating-conic-gradient(#1d2826 0 25%, #172120 0 50%) 0 0 / 20px 20px; }
+.combine-preview { box-shadow: 0 6px 24px #0008; max-width: 100%; max-height: 100%; }
+.combine .props { overflow: auto; padding: 12px 16px; border-left: 1px solid var(--line); }
+.combine-order { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.combine-order li { display: flex; align-items: center; gap: 6px; }
+.combine-order img { width: 44px; height: 30px; object-fit: cover; border-radius: 4px; }
+.combine-order span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; }
+.combine-order button { padding: 2px 7px; }

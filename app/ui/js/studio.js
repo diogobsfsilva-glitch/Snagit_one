@@ -3,6 +3,7 @@ import { invoke, invokeRaw, listen, hotkeyLabel, forgetAssets, modKey } from './
 import { createEditor } from './editor.js';
 import { createLibrary, createTray } from './library.js';
 import { openSettings } from './settings.js';
+import { createCombine } from './combine.js';
 
 const $ = (s) => document.querySelector(s);
 const FORMATS = [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP'], ['pdf', 'PDF'], ['tiff', 'TIFF'], ['bmp', 'BMP'], ['gif', 'GIF']];
@@ -37,7 +38,8 @@ const editor = createEditor($('#editor'), {
   },
   onSaved() { tray.refresh(currentPath); },
 });
-const library = createLibrary($('#library'), { onOpen: openItem, ask });
+const combine = createCombine($('#combine'), { toast: (m, k) => toast(m, k) });
+const library = createLibrary($('#library'), { onOpen: openItem, ask, onCombine: (ids) => combine.open(ids) });
 const tray = createTray($('#tray'), { onOpen: openItem });
 
 async function openDoc(docView, { quiet = false } = {}) {

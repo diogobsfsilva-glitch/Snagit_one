@@ -1,5 +1,5 @@
 // Vista da biblioteca (LIB-01…05) e faixa de recentes (LIB-06).
-import { invoke, frameUrl } from './api.js';
+import { invoke, frameUrl, modKey } from './api.js';
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -13,7 +13,7 @@ function dayLabel(iso) {
 }
 const timeLabel = (iso) => new Date(iso).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
 
-export function createLibrary(root, { onOpen, ask }) {
+export function createLibrary(root, { onOpen, ask, onCombine }) {
   root.innerHTML = `
     <aside class="lib-side">
       <input type="search" class="lib-search" placeholder="Pesquisar (nome, app, etiqueta)…" aria-label="Pesquisar">
@@ -21,11 +21,21 @@ export function createLibrary(root, { onOpen, ask }) {
       <h4>Aplicações</h4><ul class="lib-filter" data-k="app"></ul>
       <h4>Etiquetas</h4><ul class="lib-filter" data-k="tag"></ul>
     </aside>
-    <section class="lib-main"><div class="lib-grid" tabindex="0"></div></section>`;
+    <section class="lib-main">
+      <div class="lib-selbar" hidden><span data-count></span><button type="button" class="primary" data-combine>Combinar…</button><button type="button" data-clear>Limpar seleção</button><span class="grow"></span><span class="hint">Ctrl/⌘+clique escolhe várias · Shift+clique escolhe um intervalo</span></div>
+      <div class="lib-grid" tabindex="0"></div></section>`;
   const $ = (s) => root.querySelector(s);
   const grid = $('.lib-grid'), search = $('.lib-search');
   const q = { text: '', app: null, tag: null };
   let items = [], selectedId = null, bust = Date.now();
+  const selection = new Set();
+  const selbar = $('.lib-selbar');
+  function syncSelection() {
+    for (const id of [...selection]) if (!items.some((i) => i.id === id)) selection.delete(id);
+    grid.querySelectorAll('.card').forEach((c) => c.classList.toggle('on', selection.has(c.dataset.id)));
+    selbar.hidden = selection.size < 2;
+    selbar.querySelector('[data-count]').textContent = `${selection.size} selecionadas`;
+  }
 
   async function refresh() {
     bust = Date.now();
@@ -54,7 +64,7 @@ export function createLibrary(root, { onOpen, ask }) {
     for (const it of items) {
       const day = dayLabel(it.createdAt);
       if (day !== lastDay) { html += `${lastDay ? '</div>' : ''}<h3 class="day">${esc(day)}</h3><div class="cards">`; lastDay = day; }
-      html += `<figure class="card${it.id === selectedId ? ' on' : ''}" data-id="${it.id}" tabindex="-1" title="${esc(it.name)}">
+      html += `<figure class="card${selection.has(it.id) ? ' on' : ''}" data-id="${it.id}" tabindex="-1" title="${esc(it.name)}">
         <div class="thumb"><img loading="lazy" src="${frameUrl('thumb/' + it.id, bust)}" alt=""></div>
         <figcaption><b>${esc(it.app || it.name)}</b><span>${timeLabel(it.createdAt)} · ${it.width}×${it.height}</span>
         ${it.tags.length ? `<span class="tags">${it.tags.map((t) => '#' + esc(t)).join(' ')}</span>` : ''}</figcaption>
@@ -62,6 +72,7 @@ export function createLibrary(root, { onOpen, ask }) {
       </figure>`;
     }
     grid.innerHTML = html + '</div>';
+    syncSelection();
   }
 
   let t = 0;
@@ -84,11 +95,29 @@ export function createLibrary(root, { onOpen, ask }) {
       return;
     }
     const card = e.target.closest('.card'); if (!card) return;
-    selectedId = card.dataset.id;
-    grid.querySelectorAll('.card').forEach((c) => c.classList.toggle('on', c === card));
+    const id = card.dataset.id;
+    if (e.shiftKey && selectedId) {
+      const a = items.findIndex((i) => i.id === selectedId), b = items.findIndex((i) => i.id === id);
+      if (!modKey(e)) selection.clear();
+      items.slice(Math.min(a, b), Math.max(a, b) + 1).forEach((i) => selection.add(i.id));
+    } else if (modKey(e)) {
+      selection.has(id) ? selection.delete(id) : selection.add(id);
+      selectedId = id;
+    } else {
+      selection.clear(); selection.add(id); selectedId = id;
+    }
+    syncSelection();
+  });
+  selbar.addEventListener('click', (e) => {
+    if (e.target.closest('[data-clear]')) { selection.clear(); syncSelection(); }
+    if (e.target.closest('[data-combine]')) onCombine?.(items.filter((i) => selection.has(i.id)).map((i) => i.id).slice(0, 30));
   });
   grid.addEventListener('dblclick', (e) => { const c = e.target.closest('.card'); if (c) onOpen(c.dataset.id); });
-  grid.addEventListener('keydown', (e) => { if (e.key === 'Enter' && selectedId) onOpen(selectedId); });
+  grid.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && selectedId) onOpen(selectedId);
+    if (e.key === 'Escape') { selection.clear(); syncSelection(); }
+    if (modKey(e) && e.key.toLowerCase() === 'a') { e.preventDefault(); items.forEach((i) => selection.add(i.id)); syncSelection(); }
+  });
 
   return { refresh };
 }

@@ -100,6 +100,8 @@ pub struct AppState {
     data_dir: PathBuf,
     /// Imagem à espera da janela de impressão.
     print_png: Mutex<Option<Vec<u8>>>,
+    /// Documentos carregados para o diálogo «Combinar» (id da biblioteca → documento).
+    combine_docs: Mutex<std::collections::HashMap<String, Document>>,
 }
 
 fn state(app: &AppHandle) -> State<'_, AppState> {
@@ -488,23 +490,83 @@ fn doc_current(state: State<'_, AppState>) -> Result<Option<DocView>, String> {
 #[tauri::command]
 async fn doc_open(app: AppHandle, id: String) -> Result<DocView, String> {
     let st = state(&app);
-    let path = st.library.lock().as_ref().and_then(|l| l.path_of(&id)).ok_or("item desconhecido")?;
-    let open = if path.extension().map(|e| e == document::EXTENSION).unwrap_or(false) {
-        OpenDoc { doc: Document::load(&path)?, path }
-    } else {
-        let img = image::open(&path).map_err(|e| e.to_string())?.to_rgba8();
-        let doc = Document::from_capture(
-            &Rgba { width: img.width(), height: img.height(), data: img.as_raw() },
-            1.0,
-            None,
-            Source::default(),
-            APP_VERSION,
-        )?;
-        OpenDoc { path: path.with_extension(document::EXTENSION), doc }
-    };
+    let open = load_item(&app, &id)?;
     let view = doc_view(&open)?;
     *st.open_doc.lock() = Some(open);
     Ok(view)
+}
+
+/// Carrega um item da biblioteca. Imagens simples (PNG/JPG…) são convertidas num documento novo ao lado.
+fn load_item(app: &AppHandle, id: &str) -> Result<OpenDoc, String> {
+    let path = state(app).library.lock().as_ref().and_then(|l| l.path_of(id)).ok_or("item desconhecido")?;
+    if path.extension().map(|e| e == document::EXTENSION).unwrap_or(false) {
+        return Ok(OpenDoc { doc: Document::load(&path)?, path });
+    }
+    let img = image::open(&path).map_err(|e| e.to_string())?.to_rgba8();
+    let doc = Document::from_capture(
+        &Rgba { width: img.width(), height: img.height(), data: img.as_raw() },
+        1.0,
+        None,
+        Source::default(),
+        APP_VERSION,
+    )?;
+    Ok(OpenDoc { path: path.with_extension(document::EXTENSION), doc })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Combinar capturas (TPL-01): o Estúdio renderiza cada item (com anotações e efeitos), compõe a
+// disposição e devolve um PNG, que passa a ser uma captura nova.
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CombineItem {
+    id: String,
+    name: String,
+    page: Value,
+}
+
+/// Carrega 2…30 itens para o diálogo «Combinar»; os recursos ficam em `frame://item/<id>/<sha>.png`.
+#[tauri::command]
+async fn combine_load(app: AppHandle, ids: Vec<String>) -> Result<Vec<CombineItem>, String> {
+    if !(2..=30).contains(&ids.len()) {
+        return Err("escolha entre 2 e 30 capturas para combinar".into());
+    }
+    let mut docs = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for id in ids {
+        let o = load_item(&app, &id)?;
+        let page = o.doc.first_page().cloned().ok_or("documento sem páginas")?;
+        let name = o.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        out.push(CombineItem { id: id.clone(), name, page });
+        docs.insert(id, o.doc);
+    }
+    *state(&app).combine_docs.lock() = docs;
+    Ok(out)
+}
+
+#[tauri::command]
+fn combine_release(app: AppHandle) {
+    state(&app).combine_docs.lock().clear();
+}
+
+/// Cria uma captura nova a partir de um PNG (corpo binário) e abre-a no Estúdio.
+/// Cabeçalhos: x-app (origem, codificada em URL), x-scale (pixelScale).
+#[tauri::command]
+async fn doc_create_from_png(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let InvokeBody::Raw(png) = request.body() else { return Err("corpo binário esperado".into()) };
+    let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(percent_decode);
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(png)).with_guessed_format().map_err(|e| e.to_string())?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(20_000);
+    limits.max_image_height = Some(20_000);
+    limits.max_alloc = Some(1 << 30);
+    reader.limits(limits);
+    let img = reader.decode().map_err(|e| format!("imagem inválida: {e}"))?.to_rgba8();
+    let scale = header("x-scale").and_then(|s| s.parse::<f64>().ok()).filter(|s| (0.5..=4.0).contains(s)).unwrap_or(1.0);
+    let source = Source { app: header("x-app").unwrap_or_else(|| "Recorte".into()).chars().take(60).collect(), ..Default::default() };
+    let doc = Document::from_capture(&Rgba { width: img.width(), height: img.height(), data: img.as_raw() }, scale, None, source, APP_VERSION)?;
+    Ok(open_new_document(&app, doc).to_string_lossy().to_string())
 }
 
 /// Junta um recurso PNG (corpo binário) ao documento aberto e devolve o nome `assets/<sha>.png`.
@@ -949,6 +1011,14 @@ fn frame_protocol(app: &AppHandle, request: &http::Request<Vec<u8>>) -> http::Re
         }
         return st.open_doc.lock().as_ref().and_then(|o| o.doc.assets.get(&name).cloned()).map(|b| ok("image/png", b)).unwrap_or_else(not_found);
     }
+    if let Some(rest) = path.strip_prefix("item/") {
+        let Some((id, name)) = rest.split_once('/') else { return not_found() };
+        let name = format!("assets/{name}");
+        if !document::is_asset_name(&name) {
+            return not_found();
+        }
+        return st.combine_docs.lock().get(id).and_then(|d| d.assets.get(&name).cloned()).map(|b| ok("image/png", b)).unwrap_or_else(not_found);
+    }
     if let Some(id) = path.strip_prefix("thumb/") {
         return st.library.lock().as_ref().and_then(|l| l.thumbnail(id)).map(|b| ok("image/png", b)).unwrap_or_else(not_found);
     }
@@ -1144,6 +1214,7 @@ pub fn run() {
         selftest_report: Mutex::new(Value::Null),
         data_dir,
         print_png: Mutex::new(None),
+        combine_docs: Mutex::new(Default::default()),
     };
 
     tauri::Builder::default()
@@ -1164,6 +1235,9 @@ pub fn run() {
             doc_set_thumbnail,
             doc_save,
             ocr_current,
+            combine_load,
+            combine_release,
+            doc_create_from_png,
             clipboard_text,
             save_text_file,
             open_text_file,

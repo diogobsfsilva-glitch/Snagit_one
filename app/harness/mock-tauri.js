@@ -43,6 +43,14 @@
     clipboard_text: (a) => { window.__lastClipboardText = a.text; log('texto copiado', a.text.length); },
     save_text_file: (a) => { window.__lastSaved = a; return 'C:\\exemplo\\' + a.name + '.' + a.ext; },
     open_text_file: () => window.__nextOpenText ?? null,
+    combine_load: (a) => a.ids.map((id, i) => {
+      const p = structuredClone(page);
+      p.objects = p.objects.slice(i % 3, (i % 3) + 2);
+      if (i % 2) { p.size = [700, 860]; p.background = { ...p.background, at: [350, 0] }; }
+      return { id, name: 'captura-' + id.slice(2), page: p };
+    }),
+    combine_release: () => log('combinar: libertado'),
+    doc_create_from_png: (b, o) => { window.__combined = { bytes: b.length, headers: o?.headers }; log('combinação criada', b.length, 'bytes'); return 'C:\\exemplo\\combinada.rcx'; },
     share_open_with: (_b, o) => log('abrir com', o), reveal_in_folder: (a) => log('mostrar na pasta', a), print_image: () => log('imprimir'),
     import_clipboard: () => { throw 'A área de transferência não tem nenhuma imagem.'; }, open_privacy_settings: () => log('abrir definições'), restart_app: () => log('reiniciar'),
   };

@@ -59,6 +59,10 @@ jobs:
         shell: bash
         run: for f in ui/js/*.js harness/*.js; do node --check "$f"; done
 
+      - name: Testes da interface (disposição do Combinar)
+        shell: bash
+        run: node ui/js/layout.test.mjs
+
       # Assinatura (PLT-02) — só corre se os segredos existirem no repositório; sem eles, gera pacotes
       # não assinados. Segredos: ver docs/07-assinatura.md.
       - name: Importar certificado de assinatura (Windows)
