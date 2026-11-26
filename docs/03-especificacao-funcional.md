@@ -1,0 +1,296 @@
+# 03 — Especificação funcional da app nova
+
+**Nome de trabalho:** *Recorte* (provisório; a validar em termos de marca antes de publicar).
+**Plataforma inicial:** Windows 10 22H2+ / Windows 11, x64. macOS fica fora da v1.
+**Princípio:** reproduzir o *comportamento útil* descrito em `01-relatorio-funcionalidades.md`, com
+identidade, textos, ícones, recursos gráficos, formatos e nomes próprios.
+
+Cada requisito tem ID, prioridade (**MVP** = primeira versão utilizável; **v1** = versão completa;
+**v2** = posterior) e a origem no relatório (§). As decisões de desenho que não vêm da análise estão
+marcadas com **[decisão]**.
+
+---
+
+## 1. Visão geral e processos
+
+| ID | Requisito | Prio. | Origem |
+|---|---|---|---|
+| ARC-01 | Dois componentes: **Agente** (residente na bandeja: atalhos, captura, gravação) e **Estúdio** (biblioteca, edição, partilha). Podem viver num só executável com dois modos **[decisão]**. | MVP | §1 |
+| ARC-02 | O Agente entrega a captura ao Estúdio por IPC local (*named pipe* com mensagens JSON) **[decisão]**. | MVP | §1 |
+| ARC-03 | Instância única por utilizador; uma segunda invocação passa os argumentos à instância ativa. | MVP | §1 |
+| ARC-04 | Arquitetura de *plugins* para destinos de partilha, com ID estável (GUID) por *plugin* e definições por instância. | v1 | §13 |
+
+Tecnologia sugerida **[decisão, não vinculativa]**: .NET 8 + WinUI 3 ou WPF; captura via
+`Windows.Graphics.Capture` + DXGI; renderização Direct2D/Win2D; OCR `Windows.Media.Ocr`; OpenCV para
+visão computacional; Media Foundation para MP4. Fica tudo num único processo de UI moderno, sem a
+divisão MFC/WPF da original.
+
+---
+
+## 2. Captura de imagem
+
+| ID | Requisito | Prio. | Origem |
+|---|---|---|---|
+| CAP-01 | **Região**: congela o ecrã, mostra lupa e coordenadas e permite arrastar um retângulo; teclas de setas para ajuste fino ao píxel. | MVP | §2 |
+| CAP-02 | **Janela/elemento**: realça a janela ou o controlo sob o cursor (hierarquia de janelas + UI Automation); clique captura. | MVP | §2 |
+| CAP-03 | **Ecrã inteiro / monitor / todos os monitores**, com DPI correto por monitor (Per-Monitor V2). | MVP | §2 |
+| CAP-04 | **Cursor** opcional na captura (bitmap do cursor atual, incluindo cursores personalizados). | MVP | §2 |
+| CAP-05 | **Atraso** (N s com contagem visível) e **intervalo** (capturas repetidas a cada N s/min). | v1 | §2 |
+| CAP-06 | **Menu em cascata**: captura um menu aberto e os submenus. | v2 | §2 |
+| CAP-07 | **HDR**: em monitores HDR, captura em FP16 e aplica *tone mapping* para SDR (sRGB). | v1 | §2 |
+| CAP-08 | **Atalhos globais** configuráveis por preset (`RegisterHotKey`); deteção de conflitos. | MVP | §2, §14 |
+| CAP-09 | **Área de transferência**: a captura pode ir só para a área de transferência; importar a imagem da área de transferência como captura. | MVP | §2 |
+| CAP-10 | **Restrições**: respeitar janelas protegidas (`WDA_EXCLUDEFROMCAPTURE`) e avisar quando o conteúdo sai preto. | v1 | §2 |
+| CAP-11 | Metadados automáticos: data, app e título da janela, URL se for um navegador (via UI Automation) **[decisão: opcional e com opção de desligar, por privacidade]**. | v1 | §12 |
+
+### 2.1 Captura com deslocamento e panorâmica
+
+| ID | Requisito | Prio. | Origem |
+|---|---|---|---|
+| SCR-01 | **Scrolling automático**: o utilizador escolhe uma janela/área com *scroll*; a app desloca-a (UI Automation `ScrollPattern`, com recurso a `WM_MOUSEWHEEL`), captura fotogramas e junta-os. | v1 | §3 |
+| SCR-02 | **Junção**: estimar a translação vertical/horizontal entre fotogramas por correlação de fase (FFT); ignorar zonas fixas (cabeçalhos/rodapés detetados como linhas iguais entre fotogramas); compor numa imagem final. | v1 | §3 |
+| SCR-03 | **Panorâmica manual**: o utilizador desloca o conteúdo à mão; HUD com pré-visualização ao vivo da imagem composta e botões Parar/Cancelar. | v2 | §3 |
+| SCR-04 | Fotogramas intermédios guardados em disco temporário para limitar a memória; erro explícito quando não há sobreposição suficiente. | v1 | §3 |
+
+---
+
+## 3. Gravação de vídeo
+
+| ID | Requisito | Prio. | Origem |
+|---|---|---|---|
+| VID-01 | Gravar região/janela/ecrã para **MP4 (H.264 + AAC)**, a 30 fps por omissão **[decisão]**. | v1 | §4 |
+| VID-02 | Fontes de áudio: microfone e/ou áudio do sistema (WASAPI loopback), cada uma com *mute* e medidor de nível. | v1 | §4 |
+| VID-03 | **Webcam** em picture-in-picture (forma retangular/circular, posição e tamanho ajustáveis); alternar ecrã↔câmara. | v2 | §4 |
+| VID-04 | HUD: contagem decrescente, pausa/retomar, parar, duração, aviso de microfone sem som. | v1 | §4 |
+| VID-05 | **Desenho no ecrã durante a gravação**: seta, retângulo, passo numerado, realce do cursor e efeito de clique; histórico com desfazer. | v2 | §4 |
+| VID-06 | Captura de imagem durante a gravação (fotograma atual). | v2 | §4 |
+| VID-07 | **Supressão de ruído** do microfone (modelo ONNX de código aberto com licença compatível) **[decisão: opcional]**. | v2 | §4 |
+| VID-08 | Editor de vídeo mínimo: cortar segmentos, juntar clips, extrair fotograma, exportar **GIF** otimizado (fps, escala e paleta). | v1 | §4 |
+| VID-09 | Vídeo a partir de imagens: percorrer uma sequência de capturas e gravar a narração por cima. | v2 | §4 |
+
+---
+
+## 4. Captura de passos
+
+| ID | Requisito | Prio. | Origem |
+|---|---|---|---|
+| STP-01 | Modo «passos»: cada clique do utilizador gera uma captura da janela ativa, com marcador numerado na posição do clique; HUD com contador e Parar. | v2 | §5 |
+| STP-02 | Resultado = **conjunto de passos** (documento com várias páginas) que se pode reordenar, apagar e anotar, e exportar para PDF, documento de texto ou modelo. | v2 | §5 |
+
+---
+
+## 5. Editor
+
+### 5.1 Modelo de documento
+
+| ID | Requisito | Prio. | Origem |
+|---|---|---|---|
+| DOC-01 | Documento = 1..N páginas; cada página tem **tela** (tamanho, cor/gradiente, cantos arredondados), **imagem de fundo** opcional e **lista ordenada de objetos vetoriais** editáveis. | MVP | §6 |
+| DOC-02 | Edição **não destrutiva**: os objetos e efeitos só se «achatam» ao exportar ou com o comando explícito «Fundir no fundo». | MVP | §6, §7 |
+| DOC-03 | Gestão de cor: guardar o perfil ICC da origem; trabalhar em sRGB. | v1 | `02` §1.4 |
+| DOC-04 | A tela expande-se automaticamente quando um objeto sai da imagem (opção). | v1 | `02` §1.4 |
+| DOC-05 | Desfazer/refazer ilimitado por documento (padrão *command*), incluindo operações raster. | MVP | §6 |
+
+### 5.2 Ferramentas de anotação (objetos)
+
+| ID | Ferramenta | Comportamento essencial | Prio. |
+|---|---|---|---|
+| TL-01 | Seta | 2 pontos ou curva Bézier; pontas configuráveis (plana, redonda, seta, seta afunilada, farpada) em cada extremo; espessura, cor, tracejado, sombra | MVP |
+| TL-02 | Linha | Como a seta, sem pontas | MVP |
+| TL-03 | Forma | Retângulo, retângulo arredondado (raio relativo), elipse; contorno interior/centrado/exterior; preenchimento | MVP |
+| TL-04 | Texto | Caixa de texto rico (fonte, tamanho, cor, B/I/U/S, alinhamento H/V, contorno de texto, margem interior, quebra por largura); verificação ortográfica | MVP |
+| TL-05 | Balão | Forma + texto + uma ou mais caudas com estilo (seta, triângulo, nenhuma) | v1 |
+| TL-06 | Realce | Retângulo semitransparente em modo multiplicar | MVP |
+| TL-07 | Desfocar/ocultar | Gaussiano, pixelização ou cor sólida; forma; intensidade | MVP |
+| TL-08 | Lupa | Zona circular/retangular que mostra a imagem ampliada (escala %, desvio) | v1 |
+| TL-09 | Passo | Marcador numerado automático (1, 2, 3… / a, b, c… / A, B, C…) com contadores por documento; renumera ao apagar | MVP |
+| TL-10 | Carimbo | Insere um recurso vetorial (SVG próprio) da galeria, pesquisável por palavras-chave em vários idiomas | v1 |
+| TL-11 | Imagem | Inserir uma imagem (ficheiro ou área de transferência) como objeto | MVP |
+| TL-12 | Caneta | Traço livre com suavização | v1 |
+| TL-13 | Preenchimento | Balde de tinta com tolerância (raster) | v1 |
+| TL-14 | Cursor | Inserir/substituir o cursor capturado por outro, com *hotspot* | v2 |
+| TL-15 | Zona de imagem (*drop zone*) | Área com forma que recebe uma imagem arrastada, recortada e escalada (preencher/ajustar) | v1 |
+
+Todas as ferramentas: opacidade, rotação, bloqueio, sombra (cor, desfoque, opacidade, direção),
+ordem Z, agrupar, alinhar/distribuir, copiar estilo.
+
+### 5.3 Ferramentas raster e inteligentes
+
+| ID | Requisito | Prio. | Origem |
+|---|---|---|---|
+| RS-01 | **Recortar** com proporções predefinidas; **redimensionar** imagem/tela (px, %, cm, pol.); **rodar**/espelhar. | MVP | §6 |
+| RS-02 | **Seleção**: retângulo, elipse, laço livre e **varinha mágica** (local e global por cor), com tolerância e refinamento das bordas. | v1 | §6 |
+| RS-03 | **Cortar fora** (*cut out*): remover uma faixa horizontal/vertical e juntar as partes. | v1 | §6 |
+| RS-04 | **Mover inteligente**: um elemento selecionado passa a objeto móvel e o buraco é preenchido por *inpainting* (variante para UI: propagação de linhas/gradientes; variante para fotografia: preenchimento por exemplos). | v2 | §6 |
+| RS-05 | **Apagar com preenchimento** (*remove*) usando o mesmo motor de *inpainting*. | v2 | §6 |
+| RS-06 | **Recorte automático** sugerido (remover margens uniformes) **[decisão: heurística simples em vez de modelo ML]**. | v1 | §6 |
+
+### 5.4 Estilos
+
+| ID | Requisito | Prio. | Origem |
+|---|---|---|---|
+| ST-01 | **Estilos rápidos** por ferramenta (galeria) e **favoritos** que atravessam ferramentas. | MVP | §6 |
+| ST-02 | **Temas**: conjunto de 4 cores + fonte + sombra que gera os estilos rápidos de todas as ferramentas; importar/exportar tema. | v1 | §6 |
+| ST-03 | Conjunto inicial de temas e carimbos **criado de raiz** (nenhum recurso da original). | v1 | regras |
+
+### 5.5 Efeitos (não destrutivos, lista ordenada por página)
+
+| ID | Efeito | Prio. |
+|---|---|---|
+| FX-01 | Borda (cor, espessura) | MVP |
+| FX-02 | Sombra projetada | MVP |
+| FX-03 | Bordas especiais: rasgada, esbatida, ondulada (tipos de borda) | v1 |
+| FX-04 | Ajuste de cor (brilho, contraste, saturação), tons de cinzento, inverter | v1 |
+| FX-05 | Substituição de cor | v2 |
+| FX-06 | Filtros (nitidez, desfoque, sépia, …) com intensidade | v2 |
+| FX-07 | Perspetiva / inclinação | v2 |
+| FX-08 | Dobra de página | v2 |
+| FX-09 | Destaque + lupa (escurecer fora de uma zona) | v1 |
+| FX-10 | Marca de água (imagem, posição, tamanho, opacidade) | v1 |
+| FX-11 | Legenda (texto acima/abaixo, opcionalmente com data/hora) | v1 |
+| FX-12 | Aparar margens, escala e resolução (DPI) | v1 |
+
+Os efeitos podem ser predefinidos num preset de captura (aplicados ao capturar).
+
+### 5.6 Simplificar
+
+| ID | Requisito | Prio. | Origem |
+|---|---|---|---|
+| SIM-01 | Converter uma captura de interface num esquema: detetar blocos de texto e elementos (morfologia + largura de traço), extrair 4 cores dominantes e gerar objetos-forma editáveis (texto vira barras com a altura da linha). | v2 | §8 |
+| SIM-02 | Nível de detalhe ajustável; paletas guardáveis; mostrar/ocultar o original; opacidade. | v2 | §8 |
+| SIM-03 | Biblioteca de ícones genéricos próprios (avatar, imagem, vídeo, botões, cursores). | v2 | §8 |
+
+### 5.7 Ocultação inteligente
+
+| ID | Requisito | Prio. | Origem |
+|---|---|---|---|
+| RED-01 | Detetar e propor ocultar: rostos (detetor de rostos de código aberto), endereços de email, números de telefone, IBAN/cartões, URLs (via OCR + expressões regulares). | v2 | §9 |
+| RED-02 | Cada deteção vira um objeto `Desfocar` editável; ligar/desligar por categoria. | v2 | §9 |
+
+### 5.8 OCR
+
+| ID | Requisito | Prio. | Origem |
+|---|---|---|---|
+| OCR-01 | **Extrair texto** de uma captura ou seleção (motor OCR do Windows); diálogo com texto editável e copiar. | v1 | §10 |
+| OCR-02 | Deteção de **tabelas** com exportação CSV/TSV. | v2 | §10 |
+| OCR-03 | Guardar o texto reconhecido nos metadados do documento para pesquisa na biblioteca. | v1 | §10, §12 |
+| OCR-04 | Exportar **PDF pesquisável** (imagem + camada de texto invisível). | v2 | §10 |
+
+---
+
+## 6. Modelos e combinação
+
+| ID | Requisito | Prio. | Origem |
+|---|---|---|---|
+| TPL-01 | **Combinar** N capturas: lado a lado, em coluna ou em grelha, com espaçamento, alinhamento e fundo. | v1 | §11 |
+| TPL-02 | **Modelos** com secções (título, passos, *drop zones*); arrastar imagens da bandeja para as zonas; adicionar/remover secções repetíveis. | v2 | §11 |
+| TPL-03 | Modelos em formato próprio (JSON); galeria com categorias e pesquisa; importar/exportar modelos. | v2 | §11 |
+
+---
+
+## 7. Biblioteca e bandeja
+
+| ID | Requisito | Prio. | Origem |
+|---|---|---|---|
+| LIB-01 | Todas as capturas são guardadas automaticamente numa **pasta de biblioteca** configurável (por omissão `Documentos\Recorte`). | MVP | §12 |
+| LIB-02 | **Índice próprio em SQLite** (caminho, tipo, datas, dimensões, duração, app, título da janela, URL, etiquetas, texto de OCR, miniatura), reconstruível a partir dos ficheiros **[decisão: em vez do Windows Search, por fiabilidade e portabilidade]**. | MVP | §12 |
+| LIB-03 | Vigiar a pasta (`FileSystemWatcher`) e reindexar alterações feitas fora da app. | v1 | §12 |
+| LIB-04 | Navegação por data (ano/mês/dia), tipo (imagem/vídeo/passos), aplicação, site e etiqueta; pesquisa em texto livre (inclui OCR). | v1 | §12 |
+| LIB-05 | Etiquetas atribuídas pelo utilizador; mover a biblioteca com migração do índice; avisar se a pasta estiver num serviço de nuvem com sincronização. | v1 | §12 |
+| LIB-06 | **Bandeja de recentes** (máximo configurável, 25 por omissão) com miniaturas, renomear, arrastar para outras apps e para modelos. | MVP | §12 |
+| LIB-07 | Arquivar/restaurar a biblioteca num único ficheiro (ZIP). | v2 | §12 |
+| LIB-08 | Miniaturas e pré-visualização no Explorador (*thumbnail handler* para o formato próprio). | v2 | §12 |
+
+---
+
+## 8. Partilha e exportação
+
+| ID | Requisito | Prio. | Origem |
+|---|---|---|---|
+| OUT-01 | **Guardar como**: PNG, JPG, GIF, BMP, TIFF, WebP, PDF, SVG (**[decisão]**: SVG é novo e substitui EPS/WMF), MP4 e GIF animado; nome automático por modelo (`{data}_{app}_{n}`). | MVP | §16 |
+| OUT-02 | **Área de transferência** (imagem, e também como ficheiro para colar em apps de chat). | MVP | §13 |
+| OUT-03 | **Imprimir**. | v1 | §13 |
+| OUT-04 | **Email** (cria a mensagem no cliente padrão com o anexo). | v1 | §13 |
+| OUT-05 | **Abrir com programa** configurável (lista de programas do utilizador). | v1 | §13 |
+| OUT-06 | **FTP/SFTP**. | v2 | §13 |
+| OUT-07 | *Plugins* de nuvem (OneDrive, Google Drive, Dropbox, Slack, Teams, …) com OAuth 2.0 PKCE no navegador do sistema e tokens no Credential Manager do Windows. | v2 | §13 |
+| OUT-08 | **Histórico de partilhas** (o quê, para onde, quando, link). | v2 | §13 |
+| OUT-09 | **Impressora virtual** que «imprime» documentos para a biblioteca como imagem/PDF. | v2 | §13 |
+| OUT-10 | **Importar** `.snagx` (leitor clean-room do esquema em `02` §1) para facilitar a migração **[decisão]**. | v2 | `02` |
+
+---
+
+## 9. Presets de captura
+
+| ID | Requisito | Prio. | Origem |
+|---|---|---|---|
+| PRE-01 | Um **preset** define: tipo de seleção, captura de cursor, atraso/intervalo, efeitos a aplicar, destino(s) de partilha, abrir ou não no Estúdio, atalho global. | MVP | §14 |
+| PRE-02 | Presets em JSON, importáveis e exportáveis. | v1 | §14 |
+| PRE-03 | Janela de captura compacta com a lista de presets e um botão «Capturar». | MVP | §2 |
+
+---
+
+## 10. Requisitos não funcionais
+
+| ID | Requisito |
+|---|---|
+| NF-01 | Do atalho até à seleção visível: < 150 ms; da captura até ao Estúdio: < 500 ms (1080p) **[decisão]**. |
+| NF-02 | Per-Monitor DPI V2; configurações mistas de DPI e de HDR/SDR. |
+| NF-03 | **Privacidade por omissão**: sem telemetria nem pedidos de rede sem consentimento explícito; os metadados de captura (URL/título) podem ser desligados. |
+| NF-04 | Os documentos **nunca** guardam caminhos absolutos da máquina (lição de §17). |
+| NF-05 | Acessibilidade: navegação completa por teclado nas ferramentas e na biblioteca; nomes UIA em todos os controlos. |
+| NF-06 | Localização: pt-PT e en-US na v1 (recursos externos, chaves estáveis). |
+| NF-07 | Robustez: gravação automática do documento em edição; recuperação após falha; os ficheiros de captura escrevem-se de forma atómica. |
+| NF-08 | Licenças de terceiros compatíveis (MIT/BSD/Apache/LGPL dinâmica); nenhuma dependência comercial obrigatória. |
+
+---
+
+## 11. Formato próprio de documento (`.rcx`) **[decisão]**
+
+ZIP com extensão própria, sem nomes nem chaves da original:
+
+```text
+manifest.json         { "format": "recorte-doc", "schema": 1, "pages": ["p-<uuid>"], "app": "<versão>" }
+meta.json             { "createdAt": ISO-8601 com fuso, "source": {app, window, url}, "tags": [], "ocrText": "" }
+thumbnail.webp
+pages/p-<uuid>.json   página (ver abaixo)
+assets/<sha256>.png|.svg|.webp   recursos referenciados por hash (sem Base64 embebido no JSON)
+```
+
+Página:
+```json
+{
+  "size": [1280, 720], "dpi": 96,
+  "canvas": { "fill": {"type": "solid", "color": "#ffffffff"}, "cornerRadius": 0 },
+  "background": { "asset": "assets/<sha256>.png", "at": [0, 0], "iccProfile": "assets/<sha256>.icc" },
+  "objects": [
+    { "id": "<uuid>", "type": "arrow", "points": [[81,23],[197,122]],
+      "stroke": {"color": "#ff4b59ff", "width": 18.5, "dash": "solid"},
+      "heads": {"start": "round", "end": "taper"}, "shadow": {"enabled": true, "dx": 0, "dy": 3, "blur": 2, "color": "#00000099"},
+      "opacity": 1.0, "rotation": 0, "locked": false }
+  ],
+  "effects": [ { "type": "border", "color": "#000000ff", "width": 2 } ],
+  "counters": { "step.numeric": 1, "step.lower": 1, "step.upper": 1 }
+}
+```
+
+Diferenças deliberadas em relação ao formato observado: coordenadas numéricas (não strings), cores
+`#RRGGBBAA`, texto num modelo estruturado de *runs* (não RTF), recursos por hash fora do JSON, datas
+ISO-8601 com fuso, esquema versionado e documentado (JSON Schema no repositório).
+
+---
+
+## 12. Roteiro sugerido
+
+1. **MVP**: Agente + Estúdio; CAP-01/02/03/04/08/09; DOC-01/02/05; TL-01/02/03/04/06/07/09/11; RS-01;
+   ST-01; FX-01/02; LIB-01/02/06; OUT-01/02; PRE-01/03.
+2. **v1**: vídeo base (VID-01/02/04/08), scrolling (SCR-01/02/04), OCR (OCR-01/03), restantes
+   ferramentas, temas, efeitos v1, combinar, biblioteca completa e partilhas locais.
+3. **v2**: inteligência (mover inteligente, simplificar, ocultação inteligente), passos, webcam e desenho
+   no ecrã, modelos, *plugins* de nuvem, impressora virtual, importação `.snagx`.
+
+## 13. Pontos em aberto (a validar com observação em execução, se autorizada)
+
+* Tempos e UX reais da seleção (lupa, deteção de elementos), da junção em scrolling e das mensagens de erro.
+* Parâmetros de vídeo (fps, bitrate) e comportamento HDR.
+* Esquema dos efeitos (`Effects`) e dos presets, se a importação dos mesmos for desejada.

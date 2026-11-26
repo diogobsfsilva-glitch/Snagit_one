@@ -1,0 +1,276 @@
+{
+  "tool": "REA (rea-agents)",
+  "note": "Índice das evidências REA; o pacote completo (78 MB) não está no repositório.",
+  "records": [
+    {
+      "evidence_id": "ev_51606614ca70a221196c58da00562da1065ffa0ae23fda3e22e14a8456848057",
+      "operation": "inspect_analysis_view",
+      "subject": "CaptureDotNet.dll",
+      "sha256": "51b3e0a830764dba7612f21733b1ba03cc55d217df86e5fa6b59b464b69bcbc5",
+      "confidence": "derived",
+      "authority": "shipped-artifact",
+      "parent": "ev_c5265a9219fcb8cd672c986278db2b1ab7f286d5b8e3d809891a0eab1c9d128e"
+    },
+    {
+      "evidence_id": "ev_c5265a9219fcb8cd672c986278db2b1ab7f286d5b8e3d809891a0eab1c9d128e",
+      "operation": "inspect_managed_members",
+      "subject": "CaptureDotNet.dll",
+      "sha256": "51b3e0a830764dba7612f21733b1ba03cc55d217df86e5fa6b59b464b69bcbc5",
+      "confidence": "observed",
+      "authority": "shipped-artifact",
+      "parent": null
+    },
+    {
+      "evidence_id": "ev_c3765a13d641a530d4e8450edadf4aee2eb3cb1028ab1ec42b949c1548d9a7e4",
+      "operation": "inspect_analysis_view",
+      "subject": "EditorDotNet.dll",
+      "sha256": "11f55a20e630eeb5f5677894eccefec003e0ac14456fdb5c1e1339fff36bedae",
+      "confidence": "derived",
+      "authority": "shipped-artifact",
+      "parent": "ev_dd21cbcf1629ba3f6c9988b9c95d6b839898d31b51d6831fb1d3e28a6a853342"
+    },
+    {
+      "evidence_id": "ev_dd21cbcf1629ba3f6c9988b9c95d6b839898d31b51d6831fb1d3e28a6a853342",
+      "operation": "inspect_managed_members",
+      "subject": "EditorDotNet.dll",
+      "sha256": "11f55a20e630eeb5f5677894eccefec003e0ac14456fdb5c1e1339fff36bedae",
+      "confidence": "observed",
+      "authority": "shipped-artifact",
+      "parent": null
+    },
+    {
+      "evidence_id": "ev_41cdee81c37bca8f14206470772a3406c17122416999d55b3107852ecde50ef7",
+      "operation": "inspect_analysis_view",
+      "subject": "Library.dll",
+      "sha256": "8fdeea18b8b3c9f39bc826832744c2ac140f9bb8b99f2f9c857291d87cda787b",
+      "confidence": "derived",
+      "authority": "shipped-artifact",
+      "parent": "ev_99a9a602d2c759292c7335e4c6ac818c81300fe7d8e62c000b023d156e8c71db"
+    },
+    {
+      "evidence_id": "ev_99a9a602d2c759292c7335e4c6ac818c81300fe7d8e62c000b023d156e8c71db",
+      "operation": "inspect_managed_members",
+      "subject": "Library.dll",
+      "sha256": "8fdeea18b8b3c9f39bc826832744c2ac140f9bb8b99f2f9c857291d87cda787b",
+      "confidence": "observed",
+      "authority": "shipped-artifact",
+      "parent": null
+    },
+    {
+      "evidence_id": "ev_527e65e12e19414f89ddd34addd7efb372f700577661b619b5247852c5cd641e",
+      "operation": "inspect_analysis_view",
+      "subject": "PluginCommon.dll",
+      "sha256": "d746effa4e284e42d96a4005b30b9b1cb80c57c67aa6d0271b0bd78d001fca32",
+      "confidence": "derived",
+      "authority": "shipped-artifact",
+      "parent": "ev_0bafc46faa28d23917a62002fb72980aa6bbfdc352dafe3618eb0148bbc82c1d"
+    },
+    {
+      "evidence_id": "ev_0bafc46faa28d23917a62002fb72980aa6bbfdc352dafe3618eb0148bbc82c1d",
+      "operation": "inspect_managed_members",
+      "subject": "PluginCommon.dll",
+      "sha256": "d746effa4e284e42d96a4005b30b9b1cb80c57c67aa6d0271b0bd78d001fca32",
+      "confidence": "observed",
+      "authority": "shipped-artifact",
+      "parent": null
+    },
+    {
+      "evidence_id": "ev_5155508c8d159d8af8140a00dd4c0f457c9158c4dbd86162818d75b8f98cfedb",
+      "operation": "inspect_artifact",
+      "subject": "ScreenshotExample.snagx",
+      "sha256": "89d567c0867a8aa7005033a71bd5654056d404e6915fab35841f607cab65e228",
+      "confidence": "observed",
+      "authority": "shipped-artifact",
+      "parent": null
+    },
+    {
+      "evidence_id": "ev_ba28b4567d65aa01b41e6ffac0feff3d56752e22d8a92ff05c529670fc352b0f",
+      "operation": "inventory_artifact",
+      "subject": "ScreenshotExample.snagx",
+      "sha256": "89d567c0867a8aa7005033a71bd5654056d404e6915fab35841f607cab65e228",
+      "confidence": "observed",
+      "authority": "shipped-artifact",
+      "parent": null
+    },
+    {
+      "evidence_id": "ev_687948cb8e4445a2b19dddf20237e3dcedb4bb8544fa8967ae81d41e8074fd99",
+      "operation": "inspect_analysis_view",
+      "subject": "Snagit",
+      "sha256": "ca87fa66a03924b6e7da3d27dbc50d00bdbefae7958b3e8a6a244af480d0b8c3",
+      "confidence": "derived",
+      "authority": "shipped-artifact",
+      "parent": "ev_225c71a772a145f34a9448e4d3e89125609e78bc7f6bdcb50b1f9a2416450c74"
+    },
+    {
+      "evidence_id": "ev_225c71a772a145f34a9448e4d3e89125609e78bc7f6bdcb50b1f9a2416450c74",
+      "operation": "inspect_desktop_application",
+      "subject": "Snagit",
+      "sha256": "ca87fa66a03924b6e7da3d27dbc50d00bdbefae7958b3e8a6a244af480d0b8c3",
+      "confidence": "observed",
+      "authority": "shipped-artifact",
+      "parent": null
+    },
+    {
+      "evidence_id": "ev_a091ce7c7eca7db893eefe90710f92a080390f485b06acbaa16d2a3f825dbb65",
+      "operation": "inspect_analysis_view",
+      "subject": "SnagitCapture.exe",
+      "sha256": "4a9bf37e6dd58fa462221a69abf4ea10af48ad2f29440fd05dba1baad2276897",
+      "confidence": "derived",
+      "authority": "shipped-artifact",
+      "parent": "ev_cf33be36e4f452c26d8e4b69720e4c519f9f0f3e0a9f9a146b8481831a6cb37f"
+    },
+    {
+      "evidence_id": "ev_cf33be36e4f452c26d8e4b69720e4c519f9f0f3e0a9f9a146b8481831a6cb37f",
+      "operation": "inspect_managed_artifact",
+      "subject": "SnagitCapture.exe",
+      "sha256": "4a9bf37e6dd58fa462221a69abf4ea10af48ad2f29440fd05dba1baad2276897",
+      "confidence": "observed",
+      "authority": "shipped-artifact",
+      "parent": null
+    },
+    {
+      "evidence_id": "ev_74a0812da87d2cf9e3bc7747c64539eef2df49bfe2daa8497c34c5d1ef628c18",
+      "operation": "inspect_pe_imports",
+      "subject": "SnagitCapture.exe",
+      "sha256": "4a9bf37e6dd58fa462221a69abf4ea10af48ad2f29440fd05dba1baad2276897",
+      "confidence": "observed",
+      "authority": "shipped-artifact",
+      "parent": null
+    },
+    {
+      "evidence_id": "ev_dbd3ee450277209e48b15e0cec3e48f61840e811bff8af764e2ff61c1398652d",
+      "operation": "inspect_analysis_view",
+      "subject": "SnagitCommonDotNet.dll",
+      "sha256": "e95d2d35e5e2af9d9a4bdd1ade3b8afaad75fd4c9b5eff58247b2f0cda0f6e85",
+      "confidence": "derived",
+      "authority": "shipped-artifact",
+      "parent": "ev_e8afab63a64202a7cb2d976d67db6c335d6ffdc2ed908c5d8ad1d1e124475031"
+    },
+    {
+      "evidence_id": "ev_e8afab63a64202a7cb2d976d67db6c335d6ffdc2ed908c5d8ad1d1e124475031",
+      "operation": "inspect_managed_members",
+      "subject": "SnagitCommonDotNet.dll",
+      "sha256": "e95d2d35e5e2af9d9a4bdd1ade3b8afaad75fd4c9b5eff58247b2f0cda0f6e85",
+      "confidence": "observed",
+      "authority": "shipped-artifact",
+      "parent": null
+    },
+    {
+      "evidence_id": "ev_f9b336a4da6ba6b022dc99a213c36229a4d3cfeb92cfecf8bdfa2e402708fdf7",
+      "operation": "inspect_analysis_view",
+      "subject": "SnagitEditor.exe",
+      "sha256": "dc85f5f85efad5055ae7976e4f3a2705a33d6d85257c439e806c39062126c74f",
+      "confidence": "derived",
+      "authority": "shipped-artifact",
+      "parent": "ev_fa3272adc74c8992eae26e637004cc0a29fa2bd2297fcd37920353b091c45256"
+    },
+    {
+      "evidence_id": "ev_fa3272adc74c8992eae26e637004cc0a29fa2bd2297fcd37920353b091c45256",
+      "operation": "inspect_managed_artifact",
+      "subject": "SnagitEditor.exe",
+      "sha256": "dc85f5f85efad5055ae7976e4f3a2705a33d6d85257c439e806c39062126c74f",
+      "confidence": "observed",
+      "authority": "shipped-artifact",
+      "parent": null
+    },
+    {
+      "evidence_id": "ev_827debff00c841afa70bae8888001fba57043124337b0e222436427dd60a0e13",
+      "operation": "inspect_pe_imports",
+      "subject": "SnagitEditor.exe",
+      "sha256": "dc85f5f85efad5055ae7976e4f3a2705a33d6d85257c439e806c39062126c74f",
+      "confidence": "observed",
+      "authority": "shipped-artifact",
+      "parent": null
+    },
+    {
+      "evidence_id": "ev_3ba0e78c23ea23ba14870c38db4bc0bac32af9318f15bf3f87ca7ca814b27d2b",
+      "operation": "inspect_analysis_view",
+      "subject": "TSCV.Inpainting.dll",
+      "sha256": "1dce311dc70839ef2852acc4d91b1f16e2f1b169e0c5ba608854f0f26e2c6a79",
+      "confidence": "derived",
+      "authority": "shipped-artifact",
+      "parent": "ev_7d4ac8cc2957340ed8b39caad8ef5062b76d067775d268d8e5edc652e974c491"
+    },
+    {
+      "evidence_id": "ev_4be48a26944407b4896f744753f5abc7b35a440beb9f659fee6ed7c0e2dc232e",
+      "operation": "inspect_analysis_view",
+      "subject": "TSCV.Inpainting.dll",
+      "sha256": "1dce311dc70839ef2852acc4d91b1f16e2f1b169e0c5ba608854f0f26e2c6a79",
+      "confidence": "derived",
+      "authority": "shipped-artifact",
+      "parent": "ev_7d4ac8cc2957340ed8b39caad8ef5062b76d067775d268d8e5edc652e974c491"
+    },
+    {
+      "evidence_id": "ev_7d4ac8cc2957340ed8b39caad8ef5062b76d067775d268d8e5edc652e974c491",
+      "operation": "inspect_native_exports",
+      "subject": "TSCV.Inpainting.dll",
+      "sha256": "1dce311dc70839ef2852acc4d91b1f16e2f1b169e0c5ba608854f0f26e2c6a79",
+      "confidence": "observed",
+      "authority": "shipped-artifact",
+      "parent": null
+    },
+    {
+      "evidence_id": "ev_ee6a85f885cb482d422ee3eb01ef2f2bfda9fe01de82b61221f378d7a6d05752",
+      "operation": "inspect_analysis_view",
+      "subject": "TSCV.Recognition.dll",
+      "sha256": "e7b6860e31a8b4c742ae2bdababf8f99ccd04509d4d23cfe39ebf28cb9e1c49c",
+      "confidence": "derived",
+      "authority": "shipped-artifact",
+      "parent": "ev_eb8338aaec4959dfb90d3d64330bb15cea5b1c6a7edfcf913a340ddddb8fb2df"
+    },
+    {
+      "evidence_id": "ev_eb8338aaec4959dfb90d3d64330bb15cea5b1c6a7edfcf913a340ddddb8fb2df",
+      "operation": "inspect_native_exports",
+      "subject": "TSCV.Recognition.dll",
+      "sha256": "e7b6860e31a8b4c742ae2bdababf8f99ccd04509d4d23cfe39ebf28cb9e1c49c",
+      "confidence": "observed",
+      "authority": "shipped-artifact",
+      "parent": null
+    },
+    {
+      "evidence_id": "ev_810b4f71b973bdddeea0b6a3134b50cc8b1fb1b11c0ace13afba7f3d0d231a9f",
+      "operation": "inspect_analysis_view",
+      "subject": "TSCV.Selection.dll",
+      "sha256": "cec12b67a557ae723b1820f4792b321a30961e51a04d21ed2c6486f7c1f3aa0c",
+      "confidence": "derived",
+      "authority": "shipped-artifact",
+      "parent": "ev_dce8580fa44cf69a35893441abbbc9dcb39bdffe980cdc4d381253cd244276bf"
+    },
+    {
+      "evidence_id": "ev_f96c97c44bc53f0a620e0277ba9d7fff36c96f2af88d1e65d2547af95c9f8684",
+      "operation": "inspect_analysis_view",
+      "subject": "TSCV.Selection.dll",
+      "sha256": "cec12b67a557ae723b1820f4792b321a30961e51a04d21ed2c6486f7c1f3aa0c",
+      "confidence": "derived",
+      "authority": "shipped-artifact",
+      "parent": "ev_dce8580fa44cf69a35893441abbbc9dcb39bdffe980cdc4d381253cd244276bf"
+    },
+    {
+      "evidence_id": "ev_dce8580fa44cf69a35893441abbbc9dcb39bdffe980cdc4d381253cd244276bf",
+      "operation": "inspect_native_exports",
+      "subject": "TSCV.Selection.dll",
+      "sha256": "cec12b67a557ae723b1820f4792b321a30961e51a04d21ed2c6486f7c1f3aa0c",
+      "confidence": "observed",
+      "authority": "shipped-artifact",
+      "parent": null
+    },
+    {
+      "evidence_id": "ev_a0f2aa0547751ac185043d37c979cae6a9114725bb5c773035653556474bded0",
+      "operation": "inspect_analysis_view",
+      "subject": "TSCV.Stitching.dll",
+      "sha256": "b7b2f6a4919e962f3f1ddad954f2bd1e05fa2c273ae647466c58c3edda2b6153",
+      "confidence": "derived",
+      "authority": "shipped-artifact",
+      "parent": "ev_acd160a342a87747760d853c3a20b61f3fc983ecd1fe5db90e55d4c92516ca55"
+    },
+    {
+      "evidence_id": "ev_acd160a342a87747760d853c3a20b61f3fc983ecd1fe5db90e55d4c92516ca55",
+      "operation": "inspect_native_exports",
+      "subject": "TSCV.Stitching.dll",
+      "sha256": "b7b2f6a4919e962f3f1ddad954f2bd1e05fa2c273ae647466c58c3edda2b6153",
+      "confidence": "observed",
+      "authority": "shipped-artifact",
+      "parent": null
+    }
+  ]
+}
