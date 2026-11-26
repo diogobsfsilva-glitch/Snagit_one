@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Recorte</title>
+  <link rel="stylesheet" href="css/studio.css" />
+</head>
+<body data-view="library">
+  <header class="topbar">
+    <div class="brand" aria-hidden="true"><svg viewBox="0 0 24 24" width="22" height="22"><rect x="1" y="1" width="22" height="22" rx="6" fill="#107a6e"/><path d="M6 10V6h4M14 6h4v4M18 14v4h-4M10 18H6v-4" stroke="#fff" stroke-width="2.2" fill="none"/><circle cx="12" cy="12" r="1.8" fill="#ffc43d"/></svg></div>
+    <div class="seg views" role="tablist">
+      <button data-view="library" role="tab">Biblioteca</button>
+      <button data-view="editor" role="tab">Editor</button>
+    </div>
+    <div class="split">
+      <button id="capture-btn" class="primary" title="Capturar região">Capturar</button>
+      <button id="capture-more" class="primary" aria-label="Escolher preset">▾</button>
+      <div id="capture-menu" class="menu"></div>
+    </div>
+    <span class="doc-only" id="doc-name"></span>
+    <span class="grow"></span>
+    <div class="doc-only toolbar">
+      <button id="undo-btn" title="Desfazer (Ctrl/⌘+Z)">↶</button>
+      <button id="redo-btn" title="Refazer (Ctrl/⌘+Shift+Z)">↷</button>
+      <span class="sep"></span>
+      <button id="zoom-out" title="Reduzir">−</button>
+      <button id="zoom-fit" title="Ajustar (Ctrl/⌘+0)">Ajustar</button>
+      <button id="zoom-100" title="Tamanho real (Ctrl/⌘+1)">100%</button>
+      <button id="zoom-in" title="Ampliar">+</button>
+      <span class="sep"></span>
+      <button id="copy-btn" title="Copiar imagem (Ctrl/⌘+Shift+C)">Copiar</button>
+      <div class="split"><button id="export-btn" class="primary" title="Exportar (Ctrl/⌘+S = PNG)">Exportar ▾</button><div id="export-menu" class="menu right"></div></div>
+    </div>
+    <button id="settings-btn" class="icon" title="Definições e presets" aria-label="Definições">⚙</button>
+  </header>
+
+  <main>
+    <section id="library" class="view-library"></section>
+    <section id="editor" class="view-editor"></section>
+  </main>
+
+  <footer class="bottombar">
+    <div id="tray" class="tray doc-only" aria-label="Capturas recentes"></div>
+    <div class="statusline">
+      <span id="status-left"></span>
+      <label class="doc-only tags">Etiquetas <input id="tags" placeholder="ex.: fatura, projeto x" /></label>
+      <span class="grow"></span>
+      <span id="status-right" class="doc-only"></span>
+    </div>
+  </footer>
+
+  <dialog id="settings"></dialog>
+  <dialog id="ask" class="ask"></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <script type="module" src="js/studio.js"></script>
+</body>
+</html>

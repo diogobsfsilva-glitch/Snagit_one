@@ -1,0 +1,1042 @@
+//! Recorte — MVP (ver `docs/03-especificacao-funcional.md` §12 e `docs/06-mvp.md`).
+//!
+//! Processo único com três janelas:
+//! * `hud`     — barra de captura com os presets, sempre por cima e **excluída das capturas** (CAP-10b);
+//! * `overlay` — camada de seleção sobre o ecrã congelado (pré-criada e oculta);
+//! * `studio`  — Estúdio: biblioteca + editor (pré-criado e oculto).
+
+mod capture;
+mod cursor;
+pub mod document;
+pub mod export;
+pub mod library;
+pub mod presets;
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use capture::Frozen;
+use document::{Document, Rgba, Source};
+use library::Library;
+use parking_lot::Mutex;
+use presets::{Mode, Preset, Settings, Store};
+use serde::Serialize;
+use serde_json::{json, Value};
+use tauri::{
+    http, ipc::InvokeBody, menu::{Menu, MenuItem, PredefinedMenuItem}, tray::TrayIconBuilder, AppHandle, Emitter,
+    Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+const SELFTEST_RUNS: usize = 3;
+
+// ---------------------------------------------------------------------------------------------
+// Estado
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Serialize, Default, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RunTimings {
+    /// Gatilho → imagem em memória (inclui cursor e escolha do monitor).
+    capture_ms: f64,
+    /// Só a captura do monitor e só a enumeração das janelas.
+    monitor_ms: f64,
+    windows_ms: f64,
+    overlay_visible_ms: f64,
+    overlay_fetch_ms: f64,
+    document_ms: f64,
+    studio_visible_ms: f64,
+    image: (u32, u32),
+    windows_found: usize,
+    cursor_captured: bool,
+}
+
+/// Captura em curso, entre o congelamento do ecrã e a confirmação da seleção.
+struct Session {
+    frozen: Frozen,
+    preset: Preset,
+    cursor: Option<cursor::CursorImage>,
+    source: Source,
+    started: Instant,
+}
+
+struct OpenDoc {
+    path: PathBuf,
+    doc: Document,
+}
+
+enum WriteJob {
+    Save { path: PathBuf, doc: Box<Document> },
+    /// Responde quando todos os trabalhos anteriores terminaram.
+    Flush(mpsc::Sender<()>),
+}
+
+pub struct AppState {
+    store: Store,
+    settings: Mutex<Settings>,
+    presets: Mutex<Vec<Preset>>,
+    hotkeys: Mutex<Vec<(Shortcut, String)>>,
+    library: Mutex<Option<Library>>,
+    session: Mutex<Option<Session>>,
+    open_doc: Mutex<Option<OpenDoc>>,
+    timings: Mutex<RunTimings>,
+    selection_done: Mutex<Option<Instant>>,
+    writer: Mutex<Option<mpsc::Sender<WriteJob>>>,
+    busy: AtomicBool,
+    seq: AtomicU32,
+    selftest: bool,
+    selftest_runs: Mutex<Vec<RunTimings>>,
+    selftest_report: Mutex<Value>,
+    /// Pasta de dados (índice SQLite da biblioteca).
+    data_dir: PathBuf,
+}
+
+fn state(app: &AppHandle) -> State<'_, AppState> {
+    app.state::<AppState>()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fluxo de captura
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct OverlayPayload {
+    seq: u32,
+    mode: Mode,
+    width: u32,
+    height: u32,
+    windows: Vec<capture::WinRect>,
+    selftest: bool,
+}
+
+/// Inicia uma captura com um preset. Corre numa thread própria (não bloqueia o ciclo de eventos).
+pub fn begin_capture(app: &AppHandle, preset_id: &str) {
+    let st = state(app);
+    let Some(preset) = st.presets.lock().iter().find(|p| p.id == preset_id).cloned() else { return };
+    if st.busy.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if let Err(e) = run_capture(&app, preset) {
+            eprintln!("[recorte] captura: {e}");
+            state(&app).busy.store(false, Ordering::SeqCst);
+            let _ = app.emit("capture:error", e);
+        }
+    });
+}
+
+fn run_capture(app: &AppHandle, preset: Preset) -> Result<(), String> {
+    let st = state(app);
+    for left in (1..=preset.delay_sec).rev() {
+        let _ = app.emit("capture:countdown", left);
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    if preset.delay_sec > 0 {
+        let _ = app.emit("capture:countdown", 0);
+    }
+    let started = Instant::now();
+    let cursor_img = if preset.capture_cursor { cursor::grab() } else { None };
+    let cursor_pos = app.cursor_position().ok().map(|p| (p.x, p.y));
+    let monitor = capture::pick_monitor(cursor_pos)?;
+    let frozen = capture::freeze_monitor(&monitor)?;
+    let source = source_info(&frozen, &st.settings.lock());
+
+    let seq = st.seq.fetch_add(1, Ordering::SeqCst) + 1;
+    let (monitor_ms, windows_ms) = frozen.timings();
+    *st.timings.lock() = RunTimings {
+        capture_ms: capture::ms(started),
+        monitor_ms,
+        windows_ms,
+        image: (frozen.frame.width, frozen.frame.height),
+        windows_found: frozen.windows.len(),
+        cursor_captured: cursor_img.is_some(),
+        ..Default::default()
+    };
+    let mode = preset.mode;
+    let payload = OverlayPayload {
+        seq,
+        mode,
+        width: frozen.frame.width,
+        height: frozen.frame.height,
+        windows: frozen.windows.clone(),
+        selftest: st.selftest,
+    };
+    let (w, h) = (frozen.frame.width as i32, frozen.frame.height as i32);
+    let overlay = app.get_webview_window("overlay").ok_or("janela overlay em falta")?;
+    place_over_monitor(&overlay, &frozen)?;
+    *st.session.lock() = Some(Session { frozen, preset, cursor: cursor_img, source, started });
+
+    if mode == Mode::Fullscreen {
+        return finish_selection_inner(app, 0, 0, w, h);
+    }
+    app.emit_to("overlay", "overlay:frame", payload).map_err(|e| e.to_string())
+}
+
+/// App e (opcionalmente) título da janela em primeiro plano, segundo as definições de privacidade.
+fn source_info(f: &Frozen, s: &Settings) -> Source {
+    let top = f.windows.first();
+    Source {
+        app: if s.capture_metadata.app { top.map(|w| w.app.clone()).unwrap_or_default() } else { String::new() },
+        window: if s.capture_metadata.window_title { top.map(|w| w.title.clone()).unwrap_or_default() } else { String::new() },
+        url: String::new(), // captura de URL de navegadores: v1 (requer UI Automation / Accessibility)
+    }
+}
+
+fn place_over_monitor(win: &tauri::WebviewWindow, f: &Frozen) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    {
+        win.set_position(tauri::LogicalPosition::new(f.mon_x as f64, f.mon_y as f64)).map_err(|e| e.to_string())?;
+        win.set_size(tauri::LogicalSize::new(f.mon_w as f64, f.mon_h as f64)).map_err(|e| e.to_string())?;
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        win.set_position(tauri::PhysicalPosition::new(f.mon_x, f.mon_y)).map_err(|e| e.to_string())?;
+        win.set_size(tauri::PhysicalSize::new(f.mon_w, f.mon_h)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn hide_overlay(app: &AppHandle) {
+    if let Some(ov) = app.get_webview_window("overlay") {
+        #[cfg(target_os = "macos")]
+        let _ = ov.set_simple_fullscreen(false);
+        let _ = ov.hide();
+    }
+}
+
+fn finish_selection_inner(app: &AppHandle, x: i32, y: i32, w: i32, h: i32) -> Result<(), String> {
+    let st = state(app);
+    let session = st.session.lock().take().ok_or("não há captura em curso")?;
+    hide_overlay(app);
+    let t = Instant::now();
+    let crop = capture::crop(&session.frozen.frame, x, y, w, h)?;
+
+    // Cursor como objeto editável, se o hotspot ficar dentro do recorte (CAP-04b).
+    let cursor_obj = session.cursor.as_ref().and_then(|c| {
+        let f = &session.frozen;
+        let phys = if cfg!(target_os = "macos") { f.scale } else { 1.0 };
+        let hx = ((c.screen_x as f64 - f.mon_x as f64 * phys) * f.scale / phys).round() as i32 - x;
+        let hy = ((c.screen_y as f64 - f.mon_y as f64 * phys) * f.scale / phys).round() as i32 - y;
+        (hx >= 0 && hy >= 0 && hx < crop.width as i32 && hy < crop.height as i32).then(|| document::CursorObject {
+            image: Rgba { width: c.width, height: c.height, data: &c.rgba },
+            x: hx - c.hotspot.0,
+            y: hy - c.hotspot.1,
+            hotspot: c.hotspot,
+        })
+    });
+    let img = Rgba { width: crop.width, height: crop.height, data: &crop.rgba };
+    let mut doc = Document::from_capture(&img, session.frozen.scale, cursor_obj, session.source.clone(), APP_VERSION)?;
+    if let Some((_, page)) = doc.pages.first_mut() {
+        page["effects"] = Value::Array(session.preset.effects.clone());
+    }
+    st.timings.lock().document_ms = capture::ms(t);
+
+    if session.preset.copy_to_clipboard {
+        let image = tauri::image::Image::new_owned(crop.rgba.to_vec(), crop.width, crop.height);
+        if let Err(e) = app.clipboard().write_image(&image) {
+            eprintln!("[recorte] área de transferência: {e}");
+        }
+    }
+
+    let path = new_library_path(&st.settings.lock().library_dir);
+    queue_write(app, WriteJob::Save { path: path.clone(), doc: Box::new(doc.clone()) });
+    let seq = st.seq.load(Ordering::SeqCst);
+    *st.selection_done.lock() = Some(Instant::now());
+
+    if session.preset.open_in_studio {
+        *st.open_doc.lock() = Some(OpenDoc { path: path.clone(), doc });
+        app.emit_to("studio", "studio:open", json!({ "path": path, "seq": seq, "fromCapture": true, "selftest": st.selftest }))
+            .map_err(|e| e.to_string())?;
+    } else {
+        st.busy.store(false, Ordering::SeqCst);
+        let _ = app.emit("capture:done", json!({ "path": path, "copied": session.preset.copy_to_clipboard }));
+    }
+    Ok(())
+}
+
+fn new_library_path(dir: &Path) -> PathBuf {
+    let base = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S").to_string();
+    let mut p = dir.join(format!("{base}.{}", document::EXTENSION));
+    let mut n = 1;
+    while p.exists() {
+        p = dir.join(format!("{base}-{n}.{}", document::EXTENSION));
+        n += 1;
+    }
+    p
+}
+
+// ---------------------------------------------------------------------------------------------
+// Escritor único: grava documentos por ordem e atualiza o índice da biblioteca.
+// ---------------------------------------------------------------------------------------------
+
+fn start_writer(app: AppHandle) -> mpsc::Sender<WriteJob> {
+    let (tx, rx) = mpsc::channel::<WriteJob>();
+    std::thread::spawn(move || {
+        for job in rx {
+            let path = match job {
+                WriteJob::Save { path, mut doc } => {
+                    if let Err(e) = doc.save(&path) {
+                        eprintln!("[recorte] gravar: {e}");
+                        let _ = app.emit("library:error", e);
+                        continue;
+                    }
+                    path
+                }
+                WriteJob::Flush(done) => {
+                    let _ = done.send(());
+                    continue;
+                }
+            };
+            if let Some(lib) = state(&app).library.lock().as_mut() {
+                let _ = lib.index_file(&path);
+            }
+            let _ = app.emit("library:changed", path);
+        }
+    });
+    tx
+}
+
+fn queue_write(app: &AppHandle, job: WriteJob) {
+    if let Some(tx) = state(app).writer.lock().as_ref() {
+        let _ = tx.send(job);
+    }
+}
+
+/// Espera que o escritor esvazie a fila (usado no autoteste e ao sair).
+fn flush_writer(app: &AppHandle) {
+    let (tx, rx) = mpsc::channel();
+    let sent = state(app).writer.lock().as_ref().map(|w| w.send(WriteJob::Flush(tx)).is_ok()).unwrap_or(false);
+    if sent {
+        let _ = rx.recv_timeout(Duration::from_secs(10));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Atalhos globais a partir dos presets
+// ---------------------------------------------------------------------------------------------
+
+fn register_hotkeys(app: &AppHandle) -> Vec<(String, bool)> {
+    let st = state(app);
+    let gs = app.global_shortcut();
+    let _ = gs.unregister_all();
+    let mut map = Vec::new();
+    let mut report = Vec::new();
+    for p in st.presets.lock().iter() {
+        let Some(k) = &p.hotkey else { continue };
+        match k.parse::<Shortcut>() {
+            Ok(sc) => {
+                let ok = gs.register(sc).is_ok();
+                if ok {
+                    map.push((sc, p.id.clone()));
+                }
+                report.push((format!("{}: {k}", p.name), ok));
+            }
+            Err(_) => report.push((format!("{}: {k}", p.name), false)),
+        }
+    }
+    *st.hotkeys.lock() = map;
+    report
+}
+
+// ---------------------------------------------------------------------------------------------
+// Comandos
+// ---------------------------------------------------------------------------------------------
+
+#[tauri::command]
+fn start_capture(app: AppHandle, preset_id: String) {
+    begin_capture(&app, &preset_id);
+}
+
+#[tauri::command]
+fn overlay_ready(app: AppHandle, fetch_ms: f64) {
+    if let Some(ov) = app.get_webview_window("overlay") {
+        let _ = ov.show();
+        #[cfg(target_os = "macos")]
+        let _ = ov.set_simple_fullscreen(true);
+        let _ = ov.set_focus();
+    }
+    let st = state(&app);
+    let started = st.session.lock().as_ref().map(|s| s.started);
+    let mut t = st.timings.lock();
+    t.overlay_fetch_ms = (fetch_ms * 10.0).round() / 10.0;
+    if let Some(s) = started {
+        t.overlay_visible_ms = capture::ms(s);
+    }
+}
+
+#[tauri::command]
+async fn finish_selection(app: AppHandle, x: i32, y: i32, w: i32, h: i32) -> Result<(), String> {
+    let r = finish_selection_inner(&app, x, y, w, h);
+    if r.is_err() {
+        state(&app).busy.store(false, Ordering::SeqCst);
+    }
+    r
+}
+
+#[tauri::command]
+fn cancel_selection(app: AppHandle) {
+    hide_overlay(&app);
+    let st = state(&app);
+    *st.session.lock() = None;
+    st.busy.store(false, Ordering::SeqCst);
+}
+
+/// O Estúdio desenhou a captura nova: mostrar e fechar a medição de latência.
+#[tauri::command]
+fn studio_shown(app: AppHandle) -> RunTimings {
+    let st = state(&app);
+    if let Some(w) = app.get_webview_window("studio") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        if !st.selftest {
+            let _ = w.set_focus();
+        }
+    }
+    let t = {
+        let mut t = st.timings.lock();
+        if let Some(s) = *st.selection_done.lock() {
+            t.studio_visible_ms = capture::ms(s);
+        }
+        t.clone()
+    };
+    st.busy.store(false, Ordering::SeqCst);
+    let _ = app.emit_to("hud", "capture:timings", t.clone());
+    t
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DocView {
+    path: PathBuf,
+    name: String,
+    page: Value,
+    meta: document::Meta,
+}
+
+fn doc_view(o: &OpenDoc) -> Result<DocView, String> {
+    Ok(DocView {
+        path: o.path.clone(),
+        name: o.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
+        page: o.doc.first_page().cloned().ok_or("documento sem páginas")?,
+        meta: o.doc.meta.clone(),
+    })
+}
+
+/// Documento aberto no editor (o que veio da última captura ou o último aberto da biblioteca).
+#[tauri::command]
+fn doc_current(state: State<'_, AppState>) -> Result<Option<DocView>, String> {
+    state.open_doc.lock().as_ref().map(doc_view).transpose()
+}
+
+/// Abre um item da biblioteca. Imagens simples (PNG/JPG…) são convertidas num documento novo ao lado.
+#[tauri::command]
+async fn doc_open(app: AppHandle, id: String) -> Result<DocView, String> {
+    let st = state(&app);
+    let path = st.library.lock().as_ref().and_then(|l| l.path_of(&id)).ok_or("item desconhecido")?;
+    let open = if path.extension().map(|e| e == document::EXTENSION).unwrap_or(false) {
+        OpenDoc { doc: Document::load(&path)?, path }
+    } else {
+        let img = image::open(&path).map_err(|e| e.to_string())?.to_rgba8();
+        let doc = Document::from_capture(
+            &Rgba { width: img.width(), height: img.height(), data: img.as_raw() },
+            1.0,
+            None,
+            Source::default(),
+            APP_VERSION,
+        )?;
+        OpenDoc { path: path.with_extension(document::EXTENSION), doc }
+    };
+    let view = doc_view(&open)?;
+    *st.open_doc.lock() = Some(open);
+    Ok(view)
+}
+
+/// Junta um recurso PNG (corpo binário) ao documento aberto e devolve o nome `assets/<sha>.png`.
+#[tauri::command]
+async fn doc_put_asset(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let InvokeBody::Raw(bytes) = request.body() else { return Err("corpo binário esperado".into()) };
+    // Normalizar para PNG (aceita PNG/JPEG/WebP/BMP/GIF colados ou inseridos).
+    let img = image::load_from_memory(bytes).map_err(|e| format!("imagem inválida: {e}"))?.to_rgba8();
+    let png = document::encode_png(&Rgba { width: img.width(), height: img.height(), data: img.as_raw() })?;
+    let name = document::asset_name(&png);
+    let st = state(&app);
+    let mut g = st.open_doc.lock();
+    let o = g.as_mut().ok_or("nenhum documento aberto")?;
+    o.doc.assets.insert(name.clone(), png);
+    Ok(name)
+}
+
+#[tauri::command]
+async fn doc_set_thumbnail(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let InvokeBody::Raw(bytes) = request.body() else { return Err("corpo binário esperado".into()) };
+    let st = state(&app);
+    if let Some(o) = st.open_doc.lock().as_mut() {
+        o.doc.thumbnail = Some(bytes.clone());
+    }
+    Ok(())
+}
+
+/// Grava a página editada (autosave do editor, DOC-02b).
+#[tauri::command]
+fn doc_save(app: AppHandle, page: Value, tags: Vec<String>) -> Result<(), String> {
+    if !page.is_object() || page["size"].as_array().map(|a| a.len()) != Some(2) {
+        return Err("página inválida".into());
+    }
+    let st = state(&app);
+    let (path, doc) = {
+        let mut g = st.open_doc.lock();
+        let o = g.as_mut().ok_or("nenhum documento aberto")?;
+        if let Some((_, p)) = o.doc.pages.first_mut() {
+            *p = page;
+        }
+        o.doc.meta.tags = tags.into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
+        (o.path.clone(), o.doc.clone())
+    };
+    queue_write(&app, WriteJob::Save { path, doc: Box::new(doc) });
+    Ok(())
+}
+
+#[tauri::command]
+fn library_query(state: State<'_, AppState>, query: library::Query) -> Result<Vec<library::Item>, String> {
+    state.library.lock().as_ref().ok_or("biblioteca indisponível")?.query(&query)
+}
+
+#[tauri::command]
+fn library_facets(state: State<'_, AppState>) -> Result<library::Facets, String> {
+    state.library.lock().as_ref().ok_or("biblioteca indisponível")?.facets()
+}
+
+#[tauri::command]
+async fn library_scan(app: AppHandle) -> Result<usize, String> {
+    let st = state(&app);
+    let n = st.library.lock().as_mut().ok_or("biblioteca indisponível")?.scan()?;
+    Ok(n)
+}
+
+/// Move um item para a pasta oculta `.lixo` da biblioteca (recuperável; nunca apaga em definitivo).
+#[tauri::command]
+fn library_trash(app: AppHandle, id: String) -> Result<(), String> {
+    let st = state(&app);
+    let mut g = st.library.lock();
+    let lib = g.as_mut().ok_or("biblioteca indisponível")?;
+    let path = lib.path_of(&id).ok_or("item desconhecido")?;
+    let bin = lib.dir.join(".lixo");
+    std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
+    let dest = bin.join(path.file_name().ok_or("nome inválido")?);
+    std::fs::rename(&path, &dest).map_err(|e| e.to_string())?;
+    lib.remove(&id)?;
+    drop(g);
+    let _ = app.emit("library:changed", Value::Null);
+    Ok(())
+}
+
+/// Exporta a página renderizada (PNG no corpo) para o formato pedido nos cabeçalhos.
+#[tauri::command]
+async fn export_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
+    let InvokeBody::Raw(png) = request.body() else { return Err("corpo binário esperado".into()) };
+    let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(String::from);
+    let format: export::Format = serde_json::from_value(Value::String(header("x-format").unwrap_or_else(|| "png".into())))
+        .map_err(|_| "formato desconhecido")?;
+    let quality: u8 = header("x-quality").and_then(|q| q.parse().ok()).unwrap_or(90);
+    let name = header("x-name").unwrap_or_else(|| "recorte".into());
+    let bytes = export::convert(png, format, quality)?;
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter(format.label(), &[format.extension()])
+        .set_file_name(format!("{name}.{}", format.extension()))
+        .blocking_save_file();
+    let Some(picked) = picked else { return Ok(None) };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(Some(path.to_string_lossy().to_string()))
+}
+
+/// Copia a página renderizada (PNG no corpo) para a área de transferência (OUT-02).
+#[tauri::command]
+async fn clipboard_copy(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let InvokeBody::Raw(png) = request.body() else { return Err("corpo binário esperado".into()) };
+    let img = image::load_from_memory(png).map_err(|e| e.to_string())?.to_rgba8();
+    let (w, h) = (img.width(), img.height());
+    app.clipboard().write_image(&tauri::image::Image::new_owned(img.into_raw(), w, h)).map_err(|e| e.to_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AppInfo {
+    version: &'static str,
+    platform: &'static str,
+    selftest: bool,
+    screen_permission: bool,
+    hotkeys: Vec<(String, bool)>,
+    config_dir: PathBuf,
+}
+
+#[tauri::command]
+fn app_info(app: AppHandle) -> AppInfo {
+    let st = state(&app);
+    let names: Vec<(String, bool)> = st
+        .presets
+        .lock()
+        .iter()
+        .filter_map(|p| p.hotkey.as_ref().map(|k| (format!("{}: {k}", p.name), st.hotkeys.lock().iter().any(|(_, id)| id == &p.id))))
+        .collect();
+    AppInfo {
+        version: APP_VERSION,
+        platform: std::env::consts::OS,
+        selftest: st.selftest,
+        screen_permission: screen_permission(false),
+        hotkeys: names,
+        config_dir: st.store.path().to_path_buf(),
+    }
+}
+
+/// Erros de JavaScript das páginas, reencaminhados para o stderr do processo (diagnóstico).
+#[tauri::command]
+fn log_js(window: tauri::Window, message: String) {
+    eprintln!("[js:{}] {}", window.label(), message.chars().take(2000).collect::<String>());
+}
+
+#[tauri::command]
+fn presets_get(state: State<'_, AppState>) -> Vec<Preset> {
+    state.presets.lock().clone()
+}
+
+#[tauri::command]
+fn presets_set(app: AppHandle, presets: Vec<Preset>) -> Result<Vec<(String, bool)>, String> {
+    let st = state(&app);
+    st.store.save_presets(&presets)?;
+    *st.presets.lock() = presets;
+    let report = register_hotkeys(&app);
+    let _ = app.emit("presets:changed", ());
+    Ok(report)
+}
+
+#[tauri::command]
+fn settings_get(state: State<'_, AppState>) -> Settings {
+    state.settings.lock().clone()
+}
+
+#[tauri::command]
+async fn settings_set(app: AppHandle, settings: Settings) -> Result<(), String> {
+    let st = state(&app);
+    st.store.save_settings(&settings)?;
+    let lib_changed = st.settings.lock().library_dir != settings.library_dir;
+    *st.settings.lock() = settings.clone();
+    if lib_changed {
+        let db = st.data_dir.join("library.sqlite");
+        let mut lib = Library::open(&db, settings.library_dir.clone())?;
+        lib.scan()?;
+        *st.library.lock() = Some(lib);
+        let _ = app.emit("library:changed", Value::Null);
+    }
+    if let Some(h) = app.get_webview_window("hud") {
+        let _ = if settings.show_capture_bar { h.show() } else { h.hide() };
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn pick_folder(app: AppHandle) -> Option<String> {
+    app.dialog().file().blocking_pick_folder().and_then(|p| p.into_path().ok()).map(|p| p.to_string_lossy().to_string())
+}
+
+/// Autoteste: o Estúdio pede a próxima iteração ou o relatório final.
+#[tauri::command]
+fn selftest_next(app: AppHandle) {
+    let st = state(&app);
+    let t = st.timings.lock().clone();
+    let n = {
+        let mut r = st.selftest_runs.lock();
+        r.push(t);
+        r.len()
+    };
+    if n < SELFTEST_RUNS {
+        let app2 = app.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(600));
+            begin_capture(&app2, "regiao");
+        });
+    } else {
+        let app2 = app.clone();
+        std::thread::spawn(move || finish_selftest(&app2));
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Protocolo `frame://` — imagens para as páginas (sem base64 no IPC)
+//   frozen.png        ecrã congelado (camada de seleção)
+//   asset/<sha>.png   recurso do documento aberto
+//   thumb/<id>        miniatura da biblioteca
+// ---------------------------------------------------------------------------------------------
+
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn frame_protocol(app: &AppHandle, request: &http::Request<Vec<u8>>) -> http::Response<Vec<u8>> {
+    let st = state(app);
+    // `convertFileSrc` codifica o caminho (ex.: `asset%2F<sha>.png`): descodificar antes de interpretar.
+    let path = percent_decode(request.uri().path().trim_start_matches('/'));
+    let ok = |ct: &str, body: Vec<u8>| {
+        http::Response::builder()
+            .status(200)
+            .header("Content-Type", ct)
+            .header("Access-Control-Allow-Origin", "*")
+            .header("Cache-Control", "no-store")
+            .body(body)
+            .unwrap()
+    };
+    let not_found = || http::Response::builder().status(404).header("Access-Control-Allow-Origin", "*").body(Vec::new()).unwrap();
+
+    if path.starts_with("frozen") {
+        let g = st.session.lock();
+        let Some(s) = g.as_ref() else { return not_found() };
+        // PNG rápido: ~6× menos dados do que RGBA em bruto (docs/05, descoberta 1).
+        return match capture::fast_png(&s.frozen.frame) {
+            Ok(png) => ok("image/png", png),
+            Err(_) => not_found(),
+        };
+    }
+    if let Some(name) = path.strip_prefix("asset/") {
+        let name = format!("assets/{name}");
+        if !document::is_asset_name(&name) {
+            return not_found();
+        }
+        return st.open_doc.lock().as_ref().and_then(|o| o.doc.assets.get(&name).cloned()).map(|b| ok("image/png", b)).unwrap_or_else(not_found);
+    }
+    if let Some(id) = path.strip_prefix("thumb/") {
+        return st.library.lock().as_ref().and_then(|l| l.thumbnail(id)).map(|b| ok("image/png", b)).unwrap_or_else(not_found);
+    }
+    not_found()
+}
+
+// ---------------------------------------------------------------------------------------------
+// Permissões (macOS)
+// ---------------------------------------------------------------------------------------------
+
+#[cfg(target_os = "macos")]
+#[link(name = "CoreGraphics", kind = "framework")]
+extern "C" {
+    fn CGPreflightScreenCaptureAccess() -> bool;
+    fn CGRequestScreenCaptureAccess() -> bool;
+}
+
+fn screen_permission(request: bool) -> bool {
+    #[cfg(target_os = "macos")]
+    unsafe {
+        if CGPreflightScreenCaptureAccess() {
+            return true;
+        }
+        return request && CGRequestScreenCaptureAccess();
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = request;
+        true
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Autoteste (`--selftest`): usa pastas temporárias, nunca a biblioteca do utilizador.
+// ---------------------------------------------------------------------------------------------
+
+fn start_selftest(app: AppHandle) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(1500));
+        let st = state(&app);
+        let mut report = json!({
+            "version": APP_VERSION,
+            "platform": std::env::consts::OS,
+            "arch": std::env::consts::ARCH,
+            "screen_permission": screen_permission(false),
+            "hotkeys": register_hotkeys(&app),
+        });
+        let hud = app.get_webview_window("hud");
+        let control = WebviewWindowBuilder::new(&app, "control", WebviewUrl::App("hud.html?control=1".into()))
+            .title("controlo")
+            .decorations(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .inner_size(260.0, 70.0)
+            .build();
+        std::thread::sleep(Duration::from_millis(1500));
+        let exclusion = (|| -> Result<Value, String> {
+            let hud = hud.ok_or("hud em falta")?;
+            let control = control.map_err(|e| e.to_string())?;
+            let hp = hud.outer_position().map_err(|e| e.to_string())?;
+            control.set_position(tauri::PhysicalPosition::new(hp.x, hp.y + 160)).map_err(|e| e.to_string())?;
+            std::thread::sleep(Duration::from_millis(700));
+            let cp = control.outer_position().map_err(|e| e.to_string())?;
+            let (hs, cs) = (hud.outer_size().map_err(|e| e.to_string())?, control.outer_size().map_err(|e| e.to_string())?);
+            let monitor = capture::pick_monitor(Some((hp.x as f64 + 5.0, hp.y as f64 + 5.0)))?;
+            let f = capture::freeze_monitor(&monitor)?;
+            let phys = if cfg!(target_os = "macos") { f.scale } else { 1.0 };
+            let k = f.scale / phys;
+            let to_img = |x: i32, y: i32| (((x as f64 - f.mon_x as f64 * phys) * k) as i32, ((y as f64 - f.mon_y as f64 * phys) * k) as i32);
+            let (hx, hy) = to_img(hp.x, hp.y);
+            let (cx, cy) = to_img(cp.x, cp.y);
+            let i = 8;
+            let hud_frac = capture::magenta_fraction(&f.frame, hx + i, hy + i, (hs.width as f64 * k) as i32 - 2 * i, (hs.height as f64 * k) as i32 - 2 * i);
+            let ctl_frac = capture::magenta_fraction(&f.frame, cx + i, cy + i, (cs.width as f64 * k) as i32 - 2 * i, (cs.height as f64 * k) as i32 - 2 * i);
+            let _ = control.close();
+            Ok(json!({ "hud_magenta_fraction": hud_frac, "control_magenta_fraction": ctl_frac, "pass": hud_frac < 0.05 && ctl_frac > 0.5 }))
+        })();
+        report["hud_exclusion"] = exclusion.unwrap_or_else(|e| json!({ "error": e, "pass": false }));
+        *st.selftest_report.lock() = report;
+        begin_capture(&app, "regiao");
+    });
+}
+
+fn finish_selftest(app: &AppHandle) {
+    let st = state(app);
+    flush_writer(app);
+    let mut report = st.selftest_report.lock().clone();
+    let runs = st.selftest_runs.lock().clone();
+    let avg = |f: fn(&RunTimings) -> f64| {
+        let v: Vec<f64> = runs.iter().skip(1).map(f).collect();
+        if v.is_empty() { 0.0 } else { (v.iter().sum::<f64>() / v.len() as f64 * 10.0).round() / 10.0 }
+    };
+    report["runs"] = serde_json::to_value(&runs).unwrap_or_default();
+    report["warm_avg"] = json!({
+        "capture_ms": avg(|r| r.capture_ms),
+        "overlay_visible_ms": avg(|r| r.overlay_visible_ms),
+        "studio_visible_ms": avg(|r| r.studio_visible_ms),
+    });
+    // Os documentos .rcx foram gravados e indexados?
+    let (files, indexed, reopened) = {
+        let g = st.library.lock();
+        let lib = g.as_ref();
+        let dir = st.settings.lock().library_dir.clone();
+        let files = std::fs::read_dir(&dir).map(|r| r.flatten().filter(|e| e.path().extension().map(|x| x == "rcx").unwrap_or(false)).count()).unwrap_or(0);
+        let items = lib.and_then(|l| l.query(&library::Query::default()).ok()).unwrap_or_default();
+        let reopened = items.first().map(|i| Document::load(Path::new(&i.path)).is_ok()).unwrap_or(false);
+        (files, items.len(), reopened)
+    };
+    report["library"] = json!({ "rcx_files": files, "indexed": indexed, "reopened_ok": reopened });
+    let pass = report["hud_exclusion"]["pass"].as_bool().unwrap_or(false)
+        && runs.len() == SELFTEST_RUNS
+        && runs.iter().all(|r| r.overlay_visible_ms > 0.0 && r.studio_visible_ms > 0.0)
+        && files == SELFTEST_RUNS
+        && indexed == SELFTEST_RUNS
+        && reopened;
+    report["pass"] = json!(pass);
+    let out = std::env::temp_dir().join("recorte-selftest.json");
+    let text = serde_json::to_string_pretty(&report).unwrap_or_default();
+    let _ = std::fs::write(&out, &text);
+    println!("{text}");
+    // Limpeza: as pastas do autoteste são temporárias.
+    let root = st.store.path().parent().map(Path::to_path_buf);
+    *st.library.lock() = None;
+    if let Some(r) = root.filter(|r| r.file_name().map(|n| n.to_string_lossy().starts_with("recorte-selftest-")).unwrap_or(false)) {
+        let _ = std::fs::remove_dir_all(r);
+    }
+    app.exit(if pass { 0 } else { 1 });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Arranque
+// ---------------------------------------------------------------------------------------------
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let selftest = std::env::args().any(|a| a == "--selftest");
+
+    let shortcuts = tauri_plugin_global_shortcut::Builder::new()
+        .with_handler(|app, shortcut, event| {
+            if event.state() != ShortcutState::Pressed {
+                return;
+            }
+            let id = state(app).hotkeys.lock().iter().find(|(s, _)| s == shortcut).map(|(_, id)| id.clone());
+            if let Some(id) = id {
+                begin_capture(app, &id);
+            }
+        })
+        .build();
+
+    // O estado é criado ANTES do Builder: as janelas da configuração carregam e chamam comandos
+    // logo no arranque, possivelmente antes do `setup`. Pastas segundo a convenção do Tauri
+    // (`<config|data>/<identificador>`); no autoteste, uma pasta temporária própria.
+    const IDENTIFIER: &str = "pt.recorte.app";
+    let (config_dir, data_dir) = if selftest {
+        let root = std::env::temp_dir().join(format!("recorte-selftest-{}", uuid::Uuid::new_v4()));
+        (root.join("config"), root.join("data"))
+    } else {
+        let base = |d: Option<PathBuf>| d.unwrap_or_else(std::env::temp_dir).join(IDENTIFIER);
+        (base(dirs::config_dir()), base(dirs::data_dir()))
+    };
+    let store = Store::new(config_dir);
+    let mut settings = store.settings();
+    if selftest {
+        settings.library_dir = data_dir.join("biblioteca");
+    }
+    let library = Library::open(&data_dir.join("library.sqlite"), settings.library_dir.clone())
+        .map_err(|e| eprintln!("[recorte] biblioteca: {e}"))
+        .ok();
+    let app_state = AppState {
+        presets: Mutex::new(store.presets()),
+        store,
+        settings: Mutex::new(settings.clone()),
+        hotkeys: Mutex::new(Vec::new()),
+        library: Mutex::new(library),
+        session: Mutex::new(None),
+        open_doc: Mutex::new(None),
+        timings: Mutex::new(RunTimings::default()),
+        selection_done: Mutex::new(None),
+        writer: Mutex::new(None),
+        busy: AtomicBool::new(false),
+        seq: AtomicU32::new(0),
+        selftest,
+        selftest_runs: Mutex::new(Vec::new()),
+        selftest_report: Mutex::new(Value::Null),
+        data_dir,
+    };
+
+    tauri::Builder::default()
+        .manage(app_state)
+        .plugin(shortcuts)
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .register_uri_scheme_protocol("frame", |ctx, request| frame_protocol(ctx.app_handle(), &request))
+        .invoke_handler(tauri::generate_handler![
+            start_capture,
+            overlay_ready,
+            finish_selection,
+            cancel_selection,
+            studio_shown,
+            doc_current,
+            doc_open,
+            doc_put_asset,
+            doc_set_thumbnail,
+            doc_save,
+            library_query,
+            library_facets,
+            library_scan,
+            library_trash,
+            export_image,
+            clipboard_copy,
+            app_info,
+            presets_get,
+            presets_set,
+            settings_get,
+            settings_set,
+            pick_folder,
+            log_js,
+            selftest_next
+        ])
+        .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            let handle = app.handle().clone();
+            let settings = state(&handle).settings.lock().clone();
+            *state(&handle).writer.lock() = Some(start_writer(handle.clone()));
+            // Indexação inicial em segundo plano.
+            let h2 = handle.clone();
+            std::thread::spawn(move || {
+                if let Some(l) = state(&h2).library.lock().as_mut() {
+                    let _ = l.scan();
+                }
+                let _ = h2.emit("library:changed", Value::Null);
+            });
+            if !selftest {
+                register_hotkeys(&handle);
+            }
+
+            // Bandeja (Windows) / barra de menus (macOS).
+            let mi_studio = MenuItem::with_id(app, "studio", "Abrir o Estúdio", true, None::<&str>)?;
+            let mi_region = MenuItem::with_id(app, "p:regiao", "Capturar região", true, None::<&str>)?;
+            let mi_window = MenuItem::with_id(app, "p:janela", "Capturar janela", true, None::<&str>)?;
+            let mi_full = MenuItem::with_id(app, "p:ecra", "Capturar ecrã inteiro", true, None::<&str>)?;
+            let mi_hud = MenuItem::with_id(app, "hud", "Mostrar barra de captura", true, None::<&str>)?;
+            let mi_quit = MenuItem::with_id(app, "quit", "Sair do Recorte", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
+            let sep2 = PredefinedMenuItem::separator(app)?;
+            let menu = Menu::with_items(app, &[&mi_studio, &sep, &mi_region, &mi_window, &mi_full, &sep2, &mi_hud, &mi_quit])?;
+            let mut tray = TrayIconBuilder::with_id("main").tooltip("Recorte").menu(&menu).on_menu_event(|app, event| {
+                let id = event.id.as_ref();
+                if let Some(p) = id.strip_prefix("p:") {
+                    begin_capture(app, p);
+                } else if id == "studio" {
+                    if let Some(w) = app.get_webview_window("studio") {
+                        let _ = w.show();
+                        let _ = w.set_focus();
+                    }
+                } else if id == "hud" {
+                    if let Some(w) = app.get_webview_window("hud") {
+                        let _ = w.show();
+                    }
+                } else if id == "quit" {
+                    flush_writer(app);
+                    app.exit(0);
+                }
+            });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
+
+            if let Some(hud) = app.get_webview_window("hud") {
+                if let Ok(Some(m)) = app.primary_monitor() {
+                    let size = hud.outer_size().unwrap_or(tauri::PhysicalSize::new(720, 64));
+                    let x = m.position().x + (m.size().width as i32 - size.width as i32) / 2;
+                    let y = m.position().y + (m.size().height as f64 * 0.03) as i32;
+                    let _ = hud.set_position(tauri::PhysicalPosition::new(x, y));
+                }
+                if !settings.show_capture_bar && !selftest {
+                    let _ = hud.hide();
+                }
+            }
+            if !screen_permission(true) {
+                eprintln!("[recorte] sem permissão de Gravação do ecrã (macOS)");
+            }
+            if selftest {
+                start_selftest(handle);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if matches!(window.label(), "studio" | "hud") {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("erro ao iniciar o Recorte");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::percent_decode;
+
+    #[test]
+    fn decodes_protocol_paths() {
+        assert_eq!(percent_decode("asset%2Fab12.png"), "asset/ab12.png");
+        assert_eq!(percent_decode("thumb%2F0a%2"), "thumb/0a%2");
+        assert_eq!(percent_decode("Recorte%20%C3%A9"), "Recorte é");
+        assert_eq!(percent_decode("frozen.png"), "frozen.png");
+    }
+}

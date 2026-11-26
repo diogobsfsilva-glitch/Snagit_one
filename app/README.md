@@ -1,0 +1,70 @@
+# Recorte — app (MVP)
+
+Captura, anotação e partilha de ecrã para **Windows e macOS** (Rust + Tauri 2). Âmbito e estado do MVP em
+[`docs/06-mvp.md`](../docs/06-mvp.md). Especificação completa em [`docs/03`](../docs/03-especificacao-funcional.md).
+
+## Como se usa
+
+| Ação | Windows | macOS |
+|---|---|---|
+| Capturar região (preset «Região») | `Ctrl+Shift+2` | `⌘⇧2` |
+| Capturar janela | `Ctrl+Shift+1` | `⌘⇧1` |
+| Capturar ecrã inteiro | `Ctrl+Shift+9` | `⌘⇧9` |
+| Região → só para a área de transferência | `Ctrl+Shift+8` | `⌘⇧8` |
+
+Os atalhos e os presets editam-se em **Estúdio → ⚙ Definições**. Durante a seleção: arrastar = região,
+clique = janela sob o cursor, setas = 1 px (Shift = 10), Espaço/Enter, `F` ecrã inteiro, `M` lupa, `Esc`.
+
+Cada captura é gravada logo na biblioteca (`Documentos/Recorte/AAAA-MM-DD_hh-mm-ss.rcx`) e abre no
+**Estúdio**, que tem:
+* **Editor**: seta, linha, retângulo/elipse (cantos, preenchimento, tracejado), texto (fundo, contorno,
+  alinhamento, quebra por largura), realce, ocultar (pixelizar, desfocar, sólido), passos numerados
+  (1 2 3 / A B C / a b c, renumerados ao apagar), imagem (inserir ou colar), cursor editável; seleção,
+  mover, redimensionar, duplicar, ordem; desfazer/refazer; recortar, rodar e tamanho de saída
+  **não destrutivos**; efeitos de borda e sombra; cores rápidas e estilos favoritos; gravação automática.
+* **Biblioteca**: grelha por dia, pesquisa, filtros por aplicação e etiqueta, etiquetas, lixo recuperável (`.lixo`).
+* **Exportar** para PNG, JPEG, WebP, PDF, TIFF, BMP e GIF; **Copiar** para a área de transferência.
+
+Sem telemetria. Por omissão guarda-se só o nome da app de origem (o título da janela é opcional).
+
+## Desenvolvimento
+
+```bash
+cd app
+npm ci                        # CLI do Tauri
+npm run dev                   # app em modo de desenvolvimento
+npm run selftest              # autoteste (exclusão do HUD, 3 ciclos, .rcx gravados/indexados/reabertos)
+cargo test --manifest-path src-tauri/Cargo.toml --lib   # 12 testes do núcleo
+npx tauri build --bundles nsis,msi                      # instaladores Windows
+npx tauri build --target universal-apple-darwin --bundles app,dmg   # macOS universal
+```
+
+**Banco de ensaio da interface** (sem a app nativa): servir a pasta `app` e abrir
+`/harness/harness.html`, por exemplo `python -m http.server 5178 --directory app`. A API do núcleo é
+simulada em `harness/mock-tauri.js` e as imagens de exemplo são próprias.
+
+> **Windows, caminhos longos:** se a pasta do projeto for muito funda, o `link.exe` falha com `LNK1104`.
+> Use um `CARGO_TARGET_DIR` curto (por exemplo `C:\t\recorte`).
+>
+> **macOS:** na primeira captura o sistema pede a permissão **Gravação do ecrã**.
+
+## Estrutura
+
+```text
+app/
+├── ui/                       interface (módulos ES, sem bundler)
+│   ├── studio.html           Estúdio (biblioteca + editor)
+│   ├── hud.html              barra de captura (excluída das capturas)
+│   ├── overlay.html          camada de seleção
+│   ├── css/studio.css
+│   └── js/ api.js · model.js · render.js · editor.js · library.js · settings.js · studio.js
+├── harness/                  banco de ensaio da interface (não é empacotado)
+└── src-tauri/src/
+    ├── lib.rs                fluxo de captura, comandos, protocolo frame://, escritor único, autoteste
+    ├── capture.rs            captura (xcap), coordenadas, recorte, PNG rápido
+    ├── cursor.rs             cursor como imagem (Windows; macOS por fazer)
+    ├── document.rs           formato .rcx (ZIP + JSON + PNG), gravação atómica
+    ├── library.rs            índice SQLite reconstruível, miniaturas, pesquisa, etiquetas
+    ├── presets.rs            presets e definições (JSON)
+    └── export.rs             PNG/JPEG/WebP/BMP/TIFF/GIF/PDF
+```

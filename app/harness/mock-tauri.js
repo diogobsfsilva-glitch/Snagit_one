@@ -1,0 +1,51 @@
+// Banco de ensaio: simula a API do núcleo para ver e testar a interface num browser normal.
+// Uso: servir a pasta `app` (ex.: `python -m http.server`) e abrir /harness/harness.html.
+(() => {
+  const listeners = {};
+  const SAMPLE = 'assets/' + 'a'.repeat(64) + '.png';
+  const page = {
+    id: 'p-demo', size: [1400, 860], pixelScale: 1, dpi: 96,
+    background: { asset: SAMPLE, size: [1400, 860], at: [0, 0] }, crop: null,
+    objects: [
+      { id: 'o1', type: 'arrow', a: [700, 420], b: [560, 300], stroke: { color: '#E5484DFF', width: 8, dash: 'solid' }, heads: { start: 'none', end: 'arrow' }, shadow: true, opacity: 1 },
+      { id: 'o2', type: 'step', x: 300, y: 130, r: 22, label: '1', seq: 'numeric', color: '#0090FFFF', textColor: '#FFFFFFFF', shadow: true },
+      { id: 'o3', type: 'text', x: 720, y: 400, w: 0, text: 'Receita a subir', font: { family: 'system-ui', size: 30, bold: true, italic: false }, color: '#FFFFFFFF', background: '#1C2024E6', outline: false, align: 'left', opacity: 1 },
+      { id: 'o4', type: 'blur', x: 420, y: 615, w: 380, h: 190, mode: 'pixelate', strength: 12, color: '#1C2024FF' },
+      { id: 'o5', type: 'highlight', x: 270, y: 95, w: 240, h: 110, color: '#FFE629FF', opacity: 0.5 },
+    ],
+    effects: [{ type: 'border', color: '#1C2024FF', width: 4 }], counters: { 'step.numeric': 2, 'step.lower': 1, 'step.upper': 1 },
+  };
+  let presets = [
+    { id: 'regiao', name: 'Região', mode: 'region', delaySec: 0, captureCursor: true, copyToClipboard: false, openInStudio: true, hotkey: 'CommandOrControl+Shift+2', effects: [] },
+    { id: 'janela', name: 'Janela', mode: 'window', delaySec: 0, captureCursor: true, copyToClipboard: false, openInStudio: true, hotkey: 'CommandOrControl+Shift+1', effects: [] },
+  ];
+  let settings = { libraryDir: 'C:\\Users\\exemplo\\Documents\\Recorte', captureMetadata: { app: true, windowTitle: false, url: false }, trayMaxItems: 25, showCaptureBar: true };
+  const now = Date.now();
+  const items = [0, 1, 2, 30, 31, 90].map((h, i) => ({
+    id: 'id' + i, path: 'C:\\exemplo\\' + i + '.rcx', name: 'captura-' + i, kind: 'image',
+    createdAt: new Date(now - h * 3600e3).toISOString(), modifiedAt: 0, width: 1400, height: 860,
+    app: ['Navegador', 'Folha de cálculo', 'Navegador', 'Editor de texto', 'Navegador', 'Correio'][i], tags: i % 2 ? ['fatura'] : [],
+  }));
+  const doc = { path: 'C:\\exemplo\\demo.rcx', name: 'demo', page, meta: { kind: 'image', createdAt: new Date().toISOString(), source: { app: 'Navegador' }, tags: ['demo'] } };
+  const log = (...a) => console.log('[mock]', ...a);
+  const commands = {
+    settings_get: () => settings, settings_set: (a) => { settings = a.settings; },
+    presets_get: () => presets, presets_set: (a) => { presets = a.presets; return presets.filter((p) => p.hotkey).map((p) => [`${p.name}: ${p.hotkey}`, true]); },
+    app_info: () => ({ version: '0.2.0', platform: 'windows', selftest: false, screenPermission: true, hotkeys: [['Região: CommandOrControl+Shift+2', true]], configDir: 'C:\\exemplo\\config' }),
+    doc_current: () => (location.hash === '#biblioteca' ? null : doc), doc_open: () => doc,
+    doc_put_asset: () => SAMPLE, doc_set_thumbnail: () => null, doc_save: (a) => log('doc_save', a.page.objects.length, 'objetos'),
+    library_query: (a) => items.filter((i) => !a.query.app || i.app === a.query.app).filter((i) => !a.query.tag || i.tags.includes(a.query.tag)).slice(0, a.query.limit || 999),
+    library_facets: () => ({ apps: [['Navegador', 3], ['Folha de cálculo', 1], ['Editor de texto', 1], ['Correio', 1]], tags: [['fatura', 3]], total: items.length }),
+    library_scan: () => 0, library_trash: () => null, export_image: () => 'C:\\exemplo\\export.png', clipboard_copy: () => null,
+    start_capture: (a) => log('captura', a), pick_folder: () => null, log_js: (a) => console.warn('[js]', a.message),
+  };
+  window.__TAURI__ = {
+    core: {
+      invoke: async (cmd, args) => { if (!(cmd in commands)) throw new Error('mock: comando desconhecido ' + cmd); return commands[cmd](args || {}); },
+      convertFileSrc: (path) => (path.startsWith('thumb') ? '/harness/assets/thumb.png' : '/harness/assets/sample.png'),
+    },
+    event: { listen: async (name, cb) => { (listeners[name] ??= []).push(cb); return () => {}; } },
+    window: { getCurrentWindow: () => ({ hide() {} }) },
+  };
+  window.__mockEmit = (name, payload) => (listeners[name] || []).forEach((cb) => cb({ payload }));
+})();

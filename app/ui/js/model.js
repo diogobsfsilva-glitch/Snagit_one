@@ -1,0 +1,135 @@
+// Modelo da página (subconjunto editável do formato .rcx) e histórico de desfazer/refazer.
+//
+// Página: { id, size:[w,h], pixelScale, background:{asset,size:[w,h],at:[x,y]}, crop, rotation,
+//           outputScale, objects:[…], effects:[…], counters:{…} }
+// Objetos (coordenadas no «espaço do conteúdo», antes da rotação):
+//   arrow|line  { a:[x,y], b:[x,y], stroke:{color,width,dash}, heads:{start,end}, shadow, opacity }
+//   rect|ellipse{ x,y,w,h, stroke, fill, radius, shadow, opacity }
+//   text        { x,y,w, text, font:{family,size,bold,italic}, color, background, outline, align }
+//   highlight   { x,y,w,h, color, opacity }
+//   blur        { x,y,w,h, mode:'pixelate'|'blur'|'solid', strength, color }
+//   step        { x,y, r, label, seq:'numeric'|'lower'|'upper', color, textColor, shadow }
+//   image|cursor{ x,y,w,h, asset, hotspot? }
+
+export const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Math.random().toString(36).slice(2));
+
+export function normalizePage(p) {
+  const page = structuredClone(p);
+  page.background = { at: [0, 0], ...page.background };
+  page.objects ??= [];
+  page.effects ??= [];
+  page.counters ??= { 'step.numeric': 1, 'step.lower': 1, 'step.upper': 1 };
+  page.rotation ??= 0;
+  page.outputScale ??= 1;
+  page.size ??= page.background.size;
+  for (const o of page.objects) o.id ??= uid();
+  return page;
+}
+
+/** Tamanho do conteúdo (antes da rotação). */
+export function contentSize(page) {
+  const [w, h] = page.size;
+  return page.rotation % 180 === 0 ? [w, h] : [h, w];
+}
+
+// --- sequências de passos (TL-09) ----------------------------------------------------------------
+const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
+export function stepLabel(seq, n) {
+  if (seq === 'lower' || seq === 'upper') {
+    let s = '', i = n - 1;
+    do { s = LETTERS[i % 26] + s; i = Math.floor(i / 26) - 1; } while (i >= 0);
+    return seq === 'upper' ? s.toUpperCase() : s;
+  }
+  return String(n);
+}
+/** Renumera os passos de cada sequência pela ordem em que aparecem (ao apagar ou reordenar). */
+export function renumberSteps(page) {
+  const n = { numeric: 0, lower: 0, upper: 0 };
+  for (const o of page.objects) if (o.type === 'step') o.label = stepLabel(o.seq, ++n[o.seq]);
+  page.counters = { 'step.numeric': n.numeric + 1, 'step.lower': n.lower + 1, 'step.upper': n.upper + 1 };
+}
+
+// --- caixas e transformações ---------------------------------------------------------------------
+export function bbox(o) {
+  switch (o.type) {
+    case 'arrow': case 'line': {
+      const x = Math.min(o.a[0], o.b[0]), y = Math.min(o.a[1], o.b[1]);
+      return { x, y, w: Math.abs(o.b[0] - o.a[0]), h: Math.abs(o.b[1] - o.a[1]) };
+    }
+    case 'step': return { x: o.x - o.r, y: o.y - o.r, w: o.r * 2, h: o.r * 2 };
+    case 'text': return { x: o.x, y: o.y, w: o.w || o._mw || 10, h: o._mh || o.font.size * 1.3 };
+    default: return { x: o.x, y: o.y, w: o.w, h: o.h };
+  }
+}
+
+export function moveBy(o, dx, dy) {
+  if (o.a) { o.a = [o.a[0] + dx, o.a[1] + dy]; o.b = [o.b[0] + dx, o.b[1] + dy]; }
+  else { o.x += dx; o.y += dy; }
+}
+
+/** Normaliza retângulos com largura/altura negativas depois de redimensionar. */
+export function normRect(o) {
+  if (o.w < 0) { o.x += o.w; o.w = -o.w; }
+  if (o.h < 0) { o.y += o.h; o.h = -o.h; }
+}
+
+/** Distância de um ponto a um segmento. */
+export function distToSegment(p, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const l2 = dx * dx + dy * dy || 1;
+  const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l2));
+  return Math.hypot(p[0] - (a[0] + t * dx), p[1] - (a[1] + t * dy));
+}
+
+export function hitTest(page, p, tol) {
+  for (let i = page.objects.length - 1; i >= 0; i--) {
+    const o = page.objects[i];
+    if (o.type === 'arrow' || o.type === 'line') {
+      if (distToSegment(p, o.a, o.b) <= Math.max(tol, o.stroke.width)) return o;
+      continue;
+    }
+    if (o.type === 'step') { if (Math.hypot(p[0] - o.x, p[1] - o.y) <= o.r + tol) return o; continue; }
+    const b = bbox(o);
+    if (p[0] >= b.x - tol && p[0] <= b.x + b.w + tol && p[1] >= b.y - tol && p[1] <= b.y + b.h + tol) return o;
+  }
+  return null;
+}
+
+// --- histórico -----------------------------------------------------------------------------------
+export class History {
+  constructor(limit = 200) { this.undoStack = []; this.redoStack = []; this.limit = limit; }
+  snapshot(page) {
+    this.undoStack.push(JSON.stringify(page));
+    if (this.undoStack.length > this.limit) this.undoStack.shift();
+    this.redoStack = [];
+  }
+  undo(page) {
+    if (!this.undoStack.length) return null;
+    this.redoStack.push(JSON.stringify(page));
+    return JSON.parse(this.undoStack.pop());
+  }
+  redo(page) {
+    if (!this.redoStack.length) return null;
+    this.undoStack.push(JSON.stringify(page));
+    return JSON.parse(this.redoStack.pop());
+  }
+  clear() { this.undoStack = []; this.redoStack = []; }
+}
+
+// --- estilos rápidos (ST-01) -----------------------------------------------------------------------
+export const PALETTE = ['#E5484DFF', '#F76B15FF', '#FFC53DFF', '#30A46CFF', '#0090FFFF', '#8E4EC6FF', '#1C2024FF', '#FFFFFFFF'];
+
+export function defaultsFor(tool, color, width) {
+  const stroke = { color, width, dash: 'solid' };
+  switch (tool) {
+    case 'arrow': return { type: 'arrow', stroke, heads: { start: 'none', end: 'arrow' }, shadow: true, opacity: 1 };
+    case 'line': return { type: 'line', stroke, heads: { start: 'none', end: 'none' }, shadow: false, opacity: 1 };
+    case 'rect': return { type: 'rect', stroke, fill: null, radius: 0, shadow: true, opacity: 1 };
+    case 'ellipse': return { type: 'ellipse', stroke, fill: null, radius: 0, shadow: true, opacity: 1 };
+    case 'highlight': return { type: 'highlight', color: '#FFE629FF', opacity: 0.5 };
+    case 'blur': return { type: 'blur', mode: 'pixelate', strength: 12, color: '#1C2024FF' };
+    case 'text': return { type: 'text', text: '', w: 0, font: { family: 'system-ui', size: Math.max(18, width * 4), bold: true, italic: false }, color, background: null, outline: true, align: 'left', opacity: 1 };
+    case 'step': return { type: 'step', r: Math.max(16, width * 2.4), seq: 'numeric', color, textColor: '#FFFFFFFF', shadow: true };
+    default: return {};
+  }
+}

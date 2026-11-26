@@ -2,7 +2,7 @@
 
 Este repositório guarda a **Fase 1 (análise)** de um projeto para construir uma aplicação própria de
 captura de ecrã, anotação e partilha, com funcionalidades semelhantes às de uma ferramenta comercial
-instalada no PC (versão 27.0.1.13273, Windows x64). Ainda não há código da aplicação nova.
+instalada no PC (versão 27.0.1.13273, Windows x64), e o código da app nova — **Recorte** — em [`app/`](app/) (MVP, Windows + macOS).
 
 | Documento | Conteúdo |
 |---|---|
@@ -10,7 +10,8 @@ instalada no PC (versão 27.0.1.13273, Windows x64). Ainda não há código da a
 | [docs/02-formatos-de-ficheiro.md](docs/02-formatos-de-ficheiro.md) | Formatos que a app original lê e grava |
 | [docs/03-especificacao-funcional.md](docs/03-especificacao-funcional.md) | Especificação funcional da app nova (nome de trabalho: **Recorte**), para **Windows e macOS** |
 | [docs/04-observacao-runtime.md](docs/04-observacao-runtime.md) | Observação em execução (autorizada): UX, ficheiros gravados, vídeo, efeitos, presets |
-| [docs/05-prototipo-tecnico.md](docs/05-prototipo-tecnico.md) | Fase 2, passo 0: protótipo Rust + Tauri 2 em [`prototype/`](prototype/), resultados e decisão |
+| [docs/05-prototipo-tecnico.md](docs/05-prototipo-tecnico.md) | Fase 2, passo 0: protótipo Rust + Tauri 2, resultados e decisão |
+| [docs/06-mvp.md](docs/06-mvp.md) | **MVP** em [`app/`](app/): cobertura dos requisitos, medições, verificação e próximos passos |
 | [docs/evidence-index.json](docs/evidence-index.json) | Índice das evidências REA (ID, operação, artefacto, SHA-256) |
 
 ## Metodologia

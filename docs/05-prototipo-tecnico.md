@@ -1,6 +1,6 @@
 # 05 — Protótipo técnico (Fase 2, passo 0)
 
-Código: [`prototype/`](../prototype/). Ramo: `feat/prototipo-tecnico`.
+Código original no ramo `feat/prototipo-tecnico` (pasta `prototype/`); evoluiu para [`app/`](../app/) no MVP (`docs/06-mvp.md`).
 Objetivo (`03` §12, passo 0): validar a pilha **Rust + Tauri 2** no caminho crítico da app, em
 **Windows e macOS**, antes de construir o MVP.
 
@@ -26,7 +26,7 @@ personalizado `frame://` (sem base64 no IPC). O recorte final é feito em Rust, 
 
 ## 2. Resultados medidos — Windows 11 (monitor 3840×2160, 125%)
 
-Autoteste `--selftest` (relatório em [`prototype/selftest-windows.json`](../prototype/selftest-windows.json)):
+Autoteste `--selftest` (relatório no ramo `feat/prototipo-tecnico`, `prototype/selftest-windows.json`):
 
 | Verificação | Resultado |
 |---|---|
@@ -66,11 +66,17 @@ Latências (ms, ciclos «a quente»; variam com o conteúdo do ecrã):
    recentes, as apps que usam captura «legada» recebem avisos periódicos de confirmação do sistema. Serve para o protótipo, mas **não para o produto**:
    o MVP precisa de um adaptador ScreenCaptureKit próprio (ver `03` §0).
 
-## 3. macOS (CI)
+## 3. Resultado no CI (GitHub Actions, execução 45883682105)
 
-> Secção preenchida com o resultado do GitHub Actions (job `macos-latest`, binário universal
-> arm64 + x86_64, pacotes `.app` e `.dmg`). O autoteste não corre no runner macOS (sem permissão de
-> Gravação do ecrã), por isso no macOS fica validada a **compilação e o empacotamento**, não o comportamento.
+| Job | Compilação | Pacotes | Autoteste |
+|---|---|---|---|
+| `windows-latest` | ✅ | ✅ instalador NSIS | ✅ HUD 0 % vs controlo 93 %; seleção visível 63–117 ms; editor 32–70 ms |
+| `macos-latest` (universal arm64 + x86_64) | ✅ (inclui `CGPreflightScreenCaptureAccess` e `set_simple_fullscreen`) | ✅ `.app` e `.dmg` (6,4 MiB) | não corre (sem permissão de Gravação do ecrã no runner) |
+
+Os dois jobs ficaram marcados como falhados **só** no passo de envio de artefactos: a quota de
+armazenamento de artefactos da conta GitHub está cheia. No MVP, o envio passou a acontecer apenas em
+execuções manuais, com retenção de 3 dias. No macOS fica assim validada a **compilação e o empacotamento**,
+não o comportamento.
 
 ## 4. Decisão recomendada
 

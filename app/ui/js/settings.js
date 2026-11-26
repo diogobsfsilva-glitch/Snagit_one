@@ -1,0 +1,116 @@
+// Diálogo de presets de captura (PRE-01/02) e definições gerais (biblioteca, privacidade).
+import { invoke, hotkeyLabel, isMac } from './api.js';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const MODES = { region: 'Região', window: 'Janela', fullscreen: 'Ecrã inteiro' };
+
+/** Converte um evento de teclado num atalho no formato do Tauri (ex.: "CommandOrControl+Shift+2"). */
+export function shortcutFromEvent(e) {
+  const parts = [];
+  if (isMac ? e.metaKey : e.ctrlKey) parts.push('CommandOrControl');
+  if (e.altKey) parts.push('Alt');
+  if (e.shiftKey) parts.push('Shift');
+  let key = e.code;
+  if (/^Key[A-Z]$/.test(key)) key = key.slice(3);
+  else if (/^Digit\d$/.test(key)) key = key.slice(5);
+  else if (!/^F\d{1,2}$|^(PrintScreen|Insert|Home|End|PageUp|PageDown)$/.test(key)) return null;
+  if (!parts.length && !/^F\d{1,2}$|^PrintScreen$/.test(key)) return null; // exige modificador, salvo F-teclas
+  return [...parts, key].join('+');
+}
+
+export function openSettings(dialog, { onSaved }) {
+  let presets = [], settings = null, info = null;
+
+  async function load() {
+    [presets, settings, info] = await Promise.all([invoke('presets_get'), invoke('settings_get'), invoke('app_info')]);
+    render();
+    dialog.showModal();
+  }
+
+  function render() {
+    dialog.innerHTML = `<form method="dialog" class="settings">
+      <header><h2>Definições</h2><button value="cancel" class="icon" aria-label="Fechar">✕</button></header>
+      <div class="tabs"><button type="button" data-tab="presets" class="on">Presets de captura</button><button type="button" data-tab="geral">Geral e privacidade</button></div>
+      <section data-pane="presets">
+        <table class="presets"><thead><tr><th>Nome</th><th>Seleção</th><th>Atraso</th><th>Cursor</th><th>Copiar</th><th>Abrir no Estúdio</th><th>Atalho</th><th></th></tr></thead>
+        <tbody>${presets.map((p, i) => `<tr data-i="${i}">
+          <td><input data-f="name" value="${esc(p.name)}" required maxlength="40"></td>
+          <td><select data-f="mode">${Object.entries(MODES).map(([k, v]) => `<option value="${k}" ${p.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
+          <td><input data-f="delaySec" type="number" min="0" max="60" value="${p.delaySec}" style="width:4.5em"> s</td>
+          <td><input data-f="captureCursor" type="checkbox" ${p.captureCursor ? 'checked' : ''}></td>
+          <td><input data-f="copyToClipboard" type="checkbox" ${p.copyToClipboard ? 'checked' : ''}></td>
+          <td><input data-f="openInStudio" type="checkbox" ${p.openInStudio ? 'checked' : ''}></td>
+          <td><input data-f="hotkey" class="hotkey" readonly placeholder="clique e prima…" value="${esc(hotkeyLabel(p.hotkey))}" data-raw="${esc(p.hotkey || '')}">
+              <button type="button" data-clear="${i}" class="icon" title="Sem atalho">⌫</button></td>
+          <td><button type="button" data-del="${i}" class="icon" title="Apagar preset">🗑</button></td></tr>`).join('')}</tbody></table>
+        <button type="button" data-add>+ Novo preset</button>
+        <p class="hint">Atalhos com ${isMac ? '⌘' : 'Ctrl'}/Alt/Shift + letra, número ou F-tecla. Estado atual: ${info.hotkeys.map(([n, ok]) => `${esc(hotkeyLabel(n))} ${ok ? '✓' : '<b class="err">ocupado</b>'}`).join(' · ') || '—'}</p>
+      </section>
+      <section data-pane="geral" hidden>
+        <label>Pasta da biblioteca</label>
+        <div class="row"><input data-s="libraryDir" value="${esc(settings.libraryDir)}" readonly><button type="button" data-pick>Escolher…</button></div>
+        <label>Máximo de recentes na faixa inferior</label><input data-s="trayMaxItems" type="number" min="5" max="100" value="${settings.trayMaxItems}">
+        <label class="check"><input data-s="showCaptureBar" type="checkbox" ${settings.showCaptureBar ? 'checked' : ''}> Mostrar a barra de captura</label>
+        <h3>Metadados guardados com cada captura</h3>
+        <label class="check"><input data-m="app" type="checkbox" ${settings.captureMetadata.app ? 'checked' : ''}> Nome da aplicação</label>
+        <label class="check"><input data-m="windowTitle" type="checkbox" ${settings.captureMetadata.windowTitle ? 'checked' : ''}> Título da janela <small>(pode conter dados pessoais)</small></label>
+        <p class="hint">Recorte ${esc(info.version)} · ${esc(info.platform)} · sem telemetria · configuração em ${esc(info.configDir)}</p>
+      </section>
+      <p class="err" data-err></p>
+      <footer><button value="cancel">Cancelar</button><button type="button" class="primary" data-save>Guardar</button></footer>
+    </form>`;
+  }
+
+  dialog.addEventListener('click', async (e) => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.tab) {
+      dialog.querySelectorAll('[data-tab]').forEach((x) => x.classList.toggle('on', x === b));
+      dialog.querySelectorAll('[data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== b.dataset.tab; });
+    }
+    if (b.dataset.add !== undefined) { collect(); presets.push({ id: 'p' + Date.now().toString(36), name: 'Novo preset', mode: 'region', delaySec: 0, captureCursor: true, copyToClipboard: false, openInStudio: true, hotkey: null, effects: [] }); render(); dialog.querySelector('[data-tab="presets"]').click(); }
+    if (b.dataset.del !== undefined) { collect(); presets.splice(+b.dataset.del, 1); render(); }
+    if (b.dataset.clear !== undefined) { const i = dialog.querySelector(`tr[data-i="${b.dataset.clear}"] .hotkey`); i.value = ''; i.dataset.raw = ''; }
+    if (b.dataset.pick !== undefined) { const p = await invoke('pick_folder'); if (p) dialog.querySelector('[data-s="libraryDir"]').value = p; }
+    if (b.dataset.save !== undefined) {
+      collect();
+      const err = dialog.querySelector('[data-err]');
+      try {
+        const report = await invoke('presets_set', { presets });
+        await invoke('settings_set', { settings });
+        const busy = report.filter(([, ok]) => !ok).map(([n]) => n);
+        if (busy.length) { err.textContent = 'Guardado, mas estes atalhos estão ocupados por outra app: ' + busy.join(', '); return; }
+        dialog.close(); onSaved?.();
+      } catch (x) { err.textContent = String(x); }
+    }
+  });
+  dialog.addEventListener('keydown', (e) => {
+    const i = e.target.closest?.('.hotkey'); if (!i) return;
+    if (e.key === 'Tab') return;
+    e.preventDefault();
+    const k = shortcutFromEvent(e);
+    if (k) { i.dataset.raw = k; i.value = hotkeyLabel(k); }
+  });
+
+  function collect() {
+    dialog.querySelectorAll('tr[data-i]').forEach((tr) => {
+      const p = presets[+tr.dataset.i];
+      tr.querySelectorAll('[data-f]').forEach((el) => {
+        const f = el.dataset.f;
+        if (f === 'hotkey') p.hotkey = el.dataset.raw || null;
+        else if (el.type === 'checkbox') p[f] = el.checked;
+        else if (el.type === 'number') p[f] = Math.max(0, Math.min(60, Number(el.value) || 0));
+        else p[f] = el.value.trim();
+      });
+    });
+    const s = (k) => dialog.querySelector(`[data-s="${k}"]`);
+    if (s('libraryDir')) {
+      settings.libraryDir = s('libraryDir').value;
+      settings.trayMaxItems = Math.max(5, Math.min(100, Number(s('trayMaxItems').value) || 25));
+      settings.showCaptureBar = s('showCaptureBar').checked;
+      settings.captureMetadata.app = dialog.querySelector('[data-m="app"]').checked;
+      settings.captureMetadata.windowTitle = dialog.querySelector('[data-m="windowTitle"]').checked;
+    }
+  }
+
+  return { open: load };
+}

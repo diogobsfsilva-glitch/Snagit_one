@@ -25,6 +25,9 @@ pub struct WinRect {
     pub w: i32,
     pub h: i32,
     pub app: String,
+    /// Título da janela (só usado se o utilizador o permitir nas definições).
+    #[serde(skip)]
+    pub title: String,
 }
 
 /// Resultado de uma captura «congelada» de um monitor, antes da seleção.
@@ -38,8 +41,15 @@ pub struct Frozen {
     pub mon_h: u32,
     /// Píxeis da imagem por unidade do monitor (1.0 no Windows; 2.0 num ecrã Retina).
     pub scale: f64,
+    /// Tempos parciais (diagnóstico): captura do monitor e enumeração das janelas.
     pub capture_ms: f64,
     pub windows_ms: f64,
+}
+
+impl Frozen {
+    pub fn timings(&self) -> (f64, f64) {
+        (self.capture_ms, self.windows_ms)
+    }
 }
 
 /// Fator que converte unidades do `xcap` em píxeis físicos do ecrã (para comparar com o cursor do Tauri).
@@ -123,7 +133,14 @@ fn list_windows(mon_x: i32, mon_y: i32, scale: f64, img_w: i32, img_h: i32) -> V
         if x1 - x0 < 8 || y1 - y0 < 8 {
             continue;
         }
-        out.push(WinRect { x: x0, y: y0, w: x1 - x0, h: y1 - y0, app: w.app_name().unwrap_or_default() });
+        out.push(WinRect {
+            x: x0,
+            y: y0,
+            w: x1 - x0,
+            h: y1 - y0,
+            app: w.app_name().unwrap_or_default(),
+            title: w.title().unwrap_or_default(),
+        });
     }
     out
 }
@@ -167,6 +184,21 @@ pub fn magenta_fraction(frame: &Frame, x: i32, y: i32, w: i32, h: i32) -> f64 {
         yy += step;
     }
     if total == 0 { 0.0 } else { hits as f64 / total as f64 }
+}
+
+/// PNG de compressão rápida (filtro Sub) para levar a imagem às páginas: as capturas de ecrã
+/// comprimem muito, por isso transfere ~6× menos dados do que o RGBA em bruto (docs/05).
+pub fn fast_png(frame: &Frame) -> Result<Vec<u8>, String> {
+    use image::ImageEncoder;
+    let mut out = Vec::with_capacity(frame.rgba.len() / 6);
+    image::codecs::png::PngEncoder::new_with_quality(
+        &mut out,
+        image::codecs::png::CompressionType::Fast,
+        image::codecs::png::FilterType::Sub,
+    )
+    .write_image(&frame.rgba, frame.width, frame.height, image::ExtendedColorType::Rgba8)
+    .map_err(|e| e.to_string())?;
+    Ok(out)
 }
 
 pub fn ms(t: Instant) -> f64 {

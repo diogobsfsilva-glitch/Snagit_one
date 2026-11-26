@@ -1,0 +1,87 @@
+{
+  "arch": "x86_64",
+  "hotkeys": [
+    [
+      "Região: CommandOrControl+Shift+2",
+      true
+    ],
+    [
+      "Janela: CommandOrControl+Shift+1",
+      true
+    ],
+    [
+      "Ecrã inteiro: CommandOrControl+Shift+9",
+      true
+    ],
+    [
+      "Região → área de transferência: CommandOrControl+Shift+8",
+      true
+    ]
+  ],
+  "hud_exclusion": {
+    "control_magenta_fraction": 0.9983579638752053,
+    "hud_magenta_fraction": 0.0,
+    "pass": true
+  },
+  "library": {
+    "indexed": 3,
+    "rcx_files": 3,
+    "reopened_ok": true
+  },
+  "pass": true,
+  "platform": "windows",
+  "runs": [
+    {
+      "captureMs": 71.1,
+      "cursorCaptured": true,
+      "documentMs": 15.6,
+      "image": [
+        1920,
+        1200
+      ],
+      "monitorMs": 40.6,
+      "overlayFetchMs": 22.8,
+      "overlayVisibleMs": 135.0,
+      "studioVisibleMs": 110.0,
+      "windowsFound": 4,
+      "windowsMs": 3.6
+    },
+    {
+      "captureMs": 44.8,
+      "cursorCaptured": true,
+      "documentMs": 25.8,
+      "image": [
+        1920,
+        1200
+      ],
+      "monitorMs": 41.0,
+      "overlayFetchMs": 25.9,
+      "overlayVisibleMs": 93.2,
+      "studioVisibleMs": 32.8,
+      "windowsFound": 3,
+      "windowsMs": 2.3
+    },
+    {
+      "captureMs": 62.9,
+      "cursorCaptured": true,
+      "documentMs": 24.5,
+      "image": [
+        1920,
+        1200
+      ],
+      "monitorMs": 59.0,
+      "overlayFetchMs": 24.5,
+      "overlayVisibleMs": 108.5,
+      "studioVisibleMs": 32.9,
+      "windowsFound": 3,
+      "windowsMs": 2.5
+    }
+  ],
+  "screen_permission": true,
+  "version": "0.2.0",
+  "warm_avg": {
+    "capture_ms": 53.9,
+    "overlay_visible_ms": 100.9,
+    "studio_visible_ms": 32.8
+  }
+}

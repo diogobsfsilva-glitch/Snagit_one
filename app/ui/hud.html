@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <title>Recorte - captura</title>
+  <style>
+    :root { --bg: #14201e; --fg: #e8f2f0; --accent: #14b8a6; --muted: #8aa39f; }
+    * { box-sizing: border-box; margin: 0; }
+    html, body { height: 100%; background: var(--bg); color: var(--fg); overflow: hidden; user-select: none;
+      font: 13px/1.3 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    body.test { background: #ff00ff; } body.test * { visibility: hidden; }  /* autoteste: cor fácil de detetar */
+    .bar { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 8px; }
+    .grip { width: 12px; height: 36px; cursor: grab; border-radius: 4px; flex: none;
+      background: repeating-linear-gradient(0deg, #2b3d3a 0 2px, transparent 2px 5px); }
+    button { background: #22312e; color: var(--fg); border: 1px solid #2f4440; border-radius: 8px; padding: 7px 10px; font: inherit; cursor: pointer; white-space: nowrap; }
+    button:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #04120f; font-weight: 600; }
+    kbd { font: 11px ui-monospace, monospace; opacity: .7; margin-left: 4px; }
+    #presets { display: flex; gap: 6px; overflow: hidden; }
+    .status { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+    .status b { color: var(--fg); }
+    .err { color: #ff8a80; }
+    #count { position: fixed; inset: 0; display: none; place-items: center; background: var(--bg); font: 700 28px system-ui; color: var(--accent); }
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <div class="grip" data-tauri-drag-region title="Arrastar"></div>
+    <div id="presets"></div>
+    <button id="studio" title="Abrir o Estúdio">Estúdio</button>
+    <div class="status" id="status">pronto</div>
+    <button id="hide" title="Esconder (volta pelo menu da bandeja)" aria-label="Esconder">✕</button>
+  </div>
+  <div id="count"></div>
+  <script>
+    const T = window.__TAURI__, invoke = T.core.invoke, listen = T.event.listen;
+    const status = document.getElementById('status');
+    const isMac = navigator.platform.toLowerCase().includes('mac');
+    const label = (k) => !k ? '' : k.replace(/CommandOrControl|CmdOrCtrl/g, isMac ? '⌘' : 'Ctrl').replace(/Shift/g, isMac ? '⇧' : 'Shift').replace(/\+/g, isMac ? '' : '+');
+    const isControl = new URLSearchParams(location.search).has('control');
+
+    async function loadPresets() {
+      const presets = await invoke('presets_get');
+      document.getElementById('presets').innerHTML = presets.slice(0, 4).map((p, i) =>
+        `<button class="${i === 0 ? 'primary' : ''}" data-id="${p.id}" title="${p.name}">${p.name}${p.hotkey ? `<kbd>${label(p.hotkey)}</kbd>` : ''}</button>`).join('');
+    }
+    document.getElementById('presets').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-id]'); if (b) invoke('start_capture', { presetId: b.dataset.id });
+    });
+    document.getElementById('studio').addEventListener('click', async () => {
+      const w = await T.webviewWindow.WebviewWindow.getByLabel('studio'); if (w) { await w.show(); await w.setFocus(); }
+    });
+    document.getElementById('hide').addEventListener('click', () => T.window.getCurrentWindow().hide());
+
+    invoke('app_info').then((info) => {
+      if (info.selftest || isControl) document.body.classList.add('test');
+      if (!info.screenPermission) status.innerHTML = '<span class="err">Sem permissão de Gravação do ecrã</span>';
+      const busy = info.hotkeys.filter(([, ok]) => !ok).map(([n]) => n);
+      if (busy.length) status.innerHTML = `<span class="err" title="${busy.join(', ')}">Atalho ocupado</span>`;
+    });
+    if (!isControl) loadPresets();
+    listen('presets:changed', loadPresets);
+    listen('capture:countdown', ({ payload: n }) => {
+      const c = document.getElementById('count');
+      c.style.display = n > 0 ? 'grid' : 'none'; c.textContent = n;
+    });
+    listen('capture:timings', ({ payload: t }) => {
+      status.innerHTML = `seleção <b>${t.overlayVisibleMs} ms</b> · Estúdio <b>${t.studioVisibleMs} ms</b>`;
+    });
+    listen('capture:done', ({ payload }) => { status.innerHTML = payload.copied ? '<b>Copiado</b> para a área de transferência' : 'Guardado na biblioteca'; });
+    listen('capture:error', ({ payload }) => { status.innerHTML = `<span class="err">${payload}</span>`; });
+  </script>
+</body>
+</html>

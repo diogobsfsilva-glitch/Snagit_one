@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Recorte Prototipo",
-  "version": "0.1.0",
-  "identifier": "pt.recorte.prototipo",
+  "productName": "Recorte",
+  "version": "0.2.0",
+  "identifier": "pt.recorte.app",
   "build": {
     "frontendDist": "../ui"
   },
@@ -14,9 +14,9 @@
     "windows": [
       {
         "label": "hud",
-        "title": "Recorte - barra de captura",
+        "title": "Recorte - captura",
         "url": "hud.html",
-        "width": 600,
+        "width": 720,
         "height": 64,
         "decorations": false,
         "resizable": false,
@@ -41,13 +41,13 @@
         "focus": false
       },
       {
-        "label": "editor",
-        "title": "Recorte - editor (protótipo)",
-        "url": "editor.html",
-        "width": 1200,
-        "height": 800,
-        "minWidth": 640,
-        "minHeight": 400,
+        "label": "studio",
+        "title": "Recorte",
+        "url": "studio.html",
+        "width": 1360,
+        "height": 860,
+        "minWidth": 900,
+        "minHeight": 560,
         "center": true,
         "visible": false
       }
@@ -55,9 +55,14 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "app", "dmg"],
+    "targets": [
+      "nsis",
+      "msi",
+      "app",
+      "dmg"
+    ],
     "category": "Productivity",
-    "shortDescription": "Protótipo técnico de captura e anotação de ecrã",
+    "shortDescription": "Captura, anotação e partilha de ecrã",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",

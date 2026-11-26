@@ -1,0 +1,195 @@
+//! Presets de captura (PRE-01/02) e definições da app, guardados em JSON na pasta de configuração.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    Region,
+    Window,
+    Fullscreen,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Preset {
+    pub id: String,
+    pub name: String,
+    pub mode: Mode,
+    /// Segundos de atraso antes de congelar o ecrã (0 = imediato).
+    #[serde(default)]
+    pub delay_sec: u32,
+    #[serde(default = "yes")]
+    pub capture_cursor: bool,
+    #[serde(default)]
+    pub copy_to_clipboard: bool,
+    #[serde(default = "yes")]
+    pub open_in_studio: bool,
+    /// Atalho global no formato do Tauri (ex.: "CommandOrControl+Shift+2"); `None` = sem atalho.
+    #[serde(default)]
+    pub hotkey: Option<String>,
+    /// Efeitos aplicados ao documento criado (mesmo esquema que `page.effects`).
+    #[serde(default)]
+    pub effects: Vec<serde_json::Value>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CaptureMetadata {
+    pub app: bool,
+    pub window_title: bool,
+    pub url: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Settings {
+    pub library_dir: PathBuf,
+    /// Privacidade por omissão (NF-03): só o nome da app; título e URL desligados.
+    pub capture_metadata: CaptureMetadata,
+    pub tray_max_items: u32,
+    #[serde(default = "yes")]
+    pub show_capture_bar: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Settings {
+            library_dir: dirs::document_dir().unwrap_or_else(std::env::temp_dir).join("Recorte"),
+            capture_metadata: CaptureMetadata { app: true, window_title: false, url: false },
+            tray_max_items: 25,
+            show_capture_bar: true,
+        }
+    }
+}
+
+pub fn default_presets() -> Vec<Preset> {
+    let p = |id: &str, name: &str, mode, hotkey: Option<&str>, copy, open| Preset {
+        id: id.into(),
+        name: name.into(),
+        mode,
+        delay_sec: 0,
+        capture_cursor: true,
+        copy_to_clipboard: copy,
+        open_in_studio: open,
+        hotkey: hotkey.map(String::from),
+        effects: vec![],
+    };
+    vec![
+        p("regiao", "Região", Mode::Region, Some("CommandOrControl+Shift+2"), false, true),
+        p("janela", "Janela", Mode::Window, Some("CommandOrControl+Shift+1"), false, true),
+        p("ecra", "Ecrã inteiro", Mode::Fullscreen, Some("CommandOrControl+Shift+9"), false, true),
+        p("rapida", "Região → área de transferência", Mode::Region, Some("CommandOrControl+Shift+8"), true, false),
+    ]
+}
+
+pub struct Store {
+    dir: PathBuf,
+}
+
+impl Store {
+    pub fn new(dir: PathBuf) -> Self {
+        Store { dir }
+    }
+
+    fn read<T: for<'de> Deserialize<'de>>(&self, name: &str) -> Option<T> {
+        let bytes = std::fs::read(self.dir.join(name)).ok()?;
+        serde_json::from_slice(&bytes).ok()
+    }
+
+    fn write<T: Serialize>(&self, name: &str, v: &T) -> Result<(), String> {
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        let tmp = self.dir.join(format!(".{name}.tmp"));
+        std::fs::write(&tmp, serde_json::to_vec_pretty(v).unwrap()).map_err(|e| e.to_string())?;
+        std::fs::rename(&tmp, self.dir.join(name)).map_err(|e| e.to_string())
+    }
+
+    pub fn settings(&self) -> Settings {
+        self.read("settings.json").unwrap_or_default()
+    }
+
+    pub fn save_settings(&self, s: &Settings) -> Result<(), String> {
+        if s.library_dir.as_os_str().is_empty() {
+            return Err("pasta da biblioteca vazia".into());
+        }
+        self.write("settings.json", s)
+    }
+
+    pub fn presets(&self) -> Vec<Preset> {
+        self.read::<Vec<Preset>>("presets.json").filter(|v| !v.is_empty()).unwrap_or_else(default_presets)
+    }
+
+    pub fn save_presets(&self, presets: &[Preset]) -> Result<(), String> {
+        validate(presets)?;
+        self.write("presets.json", &presets)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.dir
+    }
+}
+
+pub fn validate(presets: &[Preset]) -> Result<(), String> {
+    if presets.is_empty() {
+        return Err("tem de existir pelo menos um preset".into());
+    }
+    let mut ids = std::collections::HashSet::new();
+    let mut keys = std::collections::HashSet::new();
+    for p in presets {
+        if p.name.trim().is_empty() {
+            return Err("preset sem nome".into());
+        }
+        if !ids.insert(p.id.clone()) {
+            return Err(format!("id repetido: {}", p.id));
+        }
+        if p.delay_sec > 60 {
+            return Err(format!("{}: atraso máximo de 60 s", p.name));
+        }
+        if let Some(k) = &p.hotkey {
+            k.parse::<tauri_plugin_global_shortcut::Shortcut>()
+                .map_err(|_| format!("{}: atalho inválido «{k}»", p.name))?;
+            if !keys.insert(k.to_lowercase()) {
+                return Err(format!("atalho repetido: {k}"));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_are_valid_and_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().to_path_buf());
+        assert_eq!(store.presets(), default_presets());
+        validate(&default_presets()).unwrap();
+        let mut p = default_presets();
+        p[0].delay_sec = 3;
+        store.save_presets(&p).unwrap();
+        assert_eq!(store.presets()[0].delay_sec, 3);
+        let s = Settings::default();
+        assert!(!s.capture_metadata.window_title && !s.capture_metadata.url);
+        store.save_settings(&s).unwrap();
+        assert_eq!(store.settings(), s);
+    }
+
+    #[test]
+    fn validation_catches_errors() {
+        let mut p = default_presets();
+        p[1].hotkey = p[0].hotkey.clone();
+        assert!(validate(&p).unwrap_err().contains("repetido"));
+        let mut p = default_presets();
+        p[0].hotkey = Some("Banana+Q".into());
+        assert!(validate(&p).is_err());
+        assert!(validate(&[]).is_err());
+    }
+}

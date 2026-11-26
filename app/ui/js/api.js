@@ -1,0 +1,38 @@
+// Ponte para o núcleo Rust (comandos Tauri, eventos e protocolo frame://).
+const T = window.__TAURI__;
+export const invoke = T.core.invoke;
+
+// Erros não tratados vão para o stderr do núcleo (diagnóstico em desenvolvimento e no autoteste).
+const report = (m) => invoke('log_js', { message: String(m) }).catch(() => {});
+window.addEventListener('error', (e) => report(`${e.message} @ ${e.filename}:${e.lineno}`));
+window.addEventListener('unhandledrejection', (e) => report('promessa rejeitada: ' + (e.reason?.stack || e.reason)));
+export const listen = T.event.listen;
+export const currentWindow = () => T.window.getCurrentWindow();
+
+/** URL de um recurso servido pelo protocolo `frame://` (funciona em Windows e macOS). */
+export const frameUrl = (path, bust = '') => T.core.convertFileSrc(path, 'frame') + (bust ? `?v=${bust}` : '');
+
+/** Carrega um recurso do documento aberto (`assets/<sha>.png`) como ImageBitmap, com cache. */
+const assetCache = new Map();
+export async function loadAsset(name) {
+  if (assetCache.has(name)) return assetCache.get(name);
+  const p = (async () => {
+    const res = await fetch(frameUrl('asset/' + name.replace(/^assets\//, '')));
+    if (!res.ok) throw new Error('recurso em falta: ' + name);
+    return createImageBitmap(await res.blob());
+  })();
+  assetCache.set(name, p);
+  p.catch(() => assetCache.delete(name));
+  return p;
+}
+export function forgetAssets() { assetCache.clear(); }
+
+/** Envia bytes binários a um comando (corpo raw do IPC), com cabeçalhos opcionais. */
+export const invokeRaw = (cmd, bytes, headers = {}) => invoke(cmd, bytes, { headers });
+
+export const isMac = navigator.platform.toLowerCase().includes('mac') || navigator.userAgent.includes('Mac OS');
+export const modKey = (e) => (isMac ? e.metaKey : e.ctrlKey);
+export const hotkeyLabel = (k) => !k ? '' : k
+  .replace(/CommandOrControl|CmdOrCtrl/g, isMac ? '⌘' : 'Ctrl')
+  .replace(/Shift/g, isMac ? '⇧' : 'Shift').replace(/Alt/g, isMac ? '⌥' : 'Alt')
+  .replace(/\+/g, isMac ? '' : '+');

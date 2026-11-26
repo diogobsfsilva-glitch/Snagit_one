@@ -45,29 +45,21 @@
 
     listen('overlay:frame', async ({ payload }) => {
       info = payload; drag = null; sel = null;
-      // Transporte da imagem: `png` (comprimido, por omissão) ou `raw` (RGBA em bruto) — ver docs/05.
-      const transport = localStorage.getItem('transport') || 'png';
+      // A imagem chega em PNG rápido (≈6× menos dados do que RGBA em bruto — docs/05).
       const t0 = performance.now();
       base.width = top_.width = info.width;
       base.height = top_.height = info.height;
-      let t1;
-      if (transport === 'raw') {
-        const buf = await (await fetch(convertFileSrc('frozen', 'frame') + '?seq=' + payload.seq)).arrayBuffer();
-        t1 = performance.now();
-        bctx.putImageData(new ImageData(new Uint8ClampedArray(buf), info.width, info.height), 0, 0);
-      } else {
-        const blob = await (await fetch(convertFileSrc('frozen.png', 'frame') + '?seq=' + payload.seq)).blob();
-        const bmp = await createImageBitmap(blob);
-        t1 = performance.now();
-        bctx.drawImage(bmp, 0, 0);
-        bmp.close();
-      }
+      const blob = await (await fetch(convertFileSrc('frozen.png', 'frame') + '?seq=' + payload.seq)).blob();
+      const bmp = await createImageBitmap(blob);
+      const t1 = performance.now();
+      bctx.drawImage(bmp, 0, 0);
+      bmp.close();
       help.innerHTML = info.mode === 'window'
         ? 'Clique numa <b>janela</b> · <b>Esc</b> cancela · <b>F</b> ecrã inteiro'
         : 'Arraste para selecionar · clique = janela · <b>Enter</b> confirma · <b>setas</b> 1 px · <b>M</b> lupa · <b>F</b> ecrã · <b>Esc</b>';
       mouse = { x: info.width / 2, y: info.height / 2, inside: false };
       render();
-      await invoke('overlay_ready', { fetchMs: t1 - t0, drawMs: performance.now() - t1 });
+      await invoke('overlay_ready', { fetchMs: t1 - t0 });
       if (info.selftest) {          // autoteste: seleção automática de uma região central
         setTimeout(() => confirm({ x: Math.round(info.width * .3), y: Math.round(info.height * .3),
           w: Math.round(info.width * .4), h: Math.round(info.height * .4) }), 250);

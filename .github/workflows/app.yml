@@ -1,10 +1,10 @@
-name: Protótipo (Windows + macOS)
+name: App (Windows + macOS)
 
 on:
   push:
     branches: [main, "feat/**"]
     paths:
-      - "prototype/**"
+      - "app/**"
       - ".github/workflows/prototype.yml"
   workflow_dispatch:
 
@@ -20,7 +20,7 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            bundles: nsis
+            bundles: nsis,msi
             extra_targets: ""
           - os: macos-latest
             target: universal-apple-darwin
@@ -29,7 +29,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     defaults:
       run:
-        working-directory: prototype
+        working-directory: app
     steps:
       - uses: actions/checkout@v7
 
@@ -37,7 +37,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: prototype/package-lock.json
+          cache-dependency-path: app/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -45,13 +45,17 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: prototype/src-tauri
+          workspaces: app/src-tauri
 
       - name: Dependências npm (CLI do Tauri)
         run: npm ci
 
       - name: Testes unitários (Rust)
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
+      - name: Verificar sintaxe dos módulos da interface
+        shell: bash
+        run: for f in ui/js/*.js harness/*.js; do node --check "$f"; done
 
       - name: Compilar e empacotar
         run: npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --ci
@@ -63,18 +67,22 @@ jobs:
         continue-on-error: true
         shell: pwsh
         run: |
-          $exe = "src-tauri/target/${{ matrix.target }}/release/recorte-prototipo.exe"
+          $exe = "src-tauri/target/${{ matrix.target }}/release/recorte.exe"
           $p = Start-Process -FilePath $exe -ArgumentList '--selftest' -PassThru
           if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; throw 'autoteste excedeu o tempo' }
           Get-Content "$env:TEMP/recorte-selftest.json" -Raw
           Copy-Item "$env:TEMP/recorte-selftest.json" selftest-ci-windows.json
           if ($p.ExitCode -ne 0) { throw "autoteste falhou ($($p.ExitCode))" }
 
+      # Artefactos só em execuções manuais (a quota de armazenamento da conta é limitada).
       - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch'
         with:
-          name: recorte-prototipo-${{ runner.os }}
+          retention-days: 3
+          name: recorte-${{ runner.os }}
           if-no-files-found: warn
           path: |
-            prototype/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
-            prototype/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
-            prototype/selftest-ci-windows.json
+            app/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            app/src-tauri/target/${{ matrix.target }}/release/bundle/msi/*.msi
+            app/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            app/selftest-ci-windows.json

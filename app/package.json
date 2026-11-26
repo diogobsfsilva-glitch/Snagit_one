@@ -1,8 +1,8 @@
 {
-  "name": "recorte-prototipo",
+  "name": "recorte",
   "private": true,
-  "version": "0.1.0",
-  "description": "Protótipo técnico do Recorte (Tauri 2 + Rust)",
+  "version": "0.2.0",
+  "description": "Recorte — captura, anotação e partilha de ecrã",
   "scripts": {
     "tauri": "tauri",
     "dev": "tauri dev",

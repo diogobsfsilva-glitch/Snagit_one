@@ -1,0 +1,111 @@
+// Vista da biblioteca (LIB-01…05) e faixa de recentes (LIB-06).
+import { invoke, frameUrl } from './api.js';
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+function dayLabel(iso) {
+  const d = new Date(iso), today = new Date();
+  const day = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(today) - day(d)) / 86400000);
+  if (diff === 0) return 'Hoje';
+  if (diff === 1) return 'Ontem';
+  return d.toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long', year: d.getFullYear() !== today.getFullYear() ? 'numeric' : undefined });
+}
+const timeLabel = (iso) => new Date(iso).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+
+export function createLibrary(root, { onOpen, ask }) {
+  root.innerHTML = `
+    <aside class="lib-side">
+      <input type="search" class="lib-search" placeholder="Pesquisar (nome, app, etiqueta)…" aria-label="Pesquisar">
+      <h4>Mostrar</h4><ul class="lib-filter" data-k="all"></ul>
+      <h4>Aplicações</h4><ul class="lib-filter" data-k="app"></ul>
+      <h4>Etiquetas</h4><ul class="lib-filter" data-k="tag"></ul>
+    </aside>
+    <section class="lib-main"><div class="lib-grid" tabindex="0"></div></section>`;
+  const $ = (s) => root.querySelector(s);
+  const grid = $('.lib-grid'), search = $('.lib-search');
+  const q = { text: '', app: null, tag: null };
+  let items = [], selectedId = null, bust = Date.now();
+
+  async function refresh() {
+    bust = Date.now();
+    const [list, facets] = await Promise.all([
+      invoke('library_query', { query: { text: q.text, app: q.app, tag: q.tag, limit: 1000 } }),
+      invoke('library_facets'),
+    ]);
+    items = list;
+    renderFacets(facets);
+    renderGrid();
+  }
+
+  function renderFacets(f) {
+    const li = (k, v, label, n, on) => `<li><button data-k="${k}" data-v="${esc(v)}" class="${on ? 'on' : ''}">${esc(label)}<span>${n}</span></button></li>`;
+    root.querySelector('[data-k="all"]').innerHTML = li('all', '', 'Todas as capturas', f.total, !q.app && !q.tag);
+    root.querySelector('ul[data-k="app"]').innerHTML = f.apps.map(([a, n]) => li('app', a, a, n, q.app === a)).join('') || '<li class="muted">—</li>';
+    root.querySelector('ul[data-k="tag"]').innerHTML = f.tags.map(([t, n]) => li('tag', t, '#' + t, n, q.tag === t)).join('') || '<li class="muted">—</li>';
+  }
+
+  function renderGrid() {
+    if (!items.length) {
+      grid.innerHTML = `<p class="muted big">${q.text || q.app || q.tag ? 'Nada encontrado.' : 'A biblioteca está vazia. As capturas aparecem aqui automaticamente.'}</p>`;
+      return;
+    }
+    let html = '', lastDay = '';
+    for (const it of items) {
+      const day = dayLabel(it.createdAt);
+      if (day !== lastDay) { html += `${lastDay ? '</div>' : ''}<h3 class="day">${esc(day)}</h3><div class="cards">`; lastDay = day; }
+      html += `<figure class="card${it.id === selectedId ? ' on' : ''}" data-id="${it.id}" tabindex="-1" title="${esc(it.name)}">
+        <div class="thumb"><img loading="lazy" src="${frameUrl('thumb/' + it.id, bust)}" alt=""></div>
+        <figcaption><b>${esc(it.app || it.name)}</b><span>${timeLabel(it.createdAt)} · ${it.width}×${it.height}</span>
+        ${it.tags.length ? `<span class="tags">${it.tags.map((t) => '#' + esc(t)).join(' ')}</span>` : ''}</figcaption>
+        <button class="trash" data-trash="${it.id}" title="Mover para o lixo da biblioteca" aria-label="Mover para o lixo">✕</button>
+      </figure>`;
+    }
+    grid.innerHTML = html + '</div>';
+  }
+
+  let t = 0;
+  search.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { q.text = search.value; refresh(); }, 180); });
+  root.querySelector('.lib-side').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-k]'); if (!b) return;
+    const { k, v } = b.dataset;
+    if (k === 'all') { q.app = null; q.tag = null; }
+    if (k === 'app') { q.app = q.app === v ? null : v; q.tag = null; }
+    if (k === 'tag') { q.tag = q.tag === v ? null : v; q.app = null; }
+    refresh();
+  });
+  grid.addEventListener('click', async (e) => {
+    const trash = e.target.closest('[data-trash]');
+    if (trash) {
+      e.stopPropagation();
+      if (await ask('Mover esta captura para o lixo da biblioteca?', 'Fica na pasta oculta «.lixo» da biblioteca e pode ser recuperada.')) {
+        await invoke('library_trash', { id: trash.dataset.trash }); refresh();
+      }
+      return;
+    }
+    const card = e.target.closest('.card'); if (!card) return;
+    selectedId = card.dataset.id;
+    grid.querySelectorAll('.card').forEach((c) => c.classList.toggle('on', c === card));
+  });
+  grid.addEventListener('dblclick', (e) => { const c = e.target.closest('.card'); if (c) onOpen(c.dataset.id); });
+  grid.addEventListener('keydown', (e) => { if (e.key === 'Enter' && selectedId) onOpen(selectedId); });
+
+  return { refresh };
+}
+
+/** Faixa de recentes no fundo do editor. */
+export function createTray(root, { onOpen, max = 25 }) {
+  let bust = Date.now(), lastKey = '';
+  async function refresh(currentPath) {
+    const items = await invoke('library_query', { query: { limit: max } });
+    // Só reconstruir quando a lista ou o item atual mudam (evita piscar a cada autosave).
+    const key = currentPath + '|' + items.map((i) => i.id + ':' + i.modifiedAt).join(',');
+    if (key === lastKey) return;
+    lastKey = key;
+    bust = Date.now();
+    root.innerHTML = items.map((it) => `<button class="tray-item${it.path === currentPath ? ' on' : ''}" data-id="${it.id}" title="${esc(it.app || it.name)} · ${timeLabel(it.createdAt)}">
+      <img src="${frameUrl('thumb/' + it.id, bust)}" alt=""></button>`).join('') || '<span class="muted">As capturas recentes aparecem aqui.</span>';
+  }
+  root.addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) onOpen(b.dataset.id); });
+  return { refresh, setMax(n) { max = n; } };
+}
