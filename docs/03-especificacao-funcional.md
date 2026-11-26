@@ -85,6 +85,10 @@ carregado em segundo plano ou num único processo.
 | CAP-09 | **Área de transferência**: a captura pode ir só para a área de transferência; importar a imagem da área de transferência como captura. | MVP | §2 |
 | CAP-10 | **Restrições**: respeitar janelas protegidas por outras apps e avisar quando o conteúdo sai preto. | v1 | §2 |
 | CAP-10b | **As janelas de controlo da própria app (HUD, barras, pré-visualizações) nunca aparecem nas capturas nem nas gravações** (exclusão de captura em cada SO, ver §0). | MVP | RT09 |
+| CAP-04b | **Cursor como objeto editável**: o cursor capturado fica guardado à parte (imagem + *hotspot*) e pode ser removido, redimensionado ou movido no editor. | v1 | site |
+| CAP-12 | **Áreas múltiplas** numa só captura (várias regiões, compostas num documento). | v2 | site, RT02 |
+| CAP-13 | **Dimensões exatas**: tamanho fixo (px), proporções predefinidas e ajuste à janela. | v1 | site, RT07 |
+| CAP-14 | **Imagem da webcam** como captura. | v2 | site |
 | CAP-11 | Metadados automáticos: data, app e título da janela, URL se for um navegador (via UI Automation) **[decisão: opcional e com opção de desligar, por privacidade]**. | v1 | §12 |
 
 ### 2.1 Captura com deslocamento e panorâmica
@@ -112,6 +116,8 @@ carregado em segundo plano ou num único processo.
 | VID-07 | **Supressão de ruído** do microfone (modelo ONNX de código aberto com licença compatível) **[decisão: opcional]**. | v2 | §4 |
 | VID-08 | Editor de vídeo mínimo: cortar segmentos, juntar clips, extrair fotograma, exportar **GIF** otimizado (fps, escala e paleta). | v1 | §4 |
 | VID-09 | Vídeo a partir de imagens: percorrer uma sequência de capturas e gravar a narração por cima. | v2 | §4 |
+| VID-10 | **Fundo da webcam** desfocado ou virtual (segmentação de pessoa: Vision no macOS, modelo ONNX no Windows). | v2 | site |
+| VID-11 | **Gravação multipista**: ecrã, câmara, microfone e áudio do sistema em pistas independentes, para editar depois (incluindo suavizar ou reposicionar o cursor). | v3 | site, RT07 (`MultiTrackMode`) |
 
 ---
 
@@ -169,6 +175,7 @@ ordem Z, agrupar, alinhar/distribuir, copiar estilo.
 | RS-03 | **Cortar fora** (*cut out*): remover uma faixa horizontal/vertical e juntar as partes. | v1 | §6 |
 | RS-04 | **Mover inteligente**: um elemento selecionado passa a objeto móvel e o buraco é preenchido por *inpainting* (variante para UI: propagação de linhas/gradientes; variante para fotografia: preenchimento por exemplos). | v2 | §6 |
 | RS-05 | **Apagar com preenchimento** (*remove*) usando o mesmo motor de *inpainting*. | v2 | §6 |
+| RS-07 | **Remover fundo** da captura (separar o primeiro plano, com fundo transparente ou sólido). | v2 | site |
 | RS-06 | **Recorte automático** sugerido (remover margens uniformes) **[decisão: heurística simples em vez de modelo ML]**. | v1 | §6 |
 
 ### 5.4 Estilos
@@ -193,7 +200,8 @@ ordem Z, agrupar, alinhar/distribuir, copiar estilo.
 | FX-08 | Dobra de página | v2 |
 | FX-09 | Destaque + lupa (escurecer fora de uma zona) | v1 |
 | FX-10 | Marca de água (imagem, posição, tamanho, opacidade) | v1 |
-| FX-11 | Legenda (texto acima/abaixo, opcionalmente com data/hora) | v1 |
+| FX-11 | Legenda e **informações da captura** (SO, data/hora, app, URL) acima ou abaixo da imagem | v1 |
+| FX-13 | **Destaque** também como ferramenta de anotação: escurecer e/ou desfocar tudo fora de uma zona | v1 |
 | FX-12 | Aparar margens, escala e resolução (DPI) | v1 |
 
 Os efeitos podem ser predefinidos num preset de captura (aplicados ao capturar).
@@ -221,6 +229,7 @@ Os efeitos podem ser predefinidos num preset de captura (aplicados ao capturar).
 | OCR-02 | Deteção de **tabelas** com exportação CSV/TSV. | v2 | §10 |
 | OCR-03 | Guardar o texto reconhecido nos metadados do documento para pesquisa na biblioteca. | v1 | §10, §12 |
 | OCR-04 | Exportar **PDF pesquisável** (imagem + camada de texto invisível). | v2 | §10 |
+| OCR-05 | **Editar texto na imagem**: um bloco reconhecido pode ser apagado (com *inpainting*) ou substituído por texto novo com tipo, tamanho e cor aproximados. | v2 | site |
 
 ---
 
@@ -262,6 +271,9 @@ Os efeitos podem ser predefinidos num preset de captura (aplicados ao capturar).
 | OUT-07 | *Plugins* de nuvem (OneDrive, Google Drive, Dropbox, Slack, Teams, …) com OAuth 2.0 PKCE no navegador do sistema e tokens no Credential Manager (Windows) ou na Keychain (macOS). | v2 | §13 |
 | OUT-08 | **Histórico de partilhas** (o quê, para onde, quando, link). | v2 | §13 |
 | OUT-09 | **Impressora virtual** que «imprime» documentos para a biblioteca como imagem/PDF (Windows: controlador de impressão; macOS: entrada em PDF Services no diálogo de impressão). | v2 | §13 |
+| OUT-11 | **Processamento em lote**: aplicar os mesmos efeitos, redimensionamento e formato a várias capturas e exportá-las de uma vez. | v2 | site |
+| OUT-12 | Formato **HEIF/HEIC** na exportação (nativo no macOS; via codec no Windows). | v2 | site |
+| SHR-01 | **Partilha por link** (com comentários e coleções) — exige um serviço *cloud* próprio; fora do âmbito da app local, a decidir como produto separado ou via integração (por exemplo, link de OneDrive, Google Drive ou Dropbox). | v3 | site |
 | OUT-10 | **Importar** `.snagx` (leitor clean-room do esquema em `02` §1) para facilitar a migração **[decisão]**. | v2 | `02` |
 
 ---
@@ -345,3 +357,54 @@ armazenamento dos efeitos e ao esquema dos presets. Continuam em aberto:
 * Comportamento HDR, menus em cascata, áreas múltiplas e mão livre da original (não testados).
 * Rolagem automática bem-sucedida num controlo compatível.
 * Validação da pilha multiplataforma (protótipo técnico do roteiro, passo 0).
+
+---
+
+## Anexo A — Cobertura das funcionalidades anunciadas publicamente
+
+Fonte: página pública de funcionalidades do fabricante, consultada a 26/11/2026 (resumo próprio, sem
+reprodução de textos). Coluna «Req.»: requisito desta especificação que cobre a funcionalidade.
+Entre parênteses, as indicações do site sobre o sistema operativo.
+
+| Área | Funcionalidade anunciada | Req. | Prio. |
+|---|---|---|---|
+| Captura | Gravador de passos (guia a partir dos cliques) | STP-01/02 | v2 |
+| Captura | Captura com rolagem (páginas e tabelas longas) | SCR-01…05 | v1 |
+| Captura | Atraso de tempo | CAP-05 | v1 |
+| Captura | Editar o cursor numa imagem estática | CAP-04b, TL-14 | v1 |
+| Captura | Presets personalizados com atalhos próprios | PRE-01/02, CAP-08 | MVP |
+| Captura | Imagem da webcam (só Mac) | CAP-14 | v2 |
+| Captura | Captura de menus e de objetos (objeto só Windows) | CAP-02, CAP-06 | MVP / v2 |
+| Captura | Dimensões exatas e ajuste à janela | CAP-13 | v1 |
+| Captura | Captura periódica (*time-lapse*) (só Windows) | CAP-05 (intervalo) | v1 |
+| Captura | Áreas múltiplas (só Windows) | CAP-12 | v2 |
+| Captura | Captura por impressão (só Windows) | OUT-09 | v2 |
+| Vídeo | Fundo da webcam desfocado ou virtual (só Mac) | VID-10 | v2 |
+| Vídeo | Realce do cursor e animação de cliques | VID-05 | v2 |
+| Vídeo | Desenhar no ecrã durante a gravação | VID-05 | v2 |
+| Vídeo | Webcam, picture-in-picture, forma da câmara, alternar ecrã/câmara | VID-03 | v2 |
+| Vídeo | Vídeo a partir de imagens | VID-09 | v2 |
+| Vídeo | Juntar clips, cortar, criar GIF, extrair fotogramas | VID-08, VID-06 | v1 / v2 |
+| Vídeo | Gravação de microfone e áudio do sistema | VID-02 | v1 |
+| Vídeo | Remoção de ruído de fundo | VID-07 | v2 |
+| Vídeo | Gravação multipista e edição do cursor após gravar | VID-11 | v3 |
+| Anotação | Setas, balões, formas, passos, carimbos, lupa | TL-01…TL-10 | MVP / v1 |
+| Anotação | Destaque (escurecer/desfocar o resto) (só Mac) | FX-09, FX-13 | v1 |
+| Anotação | Informações da captura (SO, data, app) | FX-11 | v1 |
+| Anotação | Modelos (guias, cronologias) | TPL-01…03 | v1 / v2 |
+| Anotação | Estilos rápidos e temas | ST-01/02 | MVP / v1 |
+| Edição | Ocultação inteligente | RED-01/02 | v2 |
+| Edição | Reconhecimento e edição de texto na imagem | OCR-01…05 | v1 / v2 |
+| Edição | Mover inteligente (elementos de UI) | RS-04 | v2 |
+| Edição | Simplificar | SIM-01…03 | v2 |
+| Edição | Recortar, redimensionar, rodar | RS-01 | MVP |
+| Edição | Cortar fora com efeito de junção | RS-03, FX-03 | v1 |
+| Edição | Bordas e arestas | FX-01, FX-03 | MVP / v1 |
+| Edição | Remover fundo | RS-07 | v2 |
+| Edição | Desfocar | TL-07 | MVP |
+| Edição | Processamento em lote | OUT-11 | v2 |
+| Ficheiros | Biblioteca, pesquisa, filtros (data, app, site), etiquetas | LIB-01…06 | MVP / v1 |
+| Ficheiros | Edição do mesmo ficheiro em Windows e Mac | PLT-06 | MVP |
+| Exportação | Office, Teams, Outlook, OneDrive, Dropbox, Google Drive | OUT-04, OUT-07 | v1 / v2 |
+| Exportação | Formatos (formato próprio, PNG, JPG, HEIF, TIFF, GIF, BMP, WebP, PDF, MP4) | OUT-01, OUT-12 | MVP / v2 |
+| Colaboração | Link de partilha, comentários, coleções, legendas e capítulos com IA | SHR-01 | v3 (fora do âmbito local) |

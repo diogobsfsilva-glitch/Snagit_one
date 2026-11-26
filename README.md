@@ -10,6 +10,7 @@ instalada no PC (versão 27.0.1.13273, Windows x64). Ainda não há código da a
 | [docs/02-formatos-de-ficheiro.md](docs/02-formatos-de-ficheiro.md) | Formatos que a app original lê e grava |
 | [docs/03-especificacao-funcional.md](docs/03-especificacao-funcional.md) | Especificação funcional da app nova (nome de trabalho: **Recorte**), para **Windows e macOS** |
 | [docs/04-observacao-runtime.md](docs/04-observacao-runtime.md) | Observação em execução (autorizada): UX, ficheiros gravados, vídeo, efeitos, presets |
+| [docs/05-prototipo-tecnico.md](docs/05-prototipo-tecnico.md) | Fase 2, passo 0: protótipo Rust + Tauri 2 em [`prototype/`](prototype/), resultados e decisão |
 | [docs/evidence-index.json](docs/evidence-index.json) | Índice das evidências REA (ID, operação, artefacto, SHA-256) |
 
 ## Metodologia
