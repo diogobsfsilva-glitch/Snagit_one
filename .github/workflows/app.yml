@@ -61,7 +61,7 @@ jobs:
 
       - name: Testes da interface (disposição, píxeis e lote)
         shell: bash
-        run: node ui/js/layout.test.mjs && node ui/js/pixels.test.mjs && node ui/js/batch.test.mjs && node ui/js/templatecore.test.mjs
+        run: node ui/js/layout.test.mjs && node ui/js/pixels.test.mjs && node ui/js/batch.test.mjs && node ui/js/templatecore.test.mjs && node ui/js/simplify.test.mjs
 
       - name: Traduções (pt-PT/en-US) completas e coerentes
         shell: bash

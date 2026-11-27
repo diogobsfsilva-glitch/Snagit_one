@@ -6,13 +6,14 @@
 //   grayscale, invert                 booleanos
 //   sepia, blur, sharpen              0–100 (intensidade)
 //   replace                           [{ from: '#RRGGBB', to: '#RRGGBBAA', tol: 0–100 }]  (FX-05)
-// Ordem: substituição (sobre as cores originais) → tom/cor → sépia → desfoque → nitidez.
+//   removeBg                          { tol: 0–60, feather: 0–6, fill: null | '#RRGGBB' }  (RS-07)
+// Ordem: remover fundo → substituição (sobre as cores originais) → tom/cor → sépia → desfoque → nitidez.
 
-export const NEUTRAL = { brightness: 100, contrast: 100, saturation: 100, grayscale: false, invert: false, sepia: 0, blur: 0, sharpen: 0, replace: [] };
+export const NEUTRAL = { brightness: 100, contrast: 100, saturation: 100, grayscale: false, invert: false, sepia: 0, blur: 0, sharpen: 0, replace: [], removeBg: null };
 
 export function isNeutral(a) {
   if (!a) return true;
-  return Object.keys(NEUTRAL).every((k) => (k === 'replace' ? !(a.replace && a.replace.length) : (a[k] ?? NEUTRAL[k]) === NEUTRAL[k]));
+  return Object.keys(NEUTRAL).every((k) => (k === 'replace' ? !(a.replace && a.replace.length) : k === 'removeBg' ? !a.removeBg : (a[k] ?? NEUTRAL[k]) === NEUTRAL[k]));
 }
 
 const hex = (h) => {
@@ -67,9 +68,87 @@ function sharpen(d, w, h, amount) {
   for (let i = 0; i < d.length; i += 4) for (let c = 0; c < 3; c++) d[i + c] = d[i + c] + (d[i + c] - blurred[i + c]) * k;
 }
 
+/**
+ * Remover fundo (RS-07), sem IA: a cor de fundo é a mais comum na orla da imagem; a partir da orla,
+ * enche-se (vizinhança de 4) tudo o que estiver perto dessa cor. O que fica fechado dentro do primeiro
+ * plano (ex.: o branco dentro de um ícone) não é tocado. A orla do recorte fica suave (`feather` px).
+ * Sem `fill` o fundo fica transparente; com `fill` ('#RRGGBB') passa a essa cor. Devolve o nº de píxeis.
+ */
+export function removeBackground(d, w, h, { tol = 12, feather = 1, fill = null } = {}) {
+  const n = w * h;
+  if (!n) return 0;
+  // Cor de fundo: o balde (5 bits por canal) mais comum na orla, e a média das cores desse balde.
+  const buckets = new Map();
+  const edge = (x, y) => {
+    const i = (y * w + x) * 4;
+    if (d[i + 3] < 8) return;
+    const key = (d[i] >> 3) << 10 | (d[i + 1] >> 3) << 5 | (d[i + 2] >> 3);
+    const b = buckets.get(key) || [0, 0, 0, 0];
+    b[0]++; b[1] += d[i]; b[2] += d[i + 1]; b[3] += d[i + 2];
+    buckets.set(key, b);
+  };
+  for (let x = 0; x < w; x++) { edge(x, 0); edge(x, h - 1); }
+  for (let y = 0; y < h; y++) { edge(0, y); edge(w - 1, y); }
+  let best = null;
+  for (const b of buckets.values()) if (!best || b[0] > best[0]) best = b;
+  const mask = new Uint8Array(n);
+  const lim = Math.max(1, tol / 100 * 441.7), lim2 = lim * lim;
+  const near = (p) => {
+    const i = p * 4;
+    if (d[i + 3] < 8) return true; // já transparente: faz parte do fundo
+    if (!best) return false;
+    const dr = d[i] - best[1] / best[0], dg = d[i + 1] - best[2] / best[0], db = d[i + 2] - best[3] / best[0];
+    return dr * dr + dg * dg + db * db <= lim2;
+  };
+  const stack = [];
+  const seed = (p) => { if (!mask[p] && near(p)) { mask[p] = 1; stack.push(p); } };
+  for (let x = 0; x < w; x++) { seed(x); seed((h - 1) * w + x); }
+  for (let y = 0; y < h; y++) { seed(y * w); seed(y * w + w - 1); }
+  while (stack.length) {
+    const p = stack.pop(), x = p % w, y = (p / w) | 0;
+    if (x > 0) seed(p - 1);
+    if (x < w - 1) seed(p + 1);
+    if (y > 0) seed(p - w);
+    if (y < h - 1) seed(p + w);
+  }
+  // Orla suave: fração de vizinhos que ficam (caixa de raio `feather`).
+  let keep = null;
+  const f = Math.max(0, Math.round(feather));
+  if (f > 0) {
+    keep = new Float32Array(n);
+    for (let p = 0; p < n; p++) keep[p] = mask[p] ? 0 : 1;
+    const tmp = new Float32Array(n);
+    const pass = (src, dst, horiz) => {
+      const len = horiz ? w : h, lines = horiz ? h : w;
+      for (let l = 0; l < lines; l++) {
+        const idx = (q) => (horiz ? l * w + q : q * w + l);
+        let acc = 0;
+        for (let q = -f; q <= f; q++) acc += src[idx(Math.min(len - 1, Math.max(0, q)))];
+        for (let q = 0; q < len; q++) {
+          dst[idx(q)] = acc / (2 * f + 1);
+          acc += src[idx(Math.min(len - 1, q + f + 1))] - src[idx(Math.max(0, q - f))];
+        }
+      }
+    };
+    pass(keep, tmp, true); pass(tmp, keep, false);
+  }
+  const fc = fill ? hex(fill) : null;
+  let removed = 0;
+  for (let p = 0; p < n; p++) {
+    const i = p * 4;
+    const k = mask[p] ? 0 : keep ? Math.min(1, keep[p] * 1.5) : 1; // 1 = fica como está
+    if (mask[p]) removed++;
+    if (k >= 1) continue;
+    if (fc) { for (let c = 0; c < 3; c++) d[i + c] = d[i + c] * k + fc[c] * (1 - k); d[i + 3] = 255; }
+    else d[i + 3] = d[i + 3] * k;
+  }
+  return removed;
+}
+
 /** Aplica os ajustes a `d` (RGBA de `w`×`h`), no próprio array. */
 export function processPixels(d, w, h, adj) {
   const a = { ...NEUTRAL, ...adj };
+  if (a.removeBg) removeBackground(d, w, h, a.removeBg);
   if (a.replace.length) replaceColors(d, a.replace);
   const tone = a.brightness !== 100 || a.contrast !== 100 || a.saturation !== 100 || a.grayscale || a.invert || a.sepia > 0;
   if (tone) {
