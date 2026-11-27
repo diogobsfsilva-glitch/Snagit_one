@@ -1957,7 +1957,7 @@ fn register_hotkeys(app: &AppHandle) -> Vec<(String, bool)> {
     let _ = gs.unregister_all();
     let mut map = Vec::new();
     let mut report = Vec::new();
-    for p in st.presets.lock().iter() {
+    for p in presets::localized(&st.presets.lock(), &lang(app)).iter() {
         let Some(k) = &p.hotkey else { continue };
         match k.parse::<Shortcut>() {
             Ok(sc) => {
@@ -2002,6 +2002,11 @@ fn overlay_ready(app: AppHandle, fetch_ms: f64) {
 
 #[tauri::command]
 async fn finish_selection(app: AppHandle, x: i32, y: i32, w: i32, h: i32) -> Result<(), String> {
+    // Sem captura em curso (confirmação repetida): não mexer no estado da captura que já está a ser
+    // processada — libertar `busy` aqui deixaria começar outra captura ao mesmo tempo.
+    if state(&app).session.lock().is_none() {
+        return Err("não há captura em curso".into());
+    }
     let r = finish_selection_inner(&app, x, y, w, h);
     if r.is_err() {
         state(&app).busy.store(false, Ordering::SeqCst);
@@ -2726,9 +2731,7 @@ struct AppInfo {
 #[tauri::command]
 fn app_info(app: AppHandle) -> AppInfo {
     let st = state(&app);
-    let names: Vec<(String, bool)> = st
-        .presets
-        .lock()
+    let names: Vec<(String, bool)> = presets::localized(&st.presets.lock(), &lang(&app))
         .iter()
         .filter_map(|p| p.hotkey.as_ref().map(|k| (format!("{}: {k}", p.name), st.hotkeys.lock().iter().any(|(_, id)| id == &p.id))))
         .collect();
@@ -3017,12 +3020,13 @@ fn log_js(window: tauri::Window, message: String) {
 }
 
 #[tauri::command]
-fn presets_get(state: State<'_, AppState>) -> Vec<Preset> {
-    state.presets.lock().clone()
+fn presets_get(app: AppHandle) -> Vec<Preset> {
+    presets::localized(&state(&app).presets.lock(), &lang(&app))
 }
 
 #[tauri::command]
 fn presets_set(app: AppHandle, presets: Vec<Preset>) -> Result<Vec<(String, bool)>, String> {
+    let presets = presets::delocalized(&presets, &lang(&app));
     let st = state(&app);
     st.store.save_presets(&presets)?;
     *st.presets.lock() = presets;

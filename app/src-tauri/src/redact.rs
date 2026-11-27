@@ -82,12 +82,16 @@ pub fn is_phone(raw: &str) -> bool {
         || (t.starts_with('+') && (8..=15).contains(&d.len()))
 }
 
+/// E-mail. O OCR perde muitas vezes o ponto do domínio («ana@exemplopt») ou troca-o por vírgula: na
+/// ocultação vale mais esconder a mais do que deixar um endereço à vista, por isso o ponto não é exigido
+/// (basta texto dos dois lados do @, com pelo menos duas letras no domínio).
 pub fn is_email(s: &str) -> bool {
     let s = s.trim_matches(|c: char| "<>()[],;:\"'".contains(c));
     let Some((user, domain)) = s.split_once('@') else { return false };
-    !user.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
+    !user.is_empty() && !domain.starts_with(['.', ',']) && !domain.ends_with(['.', ','])
+        && domain.chars().filter(|c| c.is_alphabetic()).count() >= 2
         && user.chars().all(|c| c.is_alphanumeric() || "._%+-".contains(c))
-        && domain.chars().all(|c| c.is_alphanumeric() || ".-".contains(c))
+        && domain.chars().all(|c| c.is_alphanumeric() || ".-,".contains(c))
 }
 
 pub fn is_ip(s: &str) -> bool {
@@ -337,6 +341,8 @@ mod tests {
         assert!(is_niss("12345678901") == (9 - (1*29+2*23+3*19+4*17+5*13+6*11+7*7+8*5+9*3+0*2) % 10 == 1));
         assert!(is_phone("+351 912 345 678") && is_phone("912345678") && is_phone("21 123 4567") && !is_phone("12345"));
         assert!(is_email("ana.silva@exemplo.pt") && !is_email("ana@") && !is_email("@x.pt"));
+        // Leituras do OCR sem o ponto (ou com vírgula) continuam a ser e-mails.
+        assert!(is_email("fatura@exemplopt") && is_email("ana@exemplo,pt") && !is_email("a@1") && !is_email("@utilizador"));
         assert!(is_ip("192.168.1.20") && !is_ip("192.168.1.300") && is_ip("fe80::1ff:fe23:4567:890a"));
         assert!(is_url("https://exemplo.pt/a") && is_url("www.exemplo.pt") && !is_url("exemplo"));
         assert!(is_date("27/11/2026") && is_date("2026-11-27") && is_date("12 de março de 2026") && is_date("12 March 2026"));

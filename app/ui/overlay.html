@@ -44,6 +44,8 @@
     const i18nReady = import('./js/i18n.js').then((m) => { t = m.t; m.applyI18n(); }).catch(() => {});
 
     let info = null;        // { seq, mode, width, height, windows, selftest }
+    // Uma seleção confirmada não volta a ser enviada (duplo clique, ou Enter logo depois de largar o rato).
+    let confirmed = false;
     let elements = [];      // controlos da janela de cima (CAP-02), chegam depois do fotograma
     let level = 0, lastKey = '';  // nível escolhido com a roda (0 = o controlo mais pequeno)
     const tut = document.getElementById('tut');
@@ -98,7 +100,7 @@
 
     listen('overlay:frame', async ({ payload }) => {
       await i18nReady;
-      info = payload; drag = null; sel = null; elements = []; level = 0; lastKey = ''; areas = [];
+      info = payload; confirmed = false; drag = null; sel = null; elements = []; level = 0; lastKey = ''; areas = [];
       // A imagem chega em PNG rápido (≈6× menos dados do que RGBA em bruto — docs/05).
       const t0 = performance.now();
       base.width = top_.width = info.width;
@@ -192,13 +194,15 @@
     const schedule = () => { if (!raf) raf = requestAnimationFrame(render); };
 
     async function confirm(r) {
-      if (!r || r.w < 2 || r.h < 2) return;
+      if (!r || r.w < 2 || r.h < 2 || confirmed) return;
+      confirmed = true;
       const s = { ...r }; info = { ...info, windows: [] };
-      await invoke('finish_selection', { x: s.x, y: s.y, w: s.w, h: s.h });
+      try { await invoke('finish_selection', { x: s.x, y: s.y, w: s.w, h: s.h }); } catch (x) { confirmed = false; throw x; }
     }
     async function cancel() { info = null; await invoke('cancel_selection'); }
     async function confirmAreas() {
-      if (!areas.length) return;
+      if (!areas.length || confirmed) return;
+      confirmed = true;
       const rects = areas.map((a) => [a.x, a.y, a.w, a.h]); areas = []; info = { ...info, windows: [] };
       await invoke('finish_areas', { rects });
     }
