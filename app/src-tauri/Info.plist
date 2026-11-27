@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Juntado pelo Tauri ao Info.plist da app (macOS): textos dos pedidos de permissão. -->
+<plist version="1.0">
+<dict>
+  <key>NSCameraUsageDescription</key>
+  <string>O Recorte usa a câmara só quando escolhe «Imagem da webcam», para tirar a imagem.</string>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>O Recorte usa o microfone só quando grava vídeo com som ou uma narração.</string>
+</dict>
+</plist>

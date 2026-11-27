@@ -39,6 +39,17 @@
   let pages = location.hash.includes('paginas') ? [stepPage(1), stepPage(2), stepPage(3)] : [page];
   const doc = { path: 'C:\\exemplo\\demo.rcx', name: 'demo', page: pages[0], pages, meta: { kind: 'image', createdAt: new Date().toISOString(), source: { app: 'Navegador' }, tags: ['demo'] } };
   const log = (...a) => console.log('[mock]', ...a);
+  // Câmara falsa (CAP-14): uma tela animada em vez da webcam; o ensaio nunca liga a câmara real.
+  if (navigator.mediaDevices) {
+    navigator.mediaDevices.getUserMedia = async () => {
+      const c = document.createElement('canvas'); c.width = 640; c.height = 360;
+      const x = c.getContext('2d'); let k = 0;
+      setInterval(() => { x.fillStyle = '#107a6e'; x.fillRect(0, 0, 640, 360); x.fillStyle = '#ffc43d'; x.fillRect(40 + (k++ % 40) * 10, 120, 120, 120); x.fillStyle = '#fff'; x.font = '28px sans-serif'; x.fillText('câmara de ensaio', 20, 40); }, 50);
+      window.__fakeCam = (window.__fakeCam || 0) + 1;
+      return c.captureStream(20);
+    };
+    navigator.mediaDevices.enumerateDevices = async () => [{ kind: 'videoinput', deviceId: 'fake', label: 'Câmara de ensaio' }];
+  }
   const commands = {
     settings_get: () => settings, settings_set: (a) => { settings = a.settings; },
     presets_get: () => presets, presets_set: (a) => { presets = a.presets; return presets.filter((p) => p.hotkey).map((p) => [`${p.name}: ${p.hotkey}`, true]); },
@@ -50,7 +61,7 @@
     library_scan: () => 0, library_trash: () => null, export_image: (b, o) => { window.__lastExport = { bytes: b, headers: o?.headers }; return 'C:\\exemplo\\export.' + (o?.headers?.['x-format'] || 'png'); }, clipboard_copy: () => null,
     share_email: (b, o) => { window.__email = { size: b.length, headers: o?.headers }; return 'opened'; },
     start_capture: (a) => log('captura', a), pick_folder: () => window.__pickFolder ?? null, log_js: (a) => console.warn('[js]', a.message),
-    overlay_ready: () => log('overlay pronta'), finish_selection: (a) => { window.__lastSelection = a; log('seleção', JSON.stringify(a)); }, cancel_selection: () => log('cancelada'),
+    overlay_ready: () => log('overlay pronta'), finish_selection: (a) => { window.__lastSelection = a; log('seleção', JSON.stringify(a)); }, finish_areas: (a) => { window.__lastAreas = a.rects; log('áreas', JSON.stringify(a.rects)); }, cancel_selection: () => log('cancelada'),
     ocr_current: () => new Promise((ok) => setTimeout(() => ok('Painel de vendas\nReceita a subir\nT1  T2  T3  T4'), 300)),
     clipboard_text: (a) => { window.__lastClipboardText = a.text; log('texto copiado', a.text.length); },
     doc_pages: (a) => { pages = a.order.map((id) => pages.find((p) => p.id === id)).filter(Boolean); window.__pageOrder = pages.map((p) => p.id); return JSON.parse(JSON.stringify(pages)); },

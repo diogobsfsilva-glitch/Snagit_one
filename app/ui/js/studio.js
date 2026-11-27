@@ -7,6 +7,7 @@ import { createCombine } from './combine.js';
 import { createBatch } from './batch.js';
 import { createTemplates } from './templates.js';
 import { createSlides } from './slides.js';
+import { createWebcam } from './webcam.js';
 import { createVideoView } from './video.js';
 import { t, applyI18n } from './i18n.js';
 import { themeName } from './model.js';
@@ -56,6 +57,7 @@ const templates = createTemplates($('#templates'), {
   getSteps: () => (editor.page && editor.pageCount > 1 ? { n: editor.pageCount, name: editor.name, render: () => editor.renderAllPng() } : null),
 });
 $('#templates-btn').addEventListener('click', () => templates.open());
+const webcam = createWebcam($('#webcam'), { toast: (m, k) => toast(m, k) });
 const slides = createSlides($('#slides'), { toast: (m, k) => toast(m, k), onDone: (id) => openItem(id, 'video') });
 const videoView = createVideoView($('#video'), { toast: (m, k) => toast(m, k), openById: (id) => openItem(id, 'video') });
 const library = createLibrary($('#library'), {
@@ -100,7 +102,7 @@ async function loadPresets() {
   // O modo passos (STP-01) aparece sempre, mesmo numa lista de predefinições gravada antes dele.
   const steps = presets.some((p) => p.mode === 'steps') ? '' : `<button data-preset="passos"><span>${t('studio.menu.steps')}</span><kbd></kbd></button>`;
   $('#capture-menu').innerHTML = presets.map((p) => `<button data-preset="${p.id}"><span>${p.name}</span><kbd>${hotkeyLabel(p.hotkey)}</kbd></button>`).join('') + steps
-    + `<hr><button data-clipboard>${t('studio.menu.fromClipboard')}</button><button data-open-settings>${t('studio.menu.managePresets')}</button>`;
+    + `<hr><button data-webcam>${t('studio.menu.webcam')}</button><button data-clipboard>${t('studio.menu.fromClipboard')}</button><button data-open-settings>${t('studio.menu.managePresets')}</button>`;
 }
 $('#capture-btn').addEventListener('click', () => invoke('start_capture', { presetId: 'regiao' }));
 $('#capture-more').addEventListener('click', (e) => { e.stopPropagation(); $('#capture-menu').classList.toggle('open'); });
@@ -109,6 +111,7 @@ $('#capture-menu').addEventListener('click', (e) => {
   $('#capture-menu').classList.remove('open');
   if (b.dataset.preset) invoke('start_capture', { presetId: b.dataset.preset });
   if (b.dataset.openSettings !== undefined) settingsDialog.open();
+  if (b.dataset.webcam !== undefined) webcam.open();
   if (b.dataset.clipboard !== undefined) invoke('import_clipboard').catch((err) => toast(String(err), 'err'));
 });
 document.addEventListener('click', () => { ['#capture-menu', '#export-menu', '#share-menu'].forEach((m) => $(m).classList.remove('open')); });

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <title data-i18n="pan.title">Recorte — panorâmica</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+    body { font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; color: #e6f0ee; }
+    .box { box-sizing: border-box; height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
+      background: #151f1d; border: 1px solid #273733; border-radius: 12px; }
+    .head { display: flex; align-items: center; gap: 8px; }
+    .dot { width: 10px; height: 10px; border-radius: 50%; background: #ef6b73; animation: pulse 1s infinite alternate; flex: none; }
+    @keyframes pulse { to { opacity: .35; } }
+    .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .txt small { color: #88a19c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .txt small.warn { color: #ffc53d; }
+    .prev { flex: 1; min-height: 0; display: grid; place-items: center; background: repeating-conic-gradient(#1d2826 0 25%, #172120 0 50%) 0 0 / 16px 16px; border-radius: 8px; }
+    .prev img { max-width: 100%; max-height: 100%; box-shadow: 0 2px 10px #0008; }
+    .acts { display: flex; gap: 8px; justify-content: flex-end; }
+    button { font: inherit; color: inherit; background: #1b2725; border: 1px solid #273733; border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+    button.primary { background: #14b8a6; color: #032621; border-color: #14b8a6; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="box" role="status" aria-live="polite">
+    <div class="head"><span class="dot" aria-hidden="true"></span>
+      <div class="txt"><b id="state" data-i18n="pan.state">Desloque o conteúdo devagar</b><small id="info" data-i18n="pan.hint">Roda, barras ou arrastar · um sentido de cada vez · Esc para terminar</small></div></div>
+    <div class="prev"><img id="preview" alt="Pré-visualização da panorâmica" data-i18n-alt="pan.preview"></div>
+    <div class="acts">
+      <button id="cancel" data-i18n="common.cancel" data-i18n-title="pan.cancel.title" title="Descartar a panorâmica">Cancelar</button>
+      <button id="stop" class="primary" data-i18n="pan.stop" data-i18n-title="pan.stop.title" title="Terminar e guardar (Esc)">Parar</button>
+    </div>
+  </div>
+  <script type="module">
+    import { t, lang, applyI18n } from './js/i18n.js';
+    applyI18n();
+    const { invoke } = window.__TAURI__.core;
+    const { listen } = window.__TAURI__.event;
+    const fmt = (n) => n.toLocaleString(lang);
+    const info = document.getElementById('info');
+    let warnTimer = 0;
+    await listen('pan:progress', ({ payload: p }) => {
+      document.getElementById('state').textContent = t(p.frames === 1 ? 'pan.frames.one' : 'pan.frames.other', { n: p.frames, w: fmt(p.width), h: fmt(p.height) });
+      if (p.preview) document.getElementById('preview').src = p.preview;
+      if (p.warn) {
+        info.textContent = t(p.warn === 'pan.full' ? 'pan.full' : 'pan.lost'); info.className = 'warn';
+        clearTimeout(warnTimer);
+        warnTimer = setTimeout(() => { info.textContent = t('pan.hint'); info.className = ''; }, 2500);
+      }
+    });
+    document.getElementById('stop').addEventListener('click', () => invoke('scroll_stop', { cancel: false }));
+    document.getElementById('cancel').addEventListener('click', () => invoke('scroll_stop', { cancel: true }));
+  </script>
+</body>
+</html>
