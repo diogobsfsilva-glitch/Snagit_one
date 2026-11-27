@@ -65,7 +65,8 @@
       const b = e.target.closest('[data-id]'); if (b) invoke('start_capture', { presetId: b.dataset.id });
     });
     document.getElementById('studio').addEventListener('click', async () => {
-      const w = await T.webviewWindow.WebviewWindow.getByLabel('studio'); if (w) { await w.show(); await w.setFocus(); }
+      // Pelo núcleo: a página não tem (nem precisa de) permissão para mostrar e focar outras janelas.
+      invoke('show_studio').catch((e) => { status.innerHTML = `<span class="err">${e}</span>`; });
     });
     document.getElementById('hide').addEventListener('click', () => T.window.getCurrentWindow().hide());
 
