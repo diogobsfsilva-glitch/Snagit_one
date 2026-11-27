@@ -1,17 +1,19 @@
 // Estúdio: liga biblioteca, editor, recentes, presets e exportação.
-import { invoke, invokeRaw, listen, hotkeyLabel, forgetAssets, modKey } from './api.js';
+import { invoke, invokeRaw, packBlobs, listen, hotkeyLabel, forgetAssets, modKey } from './api.js';
 import { createEditor } from './editor.js';
 import { createLibrary, createTray } from './library.js';
 import { openSettings } from './settings.js';
 import { createCombine } from './combine.js';
 import { createBatch } from './batch.js';
+import { createTemplates } from './templates.js';
+import { createSlides } from './slides.js';
 import { createVideoView } from './video.js';
 import { t, applyI18n } from './i18n.js';
 import { themeName } from './model.js';
 
 applyI18n();
 const $ = (s) => document.querySelector(s);
-const FORMATS = [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP'], ['pdf', 'PDF'], ['pdfs', t('studio.export.searchablePdf')], ['svg', 'SVG'], ['tiff', 'TIFF'], ['bmp', 'BMP'], ['gif', 'GIF']];
+const FORMATS = [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP'], ['pdf', 'PDF'], ['pdfs', t('studio.export.searchablePdf')], ['html', t('studio.export.htmlDoc')], ['svg', 'SVG'], ['tiff', 'TIFF'], ['bmp', 'BMP'], ['gif', 'GIF']];
 
 let view = 'library', currentPath = null, settings = null;
 
@@ -38,6 +40,8 @@ function setView(v) {
 
 const status = { left: $('#status-left'), right: $('#status-right') };
 const editor = createEditor($('#editor'), {
+  onGuide: () => templates.openFromSteps(),
+  onVideo: async () => slides.openBlobs(await editor.renderAllPng(), editor.name),
   onStatus(s) {
     if (s.error) return toast(s.error, 'err');
     if (s.info) return toast(s.info);
@@ -47,9 +51,15 @@ const editor = createEditor($('#editor'), {
 });
 const combine = createCombine($('#combine'), { toast: (m, k) => toast(m, k) });
 const batch = createBatch($('#batch'), { toast: (m, k) => toast(m, k) });
+const templates = createTemplates($('#templates'), {
+  toast: (m, k) => toast(m, k),
+  getSteps: () => (editor.page && editor.pageCount > 1 ? { n: editor.pageCount, name: editor.name, render: () => editor.renderAllPng() } : null),
+});
+$('#templates-btn').addEventListener('click', () => templates.open());
+const slides = createSlides($('#slides'), { toast: (m, k) => toast(m, k), onDone: (id) => openItem(id, 'video') });
 const videoView = createVideoView($('#video'), { toast: (m, k) => toast(m, k), openById: (id) => openItem(id, 'video') });
 const library = createLibrary($('#library'), {
-  onOpen: openItem, ask, onCombine: (ids) => combine.open(ids), onBatch: (ids) => batch.open(ids),
+  onOpen: openItem, ask, onCombine: (ids) => combine.open(ids), onBatch: (ids) => batch.open(ids), onSlides: (ids) => slides.openItems(ids),
   onJoin: async (ids) => {
     toast(t('studio.join.busy', { n: ids.length }));
     try { openItem(await invoke('video_join', { ids }), 'video'); toast(t('studio.join.done')); } catch (e) { toast(t('studio.join.error', { error: e }), 'err'); }
@@ -87,7 +97,9 @@ const settingsDialog = openSettings($('#settings'), { ask, onSaved: async () => 
 
 async function loadPresets() {
   const presets = await invoke('presets_get');
-  $('#capture-menu').innerHTML = presets.map((p) => `<button data-preset="${p.id}"><span>${p.name}</span><kbd>${hotkeyLabel(p.hotkey)}</kbd></button>`).join('')
+  // O modo passos (STP-01) aparece sempre, mesmo numa lista de predefinições gravada antes dele.
+  const steps = presets.some((p) => p.mode === 'steps') ? '' : `<button data-preset="passos"><span>${t('studio.menu.steps')}</span><kbd></kbd></button>`;
+  $('#capture-menu').innerHTML = presets.map((p) => `<button data-preset="${p.id}"><span>${p.name}</span><kbd>${hotkeyLabel(p.hotkey)}</kbd></button>`).join('') + steps
     + `<hr><button data-clipboard>${t('studio.menu.fromClipboard')}</button><button data-open-settings>${t('studio.menu.managePresets')}</button>`;
 }
 $('#capture-btn').addEventListener('click', () => invoke('start_capture', { presetId: 'regiao' }));
@@ -108,8 +120,34 @@ $('#export-menu').addEventListener('click', async (e) => {
   $('#export-menu').classList.remove('open');
   await exportAs(b.dataset.format);
 });
+const blobToDataUrl = (b) => new Promise((ok, err) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = err; r.readAsDataURL(b); });
+/** Documento HTML autónomo: uma secção por página, com o título e as imagens embutidas. */
+export async function htmlDocument(name, blobs) {
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  const sections = [];
+  for (let i = 0; i < blobs.length; i++) {
+    const label = blobs.length > 1 ? `<h2>${esc(t('editor.page', { n: i + 1 }))}</h2>` : '';
+    sections.push(`<section>${label}<img src="${await blobToDataUrl(blobs[i])}" alt="${esc(t('editor.page', { n: i + 1 }))}"></section>`);
+  }
+  return `<!doctype html><html lang="${document.documentElement.lang || 'pt-PT'}"><head><meta charset="utf-8"><title>${esc(name)}</title>`
+    + '<style>body{font-family:system-ui,sans-serif;max-width:1100px;margin:32px auto;padding:0 16px;color:#1d1d1f}h1{font-size:26px}h2{font-size:18px;margin:28px 0 10px}img{max-width:100%;border:1px solid #ddd;border-radius:6px}</style>'
+    + `</head><body><h1>${esc(name)}</h1>${sections.join('\n')}</body></html>`;
+}
 async function exportAs(format) {
   try {
+    if (format === 'html') {
+      const blobs = await editor.renderAllPng();
+      const path = await invoke('save_text_file', { name: editor.name || 'recorte', content: await htmlDocument(editor.name || 'recorte', blobs), filter: 'HTML', ext: 'html' });
+      if (path) toast(t('common.exported', { path }));
+      return;
+    }
+    if ((format === 'pdf' || format === 'pdfs') && editor.pageCount > 1) {
+      if (format === 'pdfs') toast(t('studio.export.searchableBusy'));
+      const body = await packBlobs(await editor.renderAllPng());
+      const path = await invokeRaw('export_pages', body, { 'x-searchable': format === 'pdfs' ? '1' : '0', 'x-name': encodeURIComponent(editor.name || 'recorte') });
+      if (path) toast(t('common.exported', { path }));
+      return;
+    }
     // SVG: o documento vetorial é gerado aqui; o núcleo só o valida e grava.
     const blob = format === 'svg' ? new Blob([await editor.exportSvg()], { type: 'image/svg+xml' }) : await editor.exportPng();
     const searchable = format === 'pdfs';

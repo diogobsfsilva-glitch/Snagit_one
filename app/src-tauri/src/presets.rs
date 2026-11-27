@@ -16,6 +16,8 @@ pub enum Mode {
     Scrolling,
     /// Gravação de vídeo da região (VID-01).
     Video,
+    /// Modo passos: cada clique gera um passo (STP-01).
+    Steps,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -123,6 +125,7 @@ pub fn default_presets() -> Vec<Preset> {
         p("rapida", "Região → área de transferência", Mode::Region, Some("CommandOrControl+Shift+8"), true, false),
         p("rolagem", "Rolagem (página longa)", Mode::Scrolling, Some("CommandOrControl+Shift+7"), false, true),
         p("video", "Vídeo (região)", Mode::Video, Some("CommandOrControl+Shift+6"), false, true),
+        p("passos", "Passos (guia)", Mode::Steps, None, false, true),
         p("todos", "Todos os ecrãs", Mode::AllScreens, None, false, true),
     ]
 }

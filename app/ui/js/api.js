@@ -32,6 +32,15 @@ export function forgetAssets() { assetCache.clear(); }
 /** Envia bytes binários a um comando (corpo raw do IPC), com cabeçalhos opcionais. */
 export const invokeRaw = (cmd, bytes, headers = {}) => invoke(cmd, bytes, { headers });
 
+/** Vários PNG num só corpo: o tamanho em 4 bytes (big-endian) antes de cada um. */
+export async function packBlobs(blobs) {
+  const parts = await Promise.all(blobs.map(async (b) => new Uint8Array(await b.arrayBuffer())));
+  const out = new Uint8Array(parts.reduce((n, p) => n + 4 + p.length, 0));
+  let i = 0;
+  for (const p of parts) { new DataView(out.buffer).setUint32(i, p.length); out.set(p, i + 4); i += 4 + p.length; }
+  return out;
+}
+
 export const isMac = navigator.platform.toLowerCase().includes('mac') || navigator.userAgent.includes('Mac OS');
 export const modKey = (e) => (isMac ? e.metaKey : e.ctrlKey);
 export const hotkeyLabel = (k) => !k ? '' : k

@@ -221,3 +221,52 @@ body[data-view="video"] .doc-only:not(#doc-name):not(.tray) { display: none !imp
 
 /* v2 M2: editar texto na imagem */
 .textedit-line { font-style: italic; color: var(--fg); word-break: break-word; }
+
+/* Faixa de páginas (STP-02) */
+.stage.multi .viewport { bottom: 96px; }
+.stage .pages { position: absolute; left: 0; right: 0; bottom: 0; height: 96px; display: flex; gap: 8px; align-items: center; padding: 8px 12px;
+  overflow-x: auto; border-top: 1px solid var(--line); background: var(--panel); }
+.stage .pages[hidden] { display: none; }
+.page-thumb { position: relative; flex: 0 0 auto; height: 76px; width: 104px; padding: 2px; border: 2px solid transparent; border-radius: 6px; background: var(--bg); cursor: pointer; }
+.page-thumb.on { border-color: var(--accent); }
+.page-thumb img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.page-thumb span { position: absolute; left: 4px; bottom: 4px; font-size: 11px; background: rgba(0,0,0,.6); color: #fff; border-radius: 4px; padding: 0 5px; }
+.page-acts { display: flex; gap: 4px; margin-left: auto; position: sticky; right: 0; background: var(--panel); padding-left: 8px; }
+.page-acts button { min-width: 30px; }
+
+/* Modelos (TPL-02/03) */
+.tpl .tpl-search { width: 260px; }
+.tpl-cats { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 16px 10px; }
+.tpl-cats button.on { background: var(--accent); color: #032621; border-color: var(--accent); }
+.tpl-grid { flex: 1; overflow: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; padding: 4px 16px 16px; align-content: start; }
+.tpl-card { position: relative; display: flex; flex-direction: column; gap: 4px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); color: inherit; text-align: left; cursor: pointer; font: inherit; }
+.tpl-card:hover, .tpl-card:focus-visible { border-color: var(--accent); outline: none; }
+.tpl-card small { color: var(--muted); }
+.tpl-thumb { width: 100%; height: 150px; object-fit: contain; background: #fff; border-radius: 6px; }
+span.tpl-thumb.steps { display: grid; place-items: center; font-size: 42px; font-weight: 700; color: #fff; background: #e5484d; }
+.tpl-card-acts { position: absolute; top: 14px; right: 14px; display: flex; gap: 4px; }
+.tpl-card-acts button { padding: 2px 7px; }
+.tpl-body { grid-template-columns: 1fr 360px; }
+.tpl-form { display: flex; flex-direction: column; gap: 10px; }
+.tpl-block { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+.tpl-block legend { font-size: 12px; color: var(--muted); padding: 0 4px; }
+.tpl-block legend button { padding: 0 6px; margin-left: 4px; }
+.tpl-block input, .tpl-block textarea { width: 100%; box-sizing: border-box; font: inherit; }
+.tpl-drop { min-height: 64px; display: grid; place-items: center; border: 2px dashed var(--line); border-radius: 8px; color: var(--muted); font-size: 12px; text-align: center; padding: 6px; cursor: pointer; }
+.tpl-drop.over, .tpl-drop:focus-visible { border-color: var(--accent); outline: none; }
+.tpl-drop.filled { border-style: solid; }
+.tpl-drop canvas { max-width: 100%; display: block; }
+.tpl-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tpl-pair > div { display: flex; flex-direction: column; gap: 4px; }
+.tpl-preview { background: #fff; }
+.tpl-accent { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+.page-acts [data-pg="guide"] { margin-left: 8px; }
+
+/* Vídeo a partir de imagens (VID-09) */
+.slides .props h4 { margin: 14px 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.slides-order input[type=number] { width: 58px; }
+.slides-narr { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.slides-narr [data-clock] { font: 12px ui-monospace, Consolas, monospace; color: var(--muted); }
+.slides label { display: flex; align-items: center; gap: 6px; margin: 6px 0; font-size: 12px; }
+.slides label[hidden] { display: none; }
+.page-acts [data-pg="video"] { margin-left: 4px; }

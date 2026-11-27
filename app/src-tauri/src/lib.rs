@@ -21,6 +21,8 @@ mod email;
 mod hdr;
 mod i18n;
 mod redact;
+mod slides;
+mod steps;
 pub mod document;
 pub mod export;
 pub mod library;
@@ -123,6 +125,13 @@ pub struct AppState {
     video: Mutex<Option<VideoState>>,
     /// Idioma efetivo da interface (o Estúdio comunica-o ao arrancar), para as mensagens do núcleo.
     lang: Mutex<String>,
+    /// Modo passos (STP-01): 0 a correr, 1 parar e guardar, 2 cancelar; e o número de passos.
+    steps_ctl: AtomicU8,
+    steps_count: AtomicU32,
+    steps_active: AtomicBool,
+    /// Narração do vídeo de imagens (VID-09): microfone a gravar e o PCM da última narração.
+    narration: Mutex<Option<(wasapi::Source, Instant)>>,
+    narration_pcm: Mutex<Option<Vec<i16>>>,
 }
 
 struct VideoState {
@@ -164,7 +173,9 @@ struct OverlayPayload {
 /// Inicia uma captura com um preset. Corre numa thread própria (não bloqueia o ciclo de eventos).
 pub fn begin_capture(app: &AppHandle, preset_id: &str) {
     let st = state(app);
-    let Some(preset) = st.presets.lock().iter().find(|p| p.id == preset_id).cloned() else { return };
+    // As predefinições novas (ex.: «passos») ficam disponíveis mesmo com uma lista gravada antiga.
+    let found = st.presets.lock().iter().find(|p| p.id == preset_id).cloned();
+    let Some(preset) = found.or_else(|| presets::default_presets().into_iter().find(|p| p.id == preset_id)) else { return };
     if st.busy.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -186,6 +197,9 @@ fn run_capture(app: &AppHandle, preset: Preset) -> Result<(), String> {
     }
     if preset.delay_sec > 0 {
         let _ = app.emit("capture:countdown", 0);
+    }
+    if preset.mode == Mode::Steps {
+        return run_steps(app, preset);
     }
     let started = Instant::now();
     let cursor_img = if preset.capture_cursor { cursor::grab() } else { None };
@@ -787,6 +801,89 @@ async fn video_join(app: AppHandle, ids: Vec<String>) -> Result<String, String> 
     index_new_video(&app, &dst, w, h, dur, "Edição de vídeo")
 }
 
+/// Narração do vídeo de imagens (VID-09): "start" liga o microfone, "stop" guarda o que foi gravado
+/// e devolve a duração em segundos, "discard" apaga a narração. Só grava entre start e stop.
+#[tauri::command]
+fn slides_narration(app: AppHandle, action: String) -> Result<f64, String> {
+    let st = state(&app);
+    match action.as_str() {
+        "start" => {
+            let mut g = st.narration.lock();
+            if g.is_some() {
+                return Err("a narração já está a ser gravada".into());
+            }
+            *st.narration_pcm.lock() = None;
+            *g = Some((wasapi::start(wasapi::Kind::Mic)?, Instant::now()));
+            Ok(0.0)
+        }
+        "stop" => {
+            let Some((src, _)) = st.narration.lock().take() else { return Err("a narração não está a ser gravada".into()) };
+            let n = src.buffer.lock().unwrap().len() / 2;
+            let pcm = wasapi::mix(&[src.take(n, n)]);
+            drop(src);
+            let secs = (pcm.len() / 2) as f64 / mf::AUDIO_RATE as f64;
+            *st.narration_pcm.lock() = Some(pcm);
+            Ok(secs)
+        }
+        _ => {
+            st.narration.lock().take();
+            *st.narration_pcm.lock() = None;
+            Ok(0.0)
+        }
+    }
+}
+
+/// Cria um vídeo a partir de imagens (VID-09) e indexa-o na biblioteca; devolve o id.
+/// Corpo: PNGs com o tamanho em 4 bytes (big-endian) antes de cada um. Cabeçalhos: x-durations
+/// (milissegundos por imagem, separados por vírgulas), x-transition (cut|fade|push), x-trans-ms,
+/// x-narration ("1" = usar a última narração gravada).
+#[tauri::command]
+async fn slides_make(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let InvokeBody::Raw(body) = request.body() else { return Err("corpo binário esperado".into()) };
+    let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(percent_decode);
+    let pngs = unpack_pngs(body)?;
+    let durs: Vec<u32> = header("x-durations").unwrap_or_default().split(',').filter_map(|d| d.trim().parse::<u32>().ok()).map(|d| d.clamp(100, 600_000)).collect();
+    if durs.len() != pngs.len() {
+        return Err("durações em falta".into());
+    }
+    let trans = slides::Transition::parse(&header("x-transition").unwrap_or_default());
+    let trans_ms = header("x-trans-ms").and_then(|v| v.parse::<u32>().ok()).unwrap_or(500).min(5_000);
+    let narration = if header("x-narration").as_deref() == Some("1") { state(&app).narration_pcm.lock().clone() } else { None };
+    let dir = state(&app).settings.lock().library_dir.clone();
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let dst = new_library_path(&dir).with_extension("mp4");
+    let d2 = dst.clone();
+    let (w, h, dur) = tauri::async_runtime::spawn_blocking(move || -> Result<(u32, u32, i64), String> {
+        let imgs = pngs.iter().map(|p| image::load_from_memory(p).map(|i| i.to_rgba8()).map_err(|e| format!("imagem inválida: {e}"))).collect::<Result<Vec<_>, _>>()?;
+        slides::encode(&imgs, &durs, trans, trans_ms, narration.as_deref(), &d2)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .inspect_err(|_| {
+        let _ = std::fs::remove_file(&dst);
+    })?;
+    index_new_video(&app, &dst, w, h, dur, &i18n::tr(&lang(&app), "Vídeo de imagens", "Video from images"))
+}
+
+/// PNGs seguidos, cada um precedido do tamanho em 4 bytes (big-endian).
+fn unpack_pngs(body: &[u8]) -> Result<Vec<Vec<u8>>, String> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 4 <= body.len() {
+        let n = u32::from_be_bytes([body[i], body[i + 1], body[i + 2], body[i + 3]]) as usize;
+        i += 4;
+        if i + n > body.len() {
+            return Err("imagens mal formadas".into());
+        }
+        out.push(body[i..i + n].to_vec());
+        i += n;
+    }
+    if out.is_empty() {
+        return Err("sem imagens".into());
+    }
+    Ok(out)
+}
+
 /// Fotograma do instante indicado → captura nova (imagem editável).
 #[tauri::command]
 async fn video_frame(app: AppHandle, id: String, ms: i64) -> Result<String, String> {
@@ -917,6 +1014,197 @@ fn selftest_hdr() -> Value {
         (Err(e), _) => json!({ "hdr": false, "skipped": format!("duplicação FP16 indisponível: {e}") }),
         _ => json!({ "hdr": false, "skipped": "tamanhos diferentes entre FP16 e GDI" }),
     }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Modo passos (STP-01/02)
+// ---------------------------------------------------------------------------------------------
+
+/// Um passo: a captura da janela onde se clicou e a posição do clique dentro dela.
+struct StepShot {
+    img: image::RgbaImage,
+    at: (i32, i32),
+}
+
+/// Captura a janela onde se clicou (recortada ao monitor) e a posição do clique dentro dela.
+fn capture_step(c: steps::Click, allow_own: bool) -> Option<StepShot> {
+    let wb = steps::window_at(c, allow_own)?;
+    let m = xcap::Monitor::from_point(c.x, c.y).ok()?;
+    let (mx, my) = (m.x().ok()?, m.y().ok()?);
+    let full = m.capture_image().ok()?;
+    let x0 = (wb.x - mx).clamp(0, full.width() as i32);
+    let y0 = (wb.y - my).clamp(0, full.height() as i32);
+    let x1 = (wb.x + wb.w - mx).clamp(0, full.width() as i32);
+    let y1 = (wb.y + wb.h - my).clamp(0, full.height() as i32);
+    if x1 - x0 < 8 || y1 - y0 < 8 {
+        return None;
+    }
+    let img = image::imageops::crop_imm(&full, x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32).to_image();
+    Some(StepShot { img, at: (c.x - mx - x0, c.y - my - y0) })
+}
+
+/// Documento com uma página por passo e o marcador numerado no ponto do clique (STP-02).
+fn build_steps_doc(shots: &[StepShot], source: Source) -> Result<Document, String> {
+    let marker = |n: usize, (x, y): (i32, i32)| {
+        json!({ "id": uuid::Uuid::new_v4().to_string(), "type": "step", "x": x, "y": y, "r": 18, "label": n.to_string(),
+                "seq": "numeric", "color": "#E5484DFF", "textColor": "#FFFFFFFF", "shadow": true })
+    };
+    let first = shots.first().ok_or("nenhum passo")?;
+    let rgba = |s: &StepShot| (s.img.width(), s.img.height());
+    let (w, h) = rgba(first);
+    let mut doc = Document::from_capture(&Rgba { width: w, height: h, data: first.img.as_raw() }, 1.0, None, source, APP_VERSION)?;
+    if let Some((_, p)) = doc.pages.first_mut() {
+        p["objects"] = json!([marker(1, first.at)]);
+        p["counters"]["step.numeric"] = json!(2);
+    }
+    for (i, s) in shots.iter().enumerate().skip(1) {
+        let (w, h) = rgba(s);
+        doc.add_page(&Rgba { width: w, height: h, data: s.img.as_raw() }, 1.0, vec![marker(i + 1, s.at)])?;
+    }
+    Ok(doc)
+}
+
+/// Recolhe passos até parar/cancelar (ou 100 passos). `allow_own` só no autoteste.
+fn collect_steps(app: &AppHandle, hook: &steps::Hook, allow_own: bool) -> Vec<StepShot> {
+    let st = state(app);
+    let mut shots = Vec::new();
+    while st.steps_ctl.load(Ordering::SeqCst) == scrollcap::RUNNING && shots.len() < 100 {
+        let Ok(c) = hook.clicks.recv_timeout(Duration::from_millis(100)) else { continue };
+        if let Some(s) = capture_step(c, allow_own) {
+            shots.push(s);
+            st.steps_count.store(shots.len() as u32, Ordering::SeqCst);
+            let _ = app.emit_to("steps-hud", "steps:count", shots.len());
+        }
+    }
+    shots
+}
+
+fn run_steps(app: &AppHandle, preset: Preset) -> Result<(), String> {
+    let st = state(app);
+    st.steps_ctl.store(scrollcap::RUNNING, Ordering::SeqCst);
+    st.steps_count.store(0, Ordering::SeqCst);
+    let hook = steps::start()?;
+    st.steps_active.store(true, Ordering::SeqCst);
+    show_steps_hud(app);
+    let shots = collect_steps(app, &hook, false);
+    drop(hook);
+    st.steps_active.store(false, Ordering::SeqCst);
+    if let Some(w) = app.get_webview_window("steps-hud") {
+        let _ = w.close();
+    }
+    st.busy.store(false, Ordering::SeqCst);
+    if st.steps_ctl.load(Ordering::SeqCst) == scrollcap::CANCEL || shots.is_empty() {
+        let _ = app.emit("capture:cancelled", Value::Null);
+        return Ok(());
+    }
+    let source = Source { app: i18n::tr(&lang(app), "Passos", "Steps"), ..Default::default() };
+    let doc = build_steps_doc(&shots, source)?;
+    if preset.open_in_studio {
+        open_new_document(app, doc);
+    } else {
+        let path = new_library_path(&st.settings.lock().library_dir);
+        queue_write(app, WriteJob::Save { path, doc: Box::new(doc) });
+    }
+    Ok(())
+}
+
+/// HUD do modo passos: contador e botões, no topo do monitor principal, excluído das capturas.
+fn show_steps_hud(app: &AppHandle) {
+    if let Some(old) = app.get_webview_window("steps-hud") {
+        let _ = old.close();
+    }
+    let (w, h) = (420.0, 64.0);
+    let (lx, ly) = xcap::Monitor::all()
+        .ok()
+        .and_then(|ms| ms.into_iter().find(|m| m.is_primary().unwrap_or(false)))
+        .map(|m| {
+            let div = if cfg!(target_os = "macos") { 1.0 } else { app.get_webview_window("studio").and_then(|s| s.scale_factor().ok()).unwrap_or(1.0) };
+            ((m.x().unwrap_or(0) as f64 + m.width().unwrap_or(1280) as f64 / 2.0) / div - w / 2.0, m.y().unwrap_or(0) as f64 / div + 12.0)
+        })
+        .unwrap_or((400.0, 12.0));
+    let built = WebviewWindowBuilder::new(app, "steps-hud", WebviewUrl::App("steps.html".into()))
+        .title("Recorte — passos")
+        .inner_size(w, h)
+        .position(lx, ly)
+        .decorations(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .content_protected(true)
+        .build();
+    if let Err(e) = built {
+        eprintln!("[recorte] HUD dos passos: {e}");
+    }
+}
+
+#[tauri::command]
+fn steps_stop(app: AppHandle, cancel: bool) {
+    state(&app).steps_ctl.store(if cancel { scrollcap::CANCEL } else { scrollcap::STOP }, Ordering::SeqCst);
+}
+
+#[tauri::command]
+fn steps_count(app: AppHandle) -> u32 {
+    state(&app).steps_count.load(Ordering::SeqCst)
+}
+
+/// Autoteste do modo passos (Windows): três cliques sintéticos numa janela da própria app; confirma
+/// três páginas com o marcador no ponto de cada clique. Só clica se a janela estiver visível no ponto.
+fn selftest_steps(app: &AppHandle) -> Value {
+    if !cfg!(windows) {
+        return json!({ "skipped": "modo passos ainda não disponível neste sistema" });
+    }
+    let run = || -> Result<Value, String> {
+        let win = WebviewWindowBuilder::new(app, "steps-test", WebviewUrl::App("scrolltest.html".into()))
+            .title("Recorte — ensaio de passos")
+            .inner_size(520.0, 360.0)
+            .position(80.0, 80.0)
+            .always_on_top(true)
+            .build()
+            .map_err(|e| e.to_string())?;
+        std::thread::sleep(Duration::from_millis(1800));
+        let (pos, size) = (win.inner_position().map_err(|e| e.to_string())?, win.inner_size().map_err(|e| e.to_string())?);
+        let st = state(app);
+        st.steps_ctl.store(scrollcap::RUNNING, Ordering::SeqCst);
+        let hook = steps::start()?;
+        let points = [(0.3, 0.3), (0.7, 0.5), (0.5, 0.8)].map(|(fx, fy)| steps::Click { x: pos.x + (size.width as f64 * fx) as i32, y: pos.y + (size.height as f64 * fy) as i32 });
+        let app2 = app.clone();
+        let clicker = std::thread::spawn(move || {
+            for c in points {
+                if !scroll::owned_by_us(c.x, c.y) {
+                    return false;
+                }
+                steps::inject_click(c);
+                std::thread::sleep(Duration::from_millis(400));
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            state(&app2).steps_ctl.store(scrollcap::STOP, Ordering::SeqCst);
+            true
+        });
+        let shots = collect_steps(app, &hook, true);
+        drop(hook);
+        let clicked = clicker.join().unwrap_or(false);
+        let _ = win.close();
+        if !clicked {
+            return Err("a janela de ensaio está tapada por outra janela".into());
+        }
+        let doc = build_steps_doc(&shots, Source::default())?;
+        // O marcador de cada página tem de estar no ponto do clique, relativo à janela capturada.
+        let mut offsets = Vec::new();
+        for ((_, page), s) in doc.pages.iter().zip(&shots) {
+            let o = &page["objects"][0];
+            offsets.push(json!([o["x"], o["y"], s.img.width(), s.img.height(), o["label"]]));
+        }
+        let labels_ok = doc.pages.iter().enumerate().all(|(i, (_, p))| p["objects"][0]["label"] == json!((i + 1).to_string()));
+        // Cada marcador dentro da janela capturada e no sítio relativo do clique (±12 px: moldura).
+        let inside = shots.iter().zip(&points).all(|(s, c)| {
+            let (x, y) = s.at;
+            let (ex, ey) = (c.x - pos.x, c.y - pos.y);
+            x >= 0 && y >= 0 && (x as u32) < s.img.width() && (y as u32) < s.img.height() && (x - ex).abs() <= 12 && y >= ey && y - ey <= 60
+        });
+        Ok(json!({ "pages": doc.pages.len(), "markers": offsets, "pass": doc.pages.len() == 3 && labels_ok && inside }))
+    };
+    run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
 }
 
 fn new_library_path(dir: &Path) -> PathBuf {
@@ -1104,6 +1392,8 @@ struct DocView {
     path: PathBuf,
     name: String,
     page: Value,
+    /// Todas as páginas (STP-02); `page` é a primeira, por compatibilidade.
+    pages: Vec<Value>,
     meta: document::Meta,
 }
 
@@ -1112,6 +1402,7 @@ fn doc_view(o: &OpenDoc) -> Result<DocView, String> {
         path: o.path.clone(),
         name: o.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
         page: o.doc.first_page().cloned().ok_or("documento sem páginas")?,
+        pages: o.doc.pages.iter().map(|(_, p)| p.clone()).collect(),
         meta: o.doc.meta.clone(),
     })
 }
@@ -1302,7 +1593,7 @@ async fn doc_set_thumbnail(app: AppHandle, request: tauri::ipc::Request<'_>) -> 
 
 /// Grava a página editada (autosave do editor, DOC-02b).
 #[tauri::command]
-fn doc_save(app: AppHandle, page: Value, tags: Vec<String>) -> Result<(), String> {
+fn doc_save(app: AppHandle, page: Value, tags: Vec<String>, index: Option<usize>) -> Result<(), String> {
     if !page.is_object() || page["size"].as_array().map(|a| a.len()) != Some(2) {
         return Err("página inválida".into());
     }
@@ -1310,7 +1601,7 @@ fn doc_save(app: AppHandle, page: Value, tags: Vec<String>) -> Result<(), String
     let (path, doc) = {
         let mut g = st.open_doc.lock();
         let o = g.as_mut().ok_or("nenhum documento aberto")?;
-        if let Some((_, p)) = o.doc.pages.first_mut() {
+        if let Some((_, p)) = o.doc.pages.get_mut(index.unwrap_or(0)) {
             *p = page;
         }
         o.doc.meta.tags = tags.into_iter().map(|t| t.trim().to_string()).filter(|t| !t.is_empty()).collect();
@@ -1318,6 +1609,53 @@ fn doc_save(app: AppHandle, page: Value, tags: Vec<String>) -> Result<(), String
     };
     queue_write(&app, WriteJob::Save { path, doc: Box::new(doc) });
     Ok(())
+}
+
+/// Reordena ou remove páginas do documento aberto (STP-02): `order` é a lista de ids a manter.
+#[tauri::command]
+fn doc_pages(app: AppHandle, order: Vec<String>) -> Result<Vec<Value>, String> {
+    let st = state(&app);
+    let (path, doc, pages) = {
+        let mut g = st.open_doc.lock();
+        let o = g.as_mut().ok_or("nenhum documento aberto")?;
+        o.doc.reorder(&order)?;
+        (o.path.clone(), o.doc.clone(), o.doc.pages.iter().map(|(_, p)| p.clone()).collect())
+    };
+    queue_write(&app, WriteJob::Save { path, doc: Box::new(doc) });
+    Ok(pages)
+}
+
+/// Exporta várias páginas num PDF (STP-02). Corpo: PNGs seguidos, cada um precedido do tamanho em
+/// 4 bytes (big-endian). Cabeçalhos: x-name (codificado em URL), x-searchable ("1" = com texto).
+#[tauri::command]
+async fn export_pages(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
+    let InvokeBody::Raw(body) = request.body() else { return Err("corpo binário esperado".into()) };
+    let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(percent_decode);
+    let searchable = header("x-searchable").as_deref() == Some("1");
+    let name = share::safe_name(&header("x-name").unwrap_or_else(|| "recorte".into()));
+    let pngs = unpack_pngs(body)?;
+    let Some(dst) = app.dialog().file().add_filter(export::Format::Pdf.label_for(&lang(&app)), &["pdf"]).set_file_name(format!("{name}.pdf")).blocking_save_file() else { return Ok(None) };
+    let dst = dst.into_path().map_err(|e| e.to_string())?;
+    let app2 = app.clone();
+    let bytes = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let mut pages = Vec::new();
+        for png in pngs {
+            let img = image::load_from_memory(&png).map_err(|e| e.to_string())?.to_rgba8();
+            let layer = if searchable {
+                let lines = ocr::layout(img.width(), img.height(), img.as_raw()).map_err(|e| loc(&app2, &e))?;
+                let words: Vec<(String, [f64; 4])> = lines.into_iter().flat_map(|l| l.words).map(|w| (w.text, w.rect)).collect();
+                export::text_layer(img.height(), &words)
+            } else {
+                Vec::new()
+            };
+            pages.push((img, layer));
+        }
+        export::pdf_pages(&pages, 90)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    std::fs::write(&dst, bytes).map_err(|e| e.to_string())?;
+    Ok(Some(dst.to_string_lossy().to_string()))
 }
 
 #[tauri::command]
@@ -1981,6 +2319,8 @@ fn finish_selftest(app: &AppHandle) {
     report["scrolling"] = selftest_scroll(app);
     report["video"] = selftest_video(app);
     report["hdr"] = selftest_hdr();
+    report["steps"] = selftest_steps(app);
+    let steps_ok = report["steps"]["skipped"].is_string() || report["steps"]["pass"].as_bool().unwrap_or(false);
     let video_ok = report["video"]["skipped"].is_string() || report["video"]["pass"].as_bool().unwrap_or(false);
     let hdr_ok = report["hdr"]["pass"].as_bool().unwrap_or(true);
     let scroll_ok = report["scrolling"]["skipped"].is_string() || report["scrolling"]["pass"].as_bool().unwrap_or(false);
@@ -1995,7 +2335,8 @@ fn finish_selftest(app: &AppHandle) {
         && scroll_ok
         && video_ok
         && hdr_ok
-        && redact_ok;
+        && redact_ok
+        && steps_ok;
     report["pass"] = json!(pass);
     let out = std::env::temp_dir().join("recorte-selftest.json");
     let text = serde_json::to_string_pretty(&report).unwrap_or_default();
@@ -2087,6 +2428,11 @@ pub fn run() {
         scrolling: AtomicBool::new(false),
         video: Mutex::new(None),
         lang: Mutex::new(i18n::resolve(&settings.lang)),
+        steps_ctl: AtomicU8::new(0),
+        steps_count: AtomicU32::new(0),
+        steps_active: AtomicBool::new(false),
+        narration: Mutex::new(None),
+        narration_pcm: Mutex::new(None),
     };
 
     tauri::Builder::default()
@@ -2116,6 +2462,12 @@ pub fn run() {
             library_archive,
             library_restore,
             scroll_stop,
+            steps_stop,
+            steps_count,
+            doc_pages,
+            export_pages,
+            slides_narration,
+            slides_make,
             set_ui_lang,
             rec_info,
             rec_start,

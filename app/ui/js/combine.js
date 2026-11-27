@@ -10,7 +10,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 const PREFS = 'recorte.combine';
 
 /** Renderiza um item carregado por `combine_load` → { canvas, logical:[w,h], scale }. */
-async function renderItem(item) {
+export async function renderItem(item) {
   const page = item.page;
   page.background = { at: [0, 0], ...page.background };
   page.objects ??= []; page.effects ??= []; page.rotation ??= 0; page.outputScale ??= 1;

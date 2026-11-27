@@ -15,7 +15,7 @@ function dayLabel(iso) {
 const dur = (ms) => { const s = Math.round((ms || 0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const timeLabel = (iso) => new Date(iso).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
 
-export function createLibrary(root, { onOpen, ask, onCombine, onJoin, onBatch }) {
+export function createLibrary(root, { onOpen, ask, onCombine, onJoin, onBatch, onSlides }) {
   root.innerHTML = `
     <aside class="lib-side">
       <input type="search" class="lib-search" placeholder="${t('library.search.placeholder')}" aria-label="${t('library.search')}">
@@ -24,7 +24,7 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin, onBatch })
       <h4>${t('library.tags')}</h4><ul class="lib-filter" data-k="tag"></ul>
     </aside>
     <section class="lib-main">
-      <div class="lib-selbar" hidden><span data-count></span><button type="button" class="primary" data-combine>${t('library.combine')}</button><button type="button" class="primary" data-join>${t('library.join')}</button><button type="button" data-batch>${t('library.batch')}</button><span class="hint" data-mixed>${t('library.mixed')}</span><button type="button" data-clear>${t('library.clearSelection')}</button><span class="grow"></span><span class="hint">${t('library.selectHint')}</span></div>
+      <div class="lib-selbar" hidden><span data-count></span><button type="button" class="primary" data-combine>${t('library.combine')}</button><button type="button" class="primary" data-join>${t('library.join')}</button><button type="button" data-batch>${t('library.batch')}</button><button type="button" data-slides>${t('library.slides')}</button><span class="hint" data-mixed>${t('library.mixed')}</span><button type="button" data-clear>${t('library.clearSelection')}</button><span class="grow"></span><span class="hint">${t('library.selectHint')}</span></div>
       <div class="lib-grid" tabindex="0"></div></section>`;
   const $ = (s) => root.querySelector(s);
   const grid = $('.lib-grid'), search = $('.lib-search');
@@ -41,6 +41,7 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin, onBatch })
     selbar.querySelector('[data-combine]').hidden = !(kinds.size === 1 && kinds.has('image'));
     selbar.querySelector('[data-join]').hidden = !(kinds.size === 1 && kinds.has('video'));
     selbar.querySelector('[data-batch]').hidden = !(kinds.size === 1 && kinds.has('image'));
+    selbar.querySelector('[data-slides]').hidden = !(kinds.size === 1 && kinds.has('image'));
     selbar.querySelector('[data-mixed]').hidden = kinds.size < 2;
   }
 
@@ -120,6 +121,7 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin, onBatch })
     if (e.target.closest('[data-combine]')) onCombine?.(items.filter((i) => selection.has(i.id)).map((i) => i.id).slice(0, 30));
     if (e.target.closest('[data-join]')) onJoin?.(items.filter((i) => selection.has(i.id)).map((i) => i.id).slice(0, 30));
     if (e.target.closest('[data-batch]')) onBatch?.(items.filter((i) => selection.has(i.id)).map((i) => i.id).slice(0, 200));
+    if (e.target.closest('[data-slides]')) onSlides?.(items.filter((i) => selection.has(i.id)).map((i) => i.id).slice(0, 200));
   });
   const kindOf = (id) => items.find((i) => i.id === id)?.kind;
   grid.addEventListener('dblclick', (e) => { const c = e.target.closest('.card'); if (c) onOpen(c.dataset.id, kindOf(c.dataset.id)); });
@@ -143,9 +145,14 @@ export function createTray(root, { onOpen, max = 25 }) {
     lastKey = key;
     bust = Date.now();
     kinds = new Map(items.map((i) => [i.id, i.kind]));
-    root.innerHTML = items.map((it) => `<button class="tray-item${it.path === currentPath ? ' on' : ''}${it.kind === 'video' ? ' video' : ''}" data-id="${it.id}" title="${esc(it.app || it.name)} · ${timeLabel(it.createdAt)}">
+    root.innerHTML = items.map((it) => `<button class="tray-item${it.path === currentPath ? ' on' : ''}${it.kind === 'video' ? ' video' : ''}" data-id="${it.id}" draggable="${it.kind !== 'video'}" title="${esc(it.app || it.name)} · ${timeLabel(it.createdAt)}">
       <img src="${frameUrl('thumb/' + it.id, bust)}" alt=""></button>`).join('') || `<span class="muted">${t('library.tray.empty')}</span>`;
   }
   root.addEventListener('click', (e) => { const b = e.target.closest('[data-id]'); if (b) onOpen(b.dataset.id, kinds.get(b.dataset.id)); });
+  // Arrastar uma captura para uma zona de imagem de um modelo (TPL-02).
+  root.addEventListener('dragstart', (e) => {
+    const b = e.target.closest('[data-id]'); if (!b || kinds.get(b.dataset.id) === 'video') return e.preventDefault();
+    e.dataTransfer.setData('application/x-recorte-item', b.dataset.id); e.dataTransfer.effectAllowed = 'copy';
+  });
   return { refresh, setMax(n) { max = n; } };
 }

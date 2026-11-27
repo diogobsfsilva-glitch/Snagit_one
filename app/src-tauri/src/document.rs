@@ -215,6 +215,43 @@ impl Document {
     }
 
     /// Grava de forma atómica (ficheiro temporário na mesma pasta + rename).
+/// Acrescenta uma página com o fundo `img` e os objetos dados (STP-01/02). Devolve o id.
+    pub fn add_page(&mut self, img: &Rgba, pixel_scale: f64, objects: Vec<Value>) -> Result<String, String> {
+        let bg = encode_png(img)?;
+        let bg_name = asset_name(&bg);
+        self.assets.insert(bg_name.clone(), bg);
+        let id = format!("p-{}", uuid::Uuid::new_v4());
+        let page = json!({
+            "id": id,
+            "size": [img.width, img.height],
+            "pixelScale": pixel_scale,
+            "dpi": (96.0 * pixel_scale).round(),
+            "background": { "asset": bg_name, "size": [img.width, img.height] },
+            "crop": null,
+            "canvas": { "fill": "#00000000", "padding": 0 },
+            "objects": objects,
+            "effects": [],
+            "counters": { "step.numeric": 1, "step.lower": 1, "step.upper": 1 }
+        });
+        self.pages.push((id.clone(), page));
+        Ok(id)
+    }
+
+    /// Reordena as páginas pela lista de ids; as que não aparecem são removidas (fica pelo menos uma).
+    pub fn reorder(&mut self, ids: &[String]) -> Result<(), String> {
+        let mut next = Vec::new();
+        for id in ids {
+            if let Some(i) = self.pages.iter().position(|(pid, _)| pid == id) {
+                next.push(self.pages.remove(i));
+            }
+        }
+        if next.is_empty() {
+            return Err("o documento tem de ficar com pelo menos uma página".into());
+        }
+        self.pages = next;
+        Ok(())
+    }
+
     pub fn save(&mut self, path: &Path) -> Result<(), String> {
         self.gc_assets();
         self.manifest.modified_at = now();
@@ -314,6 +351,25 @@ pub fn peek(path: &Path) -> Result<(Manifest, Meta, Option<Vec<u8>>, (u32, u32))
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn varias_paginas() {
+        let px = vec![200u8; 4 * 4 * 4];
+        let img = Rgba { width: 4, height: 4, data: &px };
+        let mut d = Document::from_capture(&img, 1.0, None, Source::default(), "t").unwrap();
+        let first = d.pages[0].0.clone();
+        let p2 = d.add_page(&img, 1.0, vec![json!({ "id": "o1", "type": "step", "x": 1, "y": 1, "r": 2, "label": "2" })]).unwrap();
+        let p3 = d.add_page(&img, 1.0, vec![]).unwrap();
+        let path = std::env::temp_dir().join(format!("recorte-pag-{}.rcx", uuid::Uuid::new_v4()));
+        d.save(&path).unwrap();
+        let mut l = Document::load(&path).unwrap();
+        assert_eq!(l.pages.iter().map(|p| p.0.clone()).collect::<Vec<_>>(), vec![first.clone(), p2.clone(), p3.clone()]);
+        assert_eq!(l.pages[1].1["objects"][0]["label"], "2");
+        l.reorder(&[p3.clone(), first.clone()]).unwrap();
+        assert_eq!(l.pages.iter().map(|p| p.0.clone()).collect::<Vec<_>>(), vec![p3, first]);
+        assert!(l.reorder(&[]).is_err());
+        let _ = std::fs::remove_file(&path);
+    }
 
     fn img(w: u32, h: u32, v: u8) -> Vec<u8> {
         vec![v; (w * h * 4) as usize]

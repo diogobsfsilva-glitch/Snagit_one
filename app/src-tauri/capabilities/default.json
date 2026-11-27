@@ -12,7 +12,9 @@
     "scroll-test",
     "rec-hud",
     "rec-frame",
-    "video-test"
+    "video-test",
+    "steps-hud",
+    "steps-test"
   ],
   "permissions": [
     "core:default",

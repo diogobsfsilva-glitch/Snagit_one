@@ -56,6 +56,8 @@ windows = { version = "0.62", features = [
   "Win32_Graphics_Direct3D11",
   "Win32_Devices_Display",
   "Win32_Globalization",
+  "Win32_Graphics_Dwm",
+  "Win32_System_Threading",
 ] }
 
 [dev-dependencies]

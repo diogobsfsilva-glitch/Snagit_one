@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <title data-i18n="steps.title">Recorte — passos</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+    body { font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; color: #e6f0ee; }
+    .bar { box-sizing: border-box; height: 100%; display: flex; align-items: center; gap: 10px; padding: 0 12px;
+      background: #151f1d; border: 1px solid #273733; border-radius: 12px; }
+    .count { min-width: 30px; height: 30px; border-radius: 50%; background: #e5484d; color: #fff; font-weight: 700; display: grid; place-items: center; flex: none; }
+    .txt { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .txt b { font-weight: 600; }
+    .txt small { color: #88a19c; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    button { font: inherit; color: inherit; background: #1b2725; border: 1px solid #273733; border-radius: 8px; padding: 6px 10px; cursor: pointer; }
+    button.primary { background: #14b8a6; color: #032621; border-color: #14b8a6; font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="bar" role="status" aria-live="polite">
+    <span class="count" id="count">0</span>
+    <div class="txt"><b id="state" data-i18n="steps.state">A registar passos</b><small data-i18n="steps.hint">Cada clique noutra janela gera um passo</small></div>
+    <button id="cancel" data-i18n="common.cancel" data-i18n-title="steps.cancel.title" title="Descartar os passos">Cancelar</button>
+    <button id="stop" class="primary" data-i18n="steps.stop" data-i18n-title="steps.stop.title" title="Terminar e abrir o guia no Estúdio">Concluir</button>
+  </div>
+  <script type="module">
+    import { t, applyI18n } from './js/i18n.js';
+    applyI18n();
+    const { invoke } = window.__TAURI__.core;
+    const { listen } = window.__TAURI__.event;
+    const show = (n) => {
+      document.getElementById('count').textContent = n;
+      document.getElementById('state').textContent = t(n === 1 ? 'steps.count.one' : 'steps.count.other', { n });
+    };
+    show(await invoke('steps_count'));
+    await listen('steps:count', ({ payload }) => show(payload));
+    document.getElementById('stop').addEventListener('click', () => invoke('steps_stop', { cancel: false }));
+    document.getElementById('cancel').addEventListener('click', () => invoke('steps_stop', { cancel: true }));
+  </script>
+</body>
+</html>

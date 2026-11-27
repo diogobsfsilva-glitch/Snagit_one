@@ -120,7 +120,17 @@ fn pdf_text(s: &str) -> Vec<u8> {
 /// `words`: (texto, [x, y, largura, altura] em píxeis da imagem).
 pub fn pdf_searchable(png: &[u8], quality: u8, words: &[(String, [f64; 4])]) -> Result<Vec<u8>, String> {
     let img = image::load_from_memory_with_format(png, ImageFormat::Png).map_err(|e| e.to_string())?.to_rgba8();
-    let ph = img.height() as f64 * 0.75;
+    let layer = text_layer(img.height(), words);
+    pdf_pages(&[(img, layer)], quality)
+}
+
+fn pdf_with_jpeg(img: &RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
+    pdf_pages(&[(img.clone(), Vec::new())], quality)
+}
+
+/// Camada de texto invisível para uma página (OCR-04): cada palavra à sua posição e largura.
+pub fn text_layer(height: u32, words: &[(String, [f64; 4])]) -> Vec<u8> {
+    let ph = height as f64 * 0.75;
     let mut text = b"\nBT 3 Tr\n".to_vec();
     for (t, r) in words {
         if t.trim().is_empty() || r[2] <= 0.0 || r[3] <= 0.0 {
@@ -136,49 +146,54 @@ pub fn pdf_searchable(png: &[u8], quality: u8, words: &[(String, [f64; 4])]) -> 
         text.extend_from_slice(b") Tj\n");
     }
     text.extend_from_slice(b"ET");
-    pdf_build(&img, quality, &text)
+    text
 }
 
-fn pdf_with_jpeg(img: &RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
-    pdf_build(img, quality, b"")
-}
-
-fn pdf_build(img: &RgbaImage, quality: u8, text_layer: &[u8]) -> Result<Vec<u8>, String> {
-    let rgb = flatten(img);
-    let mut jpg = Vec::new();
-    image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, quality).encode_image(&rgb).map_err(|e| e.to_string())?;
-    let (w, h) = (img.width(), img.height());
-    let (pw, ph) = (w as f64 * 0.75, h as f64 * 0.75);
-    let mut content = format!("q {pw:.2} 0 0 {ph:.2} 0 0 cm /Im0 Do Q").into_bytes();
-    content.extend_from_slice(text_layer);
+/// PDF com uma ou várias páginas (STP-02): cada imagem numa página do seu tamanho, com camada de
+/// texto opcional. Objetos: 1 catálogo, 2 páginas, 3 informação, 4 fonte; depois, por página, a
+/// página, a imagem e o conteúdo.
+pub fn pdf_pages(pages: &[(RgbaImage, Vec<u8>)], quality: u8) -> Result<Vec<u8>, String> {
+    if pages.is_empty() {
+        return Err("sem páginas".into());
+    }
     let mut out: Vec<u8> = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
-    let mut offsets = Vec::new();
+    let mut offsets: Vec<usize> = Vec::new();
     let mut obj = |out: &mut Vec<u8>, body: &[u8]| {
         offsets.push(out.len());
         out.extend_from_slice(format!("{} 0 obj\n", offsets.len()).as_bytes());
         out.extend_from_slice(body);
         out.extend_from_slice(b"\nendobj\n");
     };
+    let kids: Vec<String> = (0..pages.len()).map(|i| format!("{} 0 R", 5 + i * 3)).collect();
     obj(&mut out, b"<< /Type /Catalog /Pages 2 0 R >>");
-    obj(&mut out, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-    obj(&mut out, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {ph:.2}] /Resources << /XObject << /Im0 4 0 R >> /Font << /F1 7 0 R >> >> /Contents 5 0 R >>").as_bytes());
-    let mut image_obj = format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n", jpg.len()).into_bytes();
-    image_obj.extend_from_slice(&jpg);
-    image_obj.extend_from_slice(b"\nendstream");
-    obj(&mut out, &image_obj);
-    let mut content_obj = format!("<< /Length {} >>\nstream\n", content.len()).into_bytes();
-    content_obj.extend_from_slice(&content);
-    content_obj.extend_from_slice(b"\nendstream");
-    obj(&mut out, &content_obj);
+    obj(&mut out, format!("<< /Type /Pages /Kids [{}] /Count {} >>", kids.join(" "), pages.len()).as_bytes());
     obj(&mut out, format!("<< /Producer (Recorte {}) >>", env!("CARGO_PKG_VERSION")).as_bytes());
     obj(&mut out, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
+    for (i, (img, layer)) in pages.iter().enumerate() {
+        let rgb = flatten(img);
+        let mut jpg = Vec::new();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, quality).encode_image(&rgb).map_err(|e| e.to_string())?;
+        let (w, h) = (img.width(), img.height());
+        let (pw, ph) = (w as f64 * 0.75, h as f64 * 0.75);
+        let (image_id, content_id) = (6 + i * 3, 7 + i * 3);
+        obj(&mut out, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {ph:.2}] /Resources << /XObject << /Im0 {image_id} 0 R >> /Font << /F1 4 0 R >> >> /Contents {content_id} 0 R >>").as_bytes());
+        let mut image_obj = format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n", jpg.len()).into_bytes();
+        image_obj.extend_from_slice(&jpg);
+        image_obj.extend_from_slice(b"\nendstream");
+        obj(&mut out, &image_obj);
+        let mut content = format!("q {pw:.2} 0 0 {ph:.2} 0 0 cm /Im0 Do Q").into_bytes();
+        content.extend_from_slice(layer);
+        let mut content_obj = format!("<< /Length {} >>\nstream\n", content.len()).into_bytes();
+        content_obj.extend_from_slice(&content);
+        content_obj.extend_from_slice(b"\nendstream");
+        obj(&mut out, &content_obj);
+    }
     let xref = out.len();
     out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
     for o in &offsets {
         out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
     }
-    // Objeto 6 = informação; 7 = fonte (para a camada de texto do PDF pesquisável).
-    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R /Info 6 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1).as_bytes());
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R /Info 3 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1).as_bytes());
     Ok(out)
 }
 
@@ -197,10 +212,15 @@ mod tests {
         let expected: &[u8] = &[b'(', b'n', b'.', 0xBA, b' ', b'\\', b'(', b'7', b'\\', b')', b')', b' ', b'T', b'j'];
         assert!(pdf.windows(expected.len()).any(|w| w == expected), "texto com «º» e parênteses");
         assert!(pdf.windows(2).any(|w| w == [b' ', 0x80]), "€ em cp1252");
-        assert!(s.contains("/BaseFont /Helvetica") && s.contains("/Font << /F1 7 0 R >>"));
+        assert!(s.contains("/BaseFont /Helvetica") && s.contains("/Font << /F1 4 0 R >>"));
         // O PDF sem texto continua válido e com a mesma estrutura.
         let plain = convert(&sample_png(), Format::Pdf, 85).unwrap();
-        assert!(String::from_utf8_lossy(&plain).contains("/Info 6 0 R"));
+        assert!(String::from_utf8_lossy(&plain).contains("/Info 3 0 R"));
+        // Várias páginas: uma /Page por imagem e a contagem certa.
+        let img = image::load_from_memory(&sample_png()).unwrap().to_rgba8();
+        let multi = pdf_pages(&[(img.clone(), Vec::new()), (img.clone(), Vec::new()), (img, Vec::new())], 80).unwrap();
+        let m = String::from_utf8_lossy(&multi);
+        assert!(m.contains("/Count 3") && m.matches("/Type /Page ").count() == 3, "páginas");
     }
 
     fn sample_png() -> Vec<u8> {
