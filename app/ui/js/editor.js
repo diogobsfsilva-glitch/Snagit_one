@@ -62,6 +62,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   // Documento de várias páginas (STP-02): `pages` guarda todas; `page` é a que se edita.
   let pages = [], pageIndex = 0;
   let tool = 'select', selected = null, drag = null, editingText = null, cropRect = null;
+  let erasedCount = 0; // zonas apagadas desde que a ferramenta Apagar foi escolhida (aviso no painel)
   let zoom = 'fit', dirty = false, saveTimer = 0, renderPending = false, lastOx = 0, lastOy = 0;
   let stamps = null, stampQuery = '';
   let cursors = null;                                        // galeria de cursores (TL-14)
@@ -260,6 +261,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     commitText();
     if (t !== 'crop') cropRect = null;
     tool = t;
+    erasedCount = 0;
     root.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
     view.style.cursor = ui.style.cursor = t === 'select' ? 'default' : t === 'text' ? 'text' : 'crosshair';
     if (t !== 'select') selected = null;
@@ -389,6 +391,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       if (!o.a) normRect(o);
       if (o.type === 'callout') { o.tail = [o.x + o.w * 0.2, o.y + o.h + Math.max(24, o.h * 0.6)]; selected = o; change(); startTextEdit(o, true); return; }
       if (o.type === 'patch' && tool === 'smartmove') { liftRegion(o); return; }
+      // Apagar: a zona já fica preenchida ao largar. Não a deixar selecionada — o botão «Apagar» do
+      // painel removia o próprio preenchimento e o texto voltava (parecia que nada acontecia).
+      if (o.type === 'patch' && tool === 'erase') { selected = null; erasedCount++; change(); return; }
       selected = o; change(); return;
     }
     if (d.kind === 'crop') { renderProps(); return; }
@@ -807,6 +812,14 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     } else if (cropRect) {
       h += `<h3>${t('editor.tool.crop')}</h3><p class="hint">${Math.round(cropRect.w)} × ${Math.round(cropRect.h)} px</p>
         <div class="row"><button data-a="crop-apply" class="primary">${t('editor.crop.apply')}</button><button data-a="crop-cancel">${t('common.cancel')}</button></div>`;
+    } else if (o && o.type === 'patch' && (!o._tool || tool === 'erase')) {
+      if (o._tool) {
+        h += `<h3>${t('editor.tool.erase')}</h3><p class="hint">${t('editor.erase.hint')}</p>`;
+        if (erasedCount) h += `<p class="hint ok">${t('editor.erase.done', { n: erasedCount })}</p>`;
+      } else {
+        h += `<h3>${t('editor.erase.selected')}</h3><p class="hint">${t('editor.erase.selectedHint')}</p>
+          <div class="row"><button data-a="deselect" class="primary">${t('editor.erase.finish')}</button><button data-a="del" title="${t('editor.erase.restore.title')}">${t('editor.erase.restore')}</button></div>`;
+      }
     } else if (o) {
       const name = OBJECT_NAMES[o.type];
       h += `<h3>${name}${o._tool ? ` <small>${t('editor.props.toolStyle')}</small>` : ''}</h3>`;
@@ -981,6 +994,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       case 'back': return reorder(-1);
       case 'dup': return duplicate();
       case 'del': return removeSelected();
+      case 'deselect': selected = null; render(); return renderProps();
       case 'rotl': return rotate(-90);
       case 'rotr': return rotate(90);
       case 'fliph': return flip('h');

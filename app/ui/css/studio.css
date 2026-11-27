@@ -24,6 +24,7 @@ input[type=color] { width: 34px; height: 28px; padding: 2px; }
 .muted { color: var(--muted); }
 .muted.big { font-size: 15px; padding: 40px; text-align: center; }
 .hint { color: var(--muted); font-size: 12px; }
+.hint.ok { color: var(--accent); font-weight: 600; }
 .err { color: var(--danger); }
 
 /* barra superior */
