@@ -2673,6 +2673,16 @@ fn selftest_printer(app: &AppHandle) -> Value {
     run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
 }
 
+/// Barra de captura: ajusta a largura da janela ao conteúdo, sem passar da largura do ecrã.
+#[tauri::command]
+fn hud_fit(app: AppHandle, width: f64) {
+    if let Some(w) = app.get_webview_window("hud") {
+        let max = w.current_monitor().ok().flatten().map(|m| m.size().width as f64 / m.scale_factor() - 40.0).unwrap_or(1400.0);
+        let h = w.inner_size().ok().zip(w.scale_factor().ok()).map(|(s, k)| s.height as f64 / k).unwrap_or(64.0);
+        let _ = w.set_size(tauri::LogicalSize::new(width.clamp(320.0, max.max(320.0)), h));
+    }
+}
+
 #[tauri::command]
 fn printer_status() -> bool {
     printer::installed()
@@ -3216,6 +3226,7 @@ pub fn run() {
             import_snagx,
             printer_status,
             printer_setup,
+            hud_fit,
             thumbs_status,
             thumbs_setup,
             dest_save,

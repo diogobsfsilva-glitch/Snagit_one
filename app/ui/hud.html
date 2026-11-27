@@ -12,12 +12,14 @@
     .bar { display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 8px; }
     .grip { width: 12px; height: 36px; cursor: grab; border-radius: 4px; flex: none;
       background: repeating-linear-gradient(0deg, #2b3d3a 0 2px, transparent 2px 5px); }
-    button { background: #22312e; color: var(--fg); border: 1px solid #2f4440; border-radius: 8px; padding: 7px 10px; font: inherit; cursor: pointer; white-space: nowrap; }
+    button { background: #22312e; color: var(--fg); border: 1px solid #2f4440; border-radius: 8px; padding: 7px 10px; font: inherit; cursor: pointer; white-space: nowrap; flex: none; }
+    /* Predefinição: nome em cima e atalho por baixo (poupa largura; nada fica cortado). */
+    #presets button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; padding: 4px 10px; min-height: 40px; line-height: 1.15; }
     button:hover { border-color: var(--accent); }
     button.primary { background: var(--accent); border-color: var(--accent); color: #04120f; font-weight: 600; }
-    kbd { font: 11px ui-monospace, monospace; opacity: .7; margin-left: 4px; }
-    #presets { display: flex; gap: 6px; overflow: hidden; }
-    .status { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+    kbd { font: 10px ui-monospace, monospace; opacity: .75; }
+    #presets { display: flex; gap: 6px; flex: none; }
+    .status { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 60px; max-width: 220px; flex: 0 1 auto; }
     .status b { color: var(--fg); }
     .err { color: #ff8a80; }
     #count { position: fixed; inset: 0; display: none; place-items: center; background: var(--bg); font: 700 28px system-ui; color: var(--accent); }
@@ -44,8 +46,21 @@
     async function loadPresets() {
       const presets = await invoke('presets_get');
       document.getElementById('presets').innerHTML = presets.slice(0, 4).map((p, i) =>
-        `<button class="${i === 0 ? 'primary' : ''}" data-id="${p.id}" title="${p.name}">${p.name}${p.hotkey ? `<kbd>${label(p.hotkey)}</kbd>` : ''}</button>`).join('');
+        `<button class="${i === 0 ? 'primary' : ''}" data-id="${p.id}" title="${p.name}"><span>${p.name}</span>${p.hotkey ? `<kbd>${label(p.hotkey)}</kbd>` : ''}</button>`).join('');
+      fit();
     }
+    // A janela ajusta a largura ao conteúdo (a escala do ecrã e os nomes das predefinições variam).
+    function fit() {
+      if (isControl) return;
+      requestAnimationFrame(() => {
+        const bar = document.querySelector('.bar');
+        const prev = bar.style.width; bar.style.width = 'max-content';
+        const need = Math.ceil(bar.scrollWidth) + 2; bar.style.width = prev;
+        invoke('hud_fit', { width: need }).catch(() => {});
+      });
+    }
+    // O estado é secundário: se não couber, fica com reticências e o texto completo na dica.
+    new MutationObserver(() => { status.title = status.textContent; }).observe(status, { childList: true, subtree: true, characterData: true });
     document.getElementById('presets').addEventListener('click', (e) => {
       const b = e.target.closest('[data-id]'); if (b) invoke('start_capture', { presetId: b.dataset.id });
     });

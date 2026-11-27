@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="pt-PT">
+<head><meta charset="utf-8"><title>Recorte — ensaio da barra de captura</title></head>
+<body>
+  <!-- Banco de ensaio da barra de captura (hud.html) com as predefinições de origem da app. A largura da
+       «janela» começa em 720 px (o tamanho inicial) e segue o pedido «hud_fit» da barra.
+       Uso: /harness/hud-harness.html?presets=default (e &lang=en-US). -->
+  <script>
+    fetch('/ui/hud.html', { cache: 'no-store' }).then((r) => r.text()).then((html) => {
+      html = html.replace('<head>', '<head><base href="/ui/"><style>html { width: var(--w, 720px); height: 64px !important; outline: 1px dashed #888; }</style><script src="/harness/mock-tauri.js"><\/script>');
+      document.open(); document.write(html); document.close();
+    });
+  </script>
+</body>
+</html>

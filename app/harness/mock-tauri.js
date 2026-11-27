@@ -19,6 +19,12 @@
     { id: 'regiao', name: 'Região', mode: 'region', delaySec: 0, captureCursor: true, copyToClipboard: false, openInStudio: true, hotkey: 'CommandOrControl+Shift+2', effects: [] },
     { id: 'janela', name: 'Janela', mode: 'window', delaySec: 0, captureCursor: true, copyToClipboard: false, openInStudio: true, hotkey: 'CommandOrControl+Shift+1', effects: [] },
   ];
+  // `?presets=default`: as predefinições de origem da app (para ensaiar a barra de captura).
+  if (new URLSearchParams(location.search).get('presets') === 'default') {
+    const p = (id, name, mode, hotkey, copy) => ({ id, name, mode, delaySec: 0, captureCursor: true, copyToClipboard: copy, openInStudio: !copy, hotkey, effects: [] });
+    presets = [p('regiao', 'Região', 'region', 'CommandOrControl+Shift+2', false), p('janela', 'Janela', 'window', 'CommandOrControl+Shift+1', false),
+      p('ecra', 'Ecrã inteiro', 'fullscreen', 'CommandOrControl+Shift+9', false), p('rapida', 'Região → área de transferência', 'region', 'CommandOrControl+Shift+8', true)];
+  }
   let settings = { libraryDir: 'C:\\Users\\exemplo\\Documents\\Recorte', captureMetadata: { app: true, windowTitle: false, url: false }, trayMaxItems: 25, showCaptureBar: true, autoOcr: true, programs: [{ name: 'Editor de imagem', path: 'C:\\Programas\\editor.exe' }], lang: 'auto' };
   // Idioma (NF-06): `?lang=en-US` ou `#lang=en-US` (também pt-PT/auto) define settings.lang antes de os módulos carregarem.
   const forcedLang = new URLSearchParams(location.search).get('lang') || (location.hash.match(/lang=([\w-]+)/) || [])[1];
@@ -67,6 +73,7 @@
     doc_pages: (a) => { pages = a.order.map((id) => pages.find((p) => p.id === id)).filter(Boolean); window.__pageOrder = pages.map((p) => p.id); return JSON.parse(JSON.stringify(pages)); },
     export_pages: (b, o) => { window.__lastPages = { bytes: b, headers: o?.headers }; return 'C:\\exemplo\\guia.pdf'; },
     steps_count: () => 0, steps_stop: () => null,
+    hud_fit: (a) => { window.__hudFit = a.width; document.documentElement.style.setProperty('--w', Math.min(a.width, 1600) + 'px'); },
     // v2 M7: destinos, histórico, importação, impressora e miniaturas.
     dest_save: (a) => { const d = { ...a.dest, id: a.dest.id || 'd' + Date.now() }; settings.destinations = [...(settings.destinations || []).filter((x) => x.id !== d.id), d]; window.__destPass = a.password; return d; },
     dest_delete: (a) => { settings.destinations = (settings.destinations || []).filter((x) => x.id !== a.id); },
