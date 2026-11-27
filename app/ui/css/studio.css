@@ -283,3 +283,15 @@ span.tpl-thumb.steps { display: grid; place-items: center; font-size: 42px; font
 /* Ícones genéricos (SIM-03): pré-visualização na cor atual */
 .stamps.icons img { filter: none; }
 .stamps.icons .stamp { background: #fff; }
+
+/* Partilha e integração (v2 M7) */
+.dest-list { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.dest-list li { display: flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; }
+.dest-list li small { color: var(--muted); }
+.dest-form { display: flex; flex-direction: column; gap: 6px; margin: 8px 0; padding: 10px; border: 1px solid var(--line); border-radius: 8px; }
+.dest-form[hidden] { display: none; }
+.history-dialog { width: min(900px, 94vw); height: min(620px, 88vh); }
+.history { width: 100%; border-collapse: collapse; font-size: 12px; }
+.history th, .history td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.history td.target { word-break: break-all; color: var(--muted); }
+.history-wrap { flex: 1; overflow: auto; padding: 0 16px; }

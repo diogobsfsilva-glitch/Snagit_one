@@ -43,7 +43,8 @@ npm run dev                   # app em modo de desenvolvimento
 npm run selftest              # autoteste (exclusão do HUD, 3 ciclos, .rcx gravados/indexados/reabertos)
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # testes do núcleo
 node ui/js/simplify.test.mjs                            # (e layout/pixels/batch/templatecore .test.mjs) testes da interface
-npx tauri build --bundles nsis,msi                      # instaladores Windows
+npm run build:thumbs                                     # DLL das miniaturas no Explorador (Windows)
+npx tauri build --bundles nsis,msi --config '{"bundle":{"resources":{"../thumbs/target/release/recorte_thumbs.dll":"recorte_thumbs.dll"}}}'   # instaladores Windows
 npx tauri build --target universal-apple-darwin --bundles app,dmg   # macOS universal
 ```
 
@@ -90,5 +91,9 @@ app/
     ├── slides.rs             vídeo a partir de imagens: linha temporal, transições, codificação
     ├── pan.rs                panorâmica manual (deslocamento nos dois eixos) e várias áreas
     ├── menus.rs              menus abertos no ecrã (menu em cascata)
-    └── fx.rs                 efeitos da gravação (cursor, cliques) e redução de ruído
+    ├── fx.rs                 efeitos da gravação (cursor, cliques) e redução de ruído
+    ├── upload.rs             FTP, SFTP, cofre de palavras-passe e histórico de partilhas
+    ├── snagx.rs              importar .snagx (leitor clean-room)
+    ├── printer.rs            impressora virtual (porta de ficheiro + leitor de PDF do Windows)
+    └── thumbs.rs             registo das miniaturas no Explorador (DLL em app/thumbs)
 ```

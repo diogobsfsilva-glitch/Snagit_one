@@ -47,13 +47,24 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: app/src-tauri
+          workspaces: |
+            app/src-tauri
+            app/thumbs
 
       - name: Dependências npm (CLI do Tauri)
         run: npm ci
 
       - name: Testes unitários (Rust)
         run: cargo test --manifest-path src-tauri/Cargo.toml --lib
+
+      # Miniaturas no Explorador (LIB-08): DLL própria, incluída no instalador e usada pelo autoteste.
+      - name: Miniaturas do Explorador (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          cargo test --manifest-path thumbs/Cargo.toml
+          # Leitor de PDF do Windows: à parte (com a Media Foundation no mesmo processo a saída fica presa).
+          cargo test --manifest-path src-tauri/Cargo.toml --lib printer -- --ignored
+          cargo build --release --manifest-path thumbs/Cargo.toml --target-dir thumbs/target
 
       - name: Verificar sintaxe dos módulos da interface
         shell: bash
@@ -98,6 +109,7 @@ jobs:
         run: |
           args=(--target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --ci)
           if [ -n "$WIN_SIGN_CONFIG" ]; then args+=(--config "$WIN_SIGN_CONFIG"); fi
+          if [ "$RUNNER_OS" = "Windows" ]; then args+=(--config '{"bundle":{"resources":{"../thumbs/target/release/recorte_thumbs.dll":"recorte_thumbs.dll"}}}'); fi
           if [ -z "$APPLE_CERTIFICATE" ]; then unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; fi
           npx tauri build "${args[@]}"
 
@@ -109,6 +121,7 @@ jobs:
         shell: pwsh
         run: |
           $exe = "src-tauri/target/${{ matrix.target }}/release/recorte.exe"
+          $env:RECORTE_THUMBS_DLL = (Resolve-Path thumbs/target/release/recorte_thumbs.dll).Path
           $p = Start-Process -FilePath $exe -ArgumentList '--selftest' -PassThru
           if (-not $p.WaitForExit(120000)) { Stop-Process -Id $p.Id -Force; throw 'autoteste excedeu o tempo' }
           Get-Content "$env:TEMP/recorte-selftest.json" -Raw

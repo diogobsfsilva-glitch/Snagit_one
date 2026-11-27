@@ -1,0 +1,27 @@
+[package]
+name = "recorte-thumbs"
+version = "0.2.0"
+edition = "2021"
+description = "Miniaturas dos documentos .rcx no Explorador do Windows (LIB-08)"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_PropertiesSystem",
+  "Win32_Graphics_Gdi",
+] }
+windows-core = "0.62"
+
+[dependencies]
+zip = { version = "9", default-features = false, features = ["deflate"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+
+[profile.release]
+lto = "thin"
+opt-level = "s"

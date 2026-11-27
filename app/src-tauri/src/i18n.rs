@@ -32,6 +32,17 @@ pub fn tr(lang: &str, pt: &str, en: &str) -> String {
 
 /// Mensagens conhecidas (início em pt-PT → texto em en-US).
 const MESSAGES: &[(&str, &str)] = &[
+    ("a biblioteca das miniaturas não foi encontrada", "the thumbnail library wasn't found"),
+    ("este ficheiro não é um documento .snagx válido", "this file isn't a valid .snagx document"),
+    ("o documento não tem páginas", "the document has no pages"),
+    ("a operação foi cancelada ou o Windows recusou-a", "the operation was cancelled or Windows refused it"),
+    ("Este Windows não tem codificador de HEIF", "This Windows has no HEIF encoder: install “HEIF Image Extensions” and “HEVC Video Extensions” from the Microsoft Store."),
+    ("servidor inválido", "invalid server"),
+    ("utilizador inválido", "invalid user name"),
+    ("pasta inválida", "invalid folder"),
+    ("destino desconhecido", "unknown destination"),
+    ("SFTP: acesso recusado", "SFTP: access denied. SFTP uses your SSH keys (e.g. ~/.ssh/id_ed25519); make sure the public key is on the server."),
+    ("SFTP: o cliente «sftp» não foi encontrado", "SFTP: the “sftp” client wasn't found (Windows: Settings → Optional features → OpenSSH Client)."),
     ("Não foi encontrado nenhum menu aberto", "No open menu was found. Open the menu during the countdown, then wait."),
     ("A panorâmica ficou grande demais", "The panorama got too large: it was saved up to this point."),
     ("A área de transferência não tem nenhuma imagem", "The clipboard doesn't contain an image."),

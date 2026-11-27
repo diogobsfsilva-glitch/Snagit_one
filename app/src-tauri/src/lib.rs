@@ -18,6 +18,7 @@ mod scrollcap;
 mod mf;
 mod wasapi;
 mod recorder;
+mod upload;
 mod videoedit;
 mod uia;
 mod email;
@@ -25,6 +26,9 @@ mod hdr;
 mod i18n;
 mod redact;
 mod slides;
+mod printer;
+mod thumbs;
+mod snagx;
 mod steps;
 pub mod document;
 pub mod export;
@@ -132,6 +136,8 @@ pub struct AppState {
     steps_ctl: AtomicU8,
     steps_count: AtomicU32,
     steps_active: AtomicBool,
+    /// O vigia da impressora virtual já está a correr.
+    printer_watch: AtomicBool,
     /// Narração do vídeo de imagens (VID-09): microfone a gravar e o PCM da última narração.
     narration: Mutex<Option<(wasapi::Source, Instant)>>,
     narration_pcm: Mutex<Option<Vec<i16>>>,
@@ -2060,6 +2066,7 @@ async fn export_pages(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resul
     .await
     .map_err(|e| e.to_string())??;
     std::fs::write(&dst, bytes).map_err(|e| e.to_string())?;
+    upload::record(&state(&app).data_dir, "pdf", &name, &dst.to_string_lossy(), None);
     Ok(Some(dst.to_string_lossy().to_string()))
 }
 
@@ -2126,6 +2133,7 @@ async fn export_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resul
     let Some(picked) = picked else { return Ok(None) };
     let path = picked.into_path().map_err(|e| e.to_string())?;
     std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    upload::record(&state(&app).data_dir, format.extension(), &name, &path.to_string_lossy(), None);
     Ok(Some(path.to_string_lossy().to_string()))
 }
 
@@ -2282,8 +2290,12 @@ fn share_file(app: &AppHandle, png: &[u8], name: &str) -> Result<PathBuf, String
 async fn share_open_with(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
     let InvokeBody::Raw(png) = request.body() else { return Err("corpo binário esperado".into()) };
     let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(percent_decode);
-    let path = share_file(&app, png, &header("x-name").unwrap_or_else(|| "recorte".into()))?;
-    share::open_with(&path, header("x-program").as_deref())
+    let name = header("x-name").unwrap_or_else(|| "recorte".into());
+    let path = share_file(&app, png, &name)?;
+    let program = header("x-program");
+    share::open_with(&path, program.as_deref())?;
+    upload::record(&state(&app).data_dir, "open", &name, program.as_deref().filter(|p| !p.is_empty()).unwrap_or("—"), None);
+    Ok(())
 }
 
 /// Cria uma mensagem no cliente de e-mail predefinido com a imagem renderizada em anexo (OUT-04).
@@ -2295,7 +2307,114 @@ async fn share_email(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result
     let path = share_file(&app, png, &name)?;
     let subject = if state(&app).lang.lock().as_str() == "en-US" { format!("Capture: {name}") } else { format!("Captura: {name}") };
     let out = tauri::async_runtime::spawn_blocking(move || email::compose(&path, &subject)).await.map_err(|e| e.to_string())?.map_err(|e| loc(&app, &e))?;
+    if out != email::Outcome::Cancelled {
+        upload::record(&state(&app).data_dir, "email", &name, "", None);
+    }
     Ok(if out == email::Outcome::Cancelled { "cancelled".into() } else { "opened".into() })
+}
+
+// ---------------------------------------------------------------------------------------------
+// Envio para servidores (OUT-06) e histórico de partilhas (OUT-08)
+// ---------------------------------------------------------------------------------------------
+
+/// Cria ou atualiza um destino. A palavra-passe (FTP) vai para o cofre do sistema, nunca para as
+/// definições; `None` mantém a que já lá estava.
+#[tauri::command]
+fn dest_save(app: AppHandle, dest: upload::Destination, password: Option<String>) -> Result<upload::Destination, String> {
+    let mut d = dest;
+    upload::validate(&d).map_err(|e| loc(&app, &e))?;
+    if d.id.trim().is_empty() {
+        d.id = uuid::Uuid::new_v4().to_string();
+    }
+    if d.kind == upload::Kind::Ftp {
+        if let Some(p) = password.filter(|p| !p.is_empty()) {
+            upload::secret::set(&d.secret_key(), &p)?;
+        }
+    } else {
+        upload::secret::delete(&d.secret_key());
+    }
+    let st = state(&app);
+    let mut s = st.settings.lock();
+    match s.destinations.iter_mut().find(|x| x.id == d.id) {
+        Some(x) => *x = d.clone(),
+        None => s.destinations.push(d.clone()),
+    }
+    st.store.save_settings(&s)?;
+    Ok(d)
+}
+
+#[tauri::command]
+fn dest_delete(app: AppHandle, id: String) -> Result<(), String> {
+    let st = state(&app);
+    let mut s = st.settings.lock();
+    if let Some(d) = s.destinations.iter().find(|x| x.id == id) {
+        upload::secret::delete(&d.secret_key());
+    }
+    s.destinations.retain(|x| x.id != id);
+    st.store.save_settings(&s)
+}
+
+fn find_dest(app: &AppHandle, id: &str) -> Result<upload::Destination, String> {
+    state(app).settings.lock().destinations.iter().find(|d| d.id == id).cloned().ok_or_else(|| "destino desconhecido".to_string())
+}
+
+/// Experimenta a ligação (FTP: entrar e mudar para a pasta; SFTP: `pwd`).
+#[tauri::command]
+async fn dest_test(app: AppHandle, id: String) -> Result<(), String> {
+    let d = find_dest(&app, &id)?;
+    tauri::async_runtime::spawn_blocking(move || match d.kind {
+        upload::Kind::Ftp => upload::ftp_test(&d, &upload::secret::get(&d.secret_key()).unwrap_or_default()),
+        upload::Kind::Sftp => upload::sftp_test(&d),
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| loc(&app, &e))
+}
+
+/// Envia a página renderizada (PNG no corpo) para um destino. Cabeçalhos: x-dest (id), x-name e
+/// x-format (codificados em URL). Devolve o link público, se houver, ou o destino.
+#[tauri::command]
+async fn share_upload(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let InvokeBody::Raw(png) = request.body() else { return Err("corpo binário esperado".into()) };
+    let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(percent_decode);
+    let d = find_dest(&app, &header("x-dest").unwrap_or_default())?;
+    let format: export::Format = serde_json::from_value(Value::String(header("x-format").unwrap_or_else(|| "png".into()))).map_err(|_| "formato desconhecido")?;
+    let base = share::safe_name(&header("x-name").unwrap_or_else(|| "recorte".into()));
+    let name = format!("{base}.{}", format.extension());
+    let bytes = export::convert(png, format, 90)?;
+    let data_dir = state(&app).data_dir.clone();
+    let (d2, n2, dd) = (d.clone(), name.clone(), data_dir.clone());
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        match d2.kind {
+            upload::Kind::Ftp => upload::ftp_put(&d2, &upload::secret::get(&d2.secret_key()).unwrap_or_default(), &n2, &bytes),
+            upload::Kind::Sftp => {
+                let tmp = upload::temp_file(&dd, &n2, &bytes)?;
+                let r = upload::sftp_put(&d2, &tmp, &n2);
+                if let Some(parent) = tmp.parent() {
+                    let _ = std::fs::remove_dir_all(parent);
+                }
+                r
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| loc(&app, &e))?;
+    let kind = if d.kind == upload::Kind::Ftp { "ftp" } else { "sftp" };
+    let target = format!("{kind}://{}@{}/{}", d.user, d.host, d.dir.trim_matches('/'));
+    let link = d.link(&name);
+    upload::record(&data_dir, kind, &name, &target, link.clone());
+    Ok(link.unwrap_or(target))
+}
+
+#[tauri::command]
+fn share_history(app: AppHandle, limit: Option<usize>) -> Vec<upload::Entry> {
+    upload::list(&state(&app).data_dir, limit.unwrap_or(500))
+}
+
+#[tauri::command]
+fn share_history_clear(app: AppHandle) -> Result<(), String> {
+    upload::clear(&state(&app).data_dir)
 }
 
 /// Mostra na pasta o documento aberto ou um item da biblioteca (OUT-05).
@@ -2385,6 +2504,183 @@ fn open_new_document(app: &AppHandle, doc: Document) -> PathBuf {
     let seq = st.seq.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = app.emit_to("studio", "studio:open", json!({ "path": path, "seq": seq, "fromCapture": false, "selftest": false }));
     path
+}
+
+// ---------------------------------------------------------------------------------------------
+// Importar .snagx (OUT-10) e impressora virtual (OUT-09)
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportResult {
+    path: String,
+    pages: usize,
+    skipped: usize,
+}
+
+/// Escolhe um documento .snagx, converte-o e abre-o no Estúdio (fica na biblioteca como .rcx).
+#[tauri::command]
+async fn import_snagx(app: AppHandle) -> Result<Option<ImportResult>, String> {
+    let filter = i18n::tr(&lang(&app), "Documento de captura", "Capture document");
+    let Some(p) = app.dialog().file().add_filter(&filter, &["snagx"]).blocking_pick_file() else { return Ok(None) };
+    let path = p.into_path().map_err(|e| e.to_string())?;
+    if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0) > 500 * 1024 * 1024 {
+        return Err("ficheiro demasiado grande".into());
+    }
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let r = tauri::async_runtime::spawn_blocking(move || snagx::import(&bytes, APP_VERSION)).await.map_err(|e| e.to_string())?.map_err(|e| loc(&app, &e))?;
+    let pages = r.doc.pages.len();
+    let skipped = r.skipped.values().sum();
+    let out = open_new_document(&app, r.doc);
+    Ok(Some(ImportResult { path: out.to_string_lossy().to_string(), pages, skipped }))
+}
+
+/// Converte cada trabalho da impressora num documento da biblioteca (uma página por página do PDF).
+fn start_printer_watch(app: &AppHandle) {
+    if state(app).printer_watch.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let app2 = app.clone();
+    printer::watch(state(app).data_dir.clone(), move |job| {
+        let r = (|| -> Result<(), String> {
+            let pages = printer::pdf_to_images_isolated(&job, 3000, &state(&app2).data_dir.join("tmp"))?;
+            let source = Source { app: i18n::tr(&lang(&app2), "Impressora Recorte", "Recorte printer"), ..Default::default() };
+            let first = &pages[0];
+            let mut doc = Document::from_capture(&Rgba { width: first.width(), height: first.height(), data: first.as_raw() }, 2.0, None, source, APP_VERSION)?;
+            for p in &pages[1..] {
+                doc.add_page(&Rgba { width: p.width(), height: p.height(), data: p.as_raw() }, 2.0, Vec::new())?;
+            }
+            let path = new_library_path(&state(&app2).settings.lock().library_dir);
+            queue_write(&app2, WriteJob::Save { path: path.clone(), doc: Box::new(doc) });
+            let _ = app2.emit("capture:done", json!({ "path": path, "copied": false, "printed": pages.len() }));
+            Ok(())
+        })();
+        if let Err(e) = r {
+            let _ = app2.emit("capture:error", loc(&app2, &e));
+        }
+        let _ = std::fs::remove_file(&job);
+    });
+}
+
+/// DLL das miniaturas: variável `RECORTE_THUMBS_DLL` (desenvolvimento e autoteste), recursos da app
+/// ou ao lado do executável.
+fn thumbs_dll(app: &AppHandle) -> Option<PathBuf> {
+    if let Some(p) = std::env::var_os("RECORTE_THUMBS_DLL").map(PathBuf::from).filter(|p| p.is_file()) {
+        return Some(p);
+    }
+    let res = app.path().resource_dir().ok().map(|d| d.join(thumbs::DLL)).filter(|p| p.is_file());
+    res.or_else(|| std::env::current_exe().ok()?.parent().map(|d| d.join(thumbs::DLL)).filter(|p| p.is_file()))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ThumbsStatus {
+    available: bool,
+    enabled: bool,
+}
+
+#[tauri::command]
+fn thumbs_status(app: AppHandle) -> ThumbsStatus {
+    ThumbsStatus { available: cfg!(windows) && thumbs_dll(&app).is_some(), enabled: thumbs::registered().is_some() }
+}
+
+#[tauri::command]
+fn thumbs_setup(app: AppHandle, enable: bool) -> Result<bool, String> {
+    if enable {
+        let dll = thumbs_dll(&app).ok_or("a biblioteca das miniaturas não foi encontrada")?;
+        let copy = thumbs::installed_copy(&dll, &state(&app).data_dir, APP_VERSION).map_err(|e| loc(&app, &e))?;
+        thumbs::register(&copy).map_err(|e| loc(&app, &e))?;
+    } else {
+        thumbs::unregister();
+    }
+    Ok(thumbs::registered().is_some())
+}
+
+/// Autoteste das miniaturas (Windows): regista a DLL, cria um .rcx com uma cor conhecida e pede ao
+/// próprio Windows a miniatura (o mesmo caminho que o Explorador usa); no fim repõe o registo anterior.
+fn selftest_thumbs(app: &AppHandle) -> Value {
+    if !cfg!(windows) {
+        return json!({ "skipped": "só Windows" });
+    }
+    let Some(dll) = thumbs_dll(app) else { return json!({ "skipped": "biblioteca das miniaturas não compilada (app/thumbs)" }) };
+    let run = || -> Result<Value, String> {
+        let before = thumbs::registered();
+        let dll = thumbs::installed_copy(&dll, &state(app).data_dir, APP_VERSION)?;
+        thumbs::register(&dll)?;
+        let dir = state(app).data_dir.join("miniaturas-autoteste");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join(format!("ensaio-{}.rcx", uuid::Uuid::new_v4()));
+        let img = image::RgbaImage::from_pixel(400, 300, image::Rgba([12, 150, 220, 255]));
+        let mut doc = Document::from_capture(&Rgba { width: 400, height: 300, data: img.as_raw() }, 1.0, None, Source::default(), APP_VERSION)?;
+        doc.save(&path)?;
+        let p2 = path.clone();
+        let got = std::thread::spawn(move || {
+            #[cfg(windows)]
+            return thumbs::shell_thumbnail(&p2, 96);
+            #[cfg(not(windows))]
+            return Err::<(u32, u32, Vec<u8>), String>("só Windows".into());
+        })
+        .join()
+        .unwrap_or_else(|_| Err("falhou".into()));
+        match before {
+            Some(b) if b != dll => { let _ = thumbs::register(&b); }
+            Some(_) => {}
+            None => thumbs::unregister(),
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        let (w, h, px) = got?;
+        let i = (((h / 2) * w + w / 2) * 4) as usize;
+        let c = [px[i], px[i + 1], px[i + 2]];
+        let ok = (c[0] as i32 - 12).abs() < 20 && (c[1] as i32 - 150).abs() < 20 && (c[2] as i32 - 220).abs() < 20 && w == 96;
+        Ok(json!({ "size": [w, h], "center": c, "pass": ok }))
+    };
+    run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
+}
+
+/// Autoteste do caminho da impressora (Windows): um PDF de duas páginas feito pela app é convertido
+/// pelo processo filho, como numa impressão real (sem instalar a impressora).
+fn selftest_printer(app: &AppHandle) -> Value {
+    if !cfg!(windows) {
+        return json!({ "skipped": "só Windows" });
+    }
+    let run = || -> Result<Value, String> {
+        let a = image::RgbaImage::from_pixel(400, 300, image::Rgba([220, 40, 40, 255]));
+        let b = image::RgbaImage::from_pixel(200, 400, image::Rgba([40, 80, 220, 255]));
+        let pdf = export::pdf_pages(&[(a, Vec::new()), (b, Vec::new())], 90)?;
+        let dir = state(app).data_dir.join("tmp");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join(format!("impressao-{}.pdf", uuid::Uuid::new_v4()));
+        std::fs::write(&path, pdf).map_err(|e| e.to_string())?;
+        let t = Instant::now();
+        let pages = printer::pdf_to_images_isolated(&path, 3000, &dir);
+        let _ = std::fs::remove_file(&path);
+        let pages = pages?;
+        let ratio = |i: &image::RgbaImage| i.width() as f64 / i.height() as f64;
+        let ok = pages.len() == 2 && (ratio(&pages[0]) - 4.0 / 3.0).abs() < 0.02 && (ratio(&pages[1]) - 0.5).abs() < 0.02;
+        Ok(json!({ "pages": pages.len(), "sizes": pages.iter().map(|p| [p.width(), p.height()]).collect::<Vec<_>>(), "ms": capture::ms(t), "pass": ok }))
+    };
+    run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
+}
+
+#[tauri::command]
+fn printer_status() -> bool {
+    printer::installed()
+}
+
+/// Instala ou remove a impressora virtual (pede autorização de administrador ao Windows).
+#[tauri::command]
+async fn printer_setup(app: AppHandle, install: bool) -> Result<bool, String> {
+    let data_dir = state(&app).data_dir.clone();
+    let port = printer::port_file(&data_dir);
+    std::fs::create_dir_all(port.parent().unwrap_or(&data_dir)).map_err(|e| e.to_string())?;
+    let script = if install { printer::install_script(&port) } else { printer::uninstall_script(&port) };
+    let scratch = data_dir.join("tmp");
+    tauri::async_runtime::spawn_blocking(move || printer::run_elevated(&script, &scratch)).await.map_err(|e| e.to_string())?.map_err(|e| loc(&app, &e))?;
+    let now = printer::installed();
+    if now {
+        start_printer_watch(&app);
+    }
+    Ok(now)
 }
 
 /// CAP-09: cria uma captura nova a partir da imagem que está na área de transferência.
@@ -2726,8 +3022,10 @@ fn finish_selftest(app: &AppHandle) {
     report["hdr"] = selftest_hdr();
     report["steps"] = selftest_steps(app);
     report["menu"] = selftest_menu();
+    report["thumbs"] = selftest_thumbs(app);
+    report["printer"] = selftest_printer(app);
     report["panorama"] = selftest_panorama(app);
-    let m4_ok = ["menu", "panorama"].iter().all(|k| report[*k]["skipped"].is_string() || report[*k]["pass"].as_bool().unwrap_or(false));
+    let m4_ok = ["menu", "panorama", "thumbs", "printer"].iter().all(|k| report[*k]["skipped"].is_string() || report[*k]["pass"].as_bool().unwrap_or(false));
     let steps_ok = report["steps"]["skipped"].is_string() || report["steps"]["pass"].as_bool().unwrap_or(false);
     let video_ok = report["video"]["skipped"].is_string() || report["video"]["pass"].as_bool().unwrap_or(false);
     let hdr_ok = report["hdr"]["pass"].as_bool().unwrap_or(true);
@@ -2766,6 +3064,10 @@ fn finish_selftest(app: &AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Processo filho de conversão de PDF da impressora virtual (OUT-09): converte e sai.
+    if let Some(code) = printer::pdf_child(&std::env::args().collect::<Vec<_>>()) {
+        std::process::exit(code);
+    }
     let selftest = std::env::args().any(|a| a == "--selftest");
 
     let shortcuts = tauri_plugin_global_shortcut::Builder::new()
@@ -2840,6 +3142,7 @@ pub fn run() {
         steps_ctl: AtomicU8::new(0),
         steps_count: AtomicU32::new(0),
         steps_active: AtomicBool::new(false),
+        printer_watch: AtomicBool::new(false),
         narration: Mutex::new(None),
         narration_pcm: Mutex::new(None),
     };
@@ -2899,6 +3202,17 @@ pub fn run() {
             open_text_file,
             share_open_with,
             share_email,
+            import_snagx,
+            printer_status,
+            printer_setup,
+            thumbs_status,
+            thumbs_setup,
+            dest_save,
+            dest_delete,
+            dest_test,
+            share_upload,
+            share_history,
+            share_history_clear,
             reveal_in_folder,
             print_image,
             print_payload,
@@ -2938,6 +3252,20 @@ pub fn run() {
             });
             if !selftest {
                 register_hotkeys(&handle);
+                // Miniaturas no Explorador (LIB-08): depois de uma atualização, apontar para a DLL nova.
+                #[cfg(windows)]
+                if let (Some(reg), Some(dll)) = (thumbs::registered(), thumbs_dll(&handle)) {
+                    let data_dir = state(&handle).data_dir.clone();
+                    if let Ok(copy) = thumbs::installed_copy(&dll, &data_dir, APP_VERSION) {
+                        if reg != copy {
+                            let _ = thumbs::register(&copy);
+                        }
+                    }
+                }
+                // Impressora virtual (OUT-09): vigiar a porta se estiver instalada.
+                if printer::installed() {
+                    start_printer_watch(&handle);
+                }
             }
 
             // Bandeja (Windows) / barra de menus (macOS).

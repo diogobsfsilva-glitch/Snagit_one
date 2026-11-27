@@ -42,7 +42,7 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
   function render() {
     dialog.innerHTML = `<form method="dialog" class="settings">
       <header><h2>${t('settings.title')}</h2><button value="cancel" class="icon" aria-label="${t('common.close')}">✕</button></header>
-      <div class="tabs"><button type="button" data-tab="presets" class="on">${t('settings.tab.presets')}</button><button type="button" data-tab="geral">${t('settings.tab.general')}</button></div>
+      <div class="tabs"><button type="button" data-tab="presets" class="on">${t('settings.tab.presets')}</button><button type="button" data-tab="geral">${t('settings.tab.general')}</button><button type="button" data-tab="partilha">${t('settings.tab.sharing')}</button></div>
       <section data-pane="presets">
         <table class="presets"><thead><tr><th>${t('settings.col.name')}</th><th>${t('settings.col.mode')}</th><th>${t('settings.col.delay')}</th><th>${t('settings.col.cursor')}</th><th>${t('settings.col.copy')}</th><th>${t('settings.col.openInStudio')}</th><th>${t('settings.col.effects')}</th><th>${t('settings.col.hotkey')}</th><th></th></tr></thead>
         <tbody>${presets.map((p, i) => `<tr data-i="${i}">
@@ -80,16 +80,107 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
         <button type="button" data-tutorials>${t('settings.tutorials.reset')}</button> <small data-tutorials-msg></small>
         <p class="hint">${t('settings.about', { version: esc(info.version), platform: esc(info.platform), dir: esc(info.configDir) })}</p>
       </section>
+      <section data-pane="partilha" hidden>
+        <h3>${t('settings.dest')}</h3>
+        <p class="hint">${t('settings.dest.hint')}</p>
+        <ul class="dest-list">${(settings.destinations || []).map((d) => `<li data-id="${esc(d.id)}"><b>${esc(d.name)}</b> <small>${d.kind.toUpperCase()} · ${esc(d.user)}@${esc(d.host)}${d.dir ? '/' + esc(d.dir) : ''}</small>
+          <span class="grow"></span><button type="button" data-dtest="${esc(d.id)}">${t('settings.dest.test')}</button><button type="button" data-dedit="${esc(d.id)}">${t('settings.dest.edit')}</button><button type="button" data-ddel="${esc(d.id)}" class="danger">✕</button></li>`).join('') || `<li class="hint">${t('settings.dest.none')}</li>`}</ul>
+        <button type="button" data-dnew>${t('settings.dest.add')}</button>
+        <div class="dest-form" hidden>
+          <label>${t('settings.dest.name')}</label><input data-d="name">
+          <div class="row"><label class="check"><input type="radio" name="dkind" value="sftp" data-d="kind"> SFTP</label><label class="check"><input type="radio" name="dkind" value="ftp" data-d="kind"> FTP</label></div>
+          <p class="hint" data-dhelp></p>
+          <div class="row"><input data-d="host" placeholder="${t('settings.dest.host')}"><input data-d="port" type="number" min="0" max="65535" placeholder="${t('settings.dest.port')}" style="width:90px"></div>
+          <input data-d="user" placeholder="${t('settings.dest.user')}">
+          <input data-d="password" type="password" placeholder="${t('settings.dest.password')}" autocomplete="new-password">
+          <input data-d="dir" placeholder="${t('settings.dest.dir')}">
+          <input data-d="urlBase" placeholder="${t('settings.dest.urlBase')}">
+          <div class="row"><button type="button" class="primary" data-dsave>${t('settings.dest.save')}</button><button type="button" data-dcancel>${t('common.cancel')}</button></div>
+        </div>
+        <small class="hint" data-dmsg></small>
+        ${info.platform === 'windows' ? `<h3>${t('settings.printer')}</h3><p class="hint">${t('settings.printer.hint')}</p>
+          <div class="row"><span data-printer-state>…</span><span class="grow"></span><button type="button" data-printer>…</button></div>
+          <h3>${t('settings.thumbs')}</h3>
+          <label class="check"><input type="checkbox" data-thumbs disabled> ${t('settings.thumbs.on')}</label><small class="hint" data-thumbs-msg></small>` : `<p class="hint">${t('settings.sharing.macLater')}</p>`}
+      </section>
       <p class="err" data-err></p>
       <footer><button value="cancel">${t('common.cancel')}</button><button type="button" class="primary" data-save>${t('common.save')}</button></footer>
     </form>`;
   }
+
+  // ---------- destinos (OUT-06), impressora (OUT-09) e miniaturas (LIB-08) ----------
+  let editing = null;
+  const q = (s) => dialog.querySelector(s);
+  const dmsg = (m, err = false) => { const el = q('[data-dmsg]'); el.textContent = m; el.className = err ? 'err' : 'hint'; };
+  function destForm(d) {
+    editing = d;
+    const f = q('.dest-form'); f.hidden = false;
+    for (const k of ['name', 'host', 'user', 'dir', 'urlBase']) f.querySelector(`[data-d="${k}"]`).value = d[k] || '';
+    f.querySelector('[data-d="port"]').value = d.port || '';
+    f.querySelector('[data-d="password"]').value = '';
+    f.querySelector('[data-d="password"]').placeholder = d.id ? t('settings.dest.passwordKeep') : t('settings.dest.password');
+    f.querySelectorAll('[data-d="kind"]').forEach((r) => { r.checked = r.value === (d.kind || 'sftp'); });
+    syncKind();
+  }
+  function syncKind() {
+    const kind = q('[data-d="kind"]:checked')?.value || 'sftp';
+    q('[data-d="password"]').hidden = kind !== 'ftp';
+    q('[data-dhelp]').textContent = kind === 'ftp' ? t('settings.dest.ftpWarn') : t('settings.dest.sftpHelp');
+  }
+  async function refreshSystem() {
+    if (info.platform !== 'windows') return;
+    const [printer, thumbs] = await Promise.all([invoke('printer_status').catch(() => false), invoke('thumbs_status').catch(() => ({ available: false, enabled: false }))]);
+    if (q('[data-printer-state]')) {
+      q('[data-printer-state]').textContent = printer ? t('settings.printer.installed') : t('settings.printer.notInstalled');
+      q('[data-printer]').textContent = printer ? t('settings.printer.remove') : t('settings.printer.install');
+      q('[data-printer]').dataset.installed = printer ? '1' : '';
+    }
+    const cb = q('[data-thumbs]');
+    if (cb) { cb.disabled = !thumbs.available; cb.checked = thumbs.enabled; q('[data-thumbs-msg]').textContent = thumbs.available ? '' : t('settings.thumbs.unavailable'); }
+  }
+  dialog.addEventListener('change', async (e) => {
+    if (e.target.matches('[data-d="kind"]')) syncKind();
+    if (e.target.matches('[data-thumbs]')) {
+      try { e.target.checked = await invoke('thumbs_setup', { enable: e.target.checked }); q('[data-thumbs-msg]').textContent = t(e.target.checked ? 'settings.thumbs.enabled' : 'settings.thumbs.disabled'); }
+      catch (x) { q('[data-thumbs-msg]').textContent = String(x); }
+    }
+  });
 
   dialog.addEventListener('click', async (e) => {
     const b = e.target.closest('button'); if (!b) return;
     if (b.dataset.tab) {
       dialog.querySelectorAll('[data-tab]').forEach((x) => x.classList.toggle('on', x === b));
       dialog.querySelectorAll('[data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== b.dataset.tab; });
+      if (b.dataset.tab === 'partilha') refreshSystem();
+    }
+    if (b.dataset.dnew !== undefined) destForm({ kind: 'sftp' });
+    if (b.dataset.dcancel !== undefined) { q('.dest-form').hidden = true; editing = null; }
+    if (b.dataset.dedit) destForm((settings.destinations || []).find((d) => d.id === b.dataset.dedit));
+    if (b.dataset.dsave !== undefined) {
+      const f = q('.dest-form'), v = (k) => f.querySelector(`[data-d="${k}"]`).value.trim();
+      const dest = { id: editing?.id || '', name: v('name') || v('host'), kind: q('[data-d="kind"]:checked')?.value || 'sftp', host: v('host'), port: Number(v('port')) || 0, user: v('user'), dir: v('dir'), urlBase: v('urlBase') };
+      try {
+        const saved = await invoke('dest_save', { dest, password: f.querySelector('[data-d="password"]').value || null });
+        const list = (settings.destinations || []).filter((d) => d.id !== saved.id); list.push(saved);
+        settings.destinations = list; editing = null;
+        collect(); render(); dialog.querySelector('[data-tab="partilha"]').click(); dmsg(t('settings.dest.saved', { name: saved.name }));
+      } catch (x) { dmsg(String(x), true); }
+    }
+    if (b.dataset.ddel) {
+      if (!await ask(t('settings.dest.deleteTitle'), t('settings.dest.deleteDetail'))) return;
+      await invoke('dest_delete', { id: b.dataset.ddel });
+      settings.destinations = (settings.destinations || []).filter((d) => d.id !== b.dataset.ddel);
+      collect(); render(); dialog.querySelector('[data-tab="partilha"]').click();
+    }
+    if (b.dataset.dtest) {
+      dmsg(t('settings.dest.testing'));
+      try { await invoke('dest_test', { id: b.dataset.dtest }); dmsg(t('settings.dest.testOk')); } catch (x) { dmsg(String(x), true); }
+    }
+    if (b.dataset.printer !== undefined) {
+      const install = !b.dataset.installed;
+      q('[data-printer-state]').textContent = t('settings.printer.waiting');
+      try { await invoke('printer_setup', { install }); } catch (x) { dmsg(String(x), true); }
+      refreshSystem();
     }
     if (b.dataset.add !== undefined) { collect(); presets.push({ id: 'p' + Date.now().toString(36), name: t('settings.preset.newName'), mode: 'region', delaySec: 0, captureCursor: true, copyToClipboard: false, openInStudio: true, hotkey: null, effects: [] }); render(); dialog.querySelector('[data-tab="presets"]').click(); }
     if (b.dataset.del !== undefined) { collect(); presets.splice(+b.dataset.del, 1); render(); }

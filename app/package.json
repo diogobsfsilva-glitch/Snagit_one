@@ -7,7 +7,8 @@
     "tauri": "tauri",
     "dev": "tauri dev",
     "build": "tauri build",
-    "selftest": "cargo run --manifest-path src-tauri/Cargo.toml --release -- --selftest"
+    "selftest": "cargo run --manifest-path src-tauri/Cargo.toml --release -- --selftest",
+    "build:thumbs": "cargo build --release --manifest-path thumbs/Cargo.toml --target-dir thumbs/target"
   },
   "devDependencies": {
     "@tauri-apps/cli": "2.12.6"
