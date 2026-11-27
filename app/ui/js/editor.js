@@ -36,7 +36,7 @@ const ICONS = {
 };
 const svg = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 
-export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } = {}) {
+export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, onGuide = () => {}, onVideo = () => {} } = {}) {
   root.innerHTML = `
     <nav class="tools" role="toolbar" aria-label="${t('editor.tools')}">${TOOLS.map(([id, label, key]) =>
       `<button class="tool" data-tool="${id}" title="${label} (${key})" aria-label="${label}">${svg(ICONS[id])}<span>${label}</span></button>`).join('')}
@@ -47,6 +47,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       <div class="viewport" tabindex="0"><div class="canvas-wrap"><canvas class="view"></canvas><canvas class="ui"></canvas>
         <textarea class="text-edit" spellcheck="true" hidden></textarea></div></div>
       <div class="empty">${t('editor.empty')}</div>
+      <div class="pages" role="listbox" aria-label="${t('editor.pages')}" hidden></div>
     </section>
     <aside class="props" aria-label="${t('editor.props')}"></aside>
     <input type="file" class="file" accept="image/*" hidden>`;
@@ -57,6 +58,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
   const vctx = view.getContext('2d'), uctx = ui.getContext('2d');
 
   let page = null, images = new Map(), meta = null, docName = '';
+  // Documento de várias páginas (STP-02): `pages` guarda todas; `page` é a que se edita.
+  let pages = [], pageIndex = 0;
   let tool = 'select', selected = null, drag = null, editingText = null, cropRect = null;
   let zoom = 'fit', dirty = false, saveTimer = 0, renderPending = false, lastOx = 0, lastOy = 0;
   let stamps = null, stampQuery = '';
@@ -173,13 +176,80 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     if (!page || !dirty) return;
     dirty = false;
     try {
-      const thumb = await renderThumbnail(page, images);
-      await invokeRaw('doc_set_thumbnail', new Uint8Array(await thumb.arrayBuffer()));
-      await invoke('doc_save', { page: clean(page), tags: meta?.tags || [] });
+      if (pageIndex === 0) {
+        const thumb = await renderThumbnail(page, images);
+        await invokeRaw('doc_set_thumbnail', new Uint8Array(await thumb.arrayBuffer()));
+      }
+      pages[pageIndex] = clean(page);
+      await invoke('doc_save', { page: pages[pageIndex], tags: meta?.tags || [], index: pageIndex });
+      refreshPageThumb(pageIndex);
       onSaved();
     } catch (e) { dirty = true; onStatus({ error: t('editor.save.error', { error: e }) }); }
   }
   const snapshot = () => history.snapshot(page);
+
+  // ---------- páginas (STP-02) ----------
+  const pagesEl = $('.pages');
+  const thumbUrls = [];
+  async function pageThumb(i) {
+    const p = i === pageIndex ? page : normalizePage(JSON.parse(JSON.stringify(pages[i])));
+    const imgs = i === pageIndex ? images : await ensureAssets(p);
+    const blob = await renderThumbnail(p, imgs);
+    if (thumbUrls[i]) URL.revokeObjectURL(thumbUrls[i]);
+    thumbUrls[i] = URL.createObjectURL(blob);
+    return thumbUrls[i];
+  }
+  function refreshPageThumb(i) {
+    const img = pagesEl.querySelector(`[data-page="${i}"] img`);
+    if (img && pages.length > 1) pageThumb(i).then((u) => { img.src = u; }).catch(() => {});
+  }
+  function renderPages() {
+    const multi = pages.length > 1;
+    pagesEl.hidden = !multi;
+    root.querySelector('.stage').classList.toggle('multi', multi);
+    if (!multi) return;
+    pagesEl.innerHTML = pages.map((_, i) => `<button type="button" role="option" class="page-thumb${i === pageIndex ? ' on' : ''}" data-page="${i}" aria-selected="${i === pageIndex}" title="${t('editor.page', { n: i + 1 })}"><img alt=""><span>${i + 1}</span></button>`).join('')
+      + `<span class="page-acts"><button type="button" data-pg="left" title="${t('editor.page.left')}" ${pageIndex === 0 ? 'disabled' : ''}>◀</button>`
+      + `<button type="button" data-pg="right" title="${t('editor.page.right')}" ${pageIndex === pages.length - 1 ? 'disabled' : ''}>▶</button>`
+      + `<button type="button" data-pg="delete" title="${t('editor.page.delete')}">✕</button>`
+      + `<button type="button" data-pg="guide" title="${t('editor.page.guide.title')}">${t('editor.page.guide')}</button>`
+      + `<button type="button" data-pg="video" title="${t('editor.page.video.title')}">${t('editor.page.video')}</button></span>`;
+    pages.forEach((_, i) => refreshPageThumb(i));
+  }
+  async function goPage(i) {
+    if (i === pageIndex || i < 0 || i >= pages.length) return;
+    await save();
+    commitText();
+    pageIndex = i;
+    page = normalizePage(JSON.parse(JSON.stringify(pages[i])));
+    images = await ensureAssets(page);
+    const ctx = document.createElement('canvas').getContext('2d');
+    for (const o of page.objects) if (o.type === 'text') layoutText(ctx, o);
+    ocrLines = null; hoverLine = null; pickedLine = null; redactScan = null;
+    selected = null; cropRect = null; history.clear(); zoom = 'fit'; dirty = false;
+    applyZoom(); render(); renderProps(); renderPages();
+  }
+  async function reorderPages(order) {
+    await save();
+    const ids = order.map((i) => pages[i].id);
+    const keepId = pages[pageIndex]?.id;
+    pages = await invoke('doc_pages', { order: ids });
+    const next = pages.findIndex((p) => p.id === keepId);
+    thumbUrls.length = 0;
+    if (next >= 0) { pageIndex = next; renderPages(); return; }
+    pageIndex = -1;
+    await goPage(Math.min(order.length ? 0 : 0, pages.length - 1));
+  }
+  pagesEl.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-page],[data-pg]'); if (!b) return;
+    if (b.dataset.page) return goPage(+b.dataset.page);
+    const idx = pages.map((_, i) => i);
+    if (b.dataset.pg === 'left' && pageIndex > 0) { [idx[pageIndex - 1], idx[pageIndex]] = [idx[pageIndex], idx[pageIndex - 1]]; await reorderPages(idx); }
+    if (b.dataset.pg === 'right' && pageIndex < pages.length - 1) { [idx[pageIndex + 1], idx[pageIndex]] = [idx[pageIndex], idx[pageIndex + 1]]; await reorderPages(idx); }
+    if (b.dataset.pg === 'guide') return onGuide();
+    if (b.dataset.pg === 'video') return onVideo();
+    if (b.dataset.pg === 'delete' && pages.length > 1) await reorderPages(idx.filter((i) => i !== pageIndex));
+  });
 
   // ---------- ferramentas ----------
   function setTool(t) {
@@ -906,7 +976,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     async load(docView) {
       await save();
       commitText();
-      page = normalizePage(docView.page);
+      pages = (docView.pages?.length ? docView.pages : [docView.page]).map((p) => JSON.parse(JSON.stringify(p)));
+      pageIndex = 0; thumbUrls.length = 0;
+      page = normalizePage(JSON.parse(JSON.stringify(pages[0])));
       meta = docView.meta; docName = docView.name;
       ocrLines = null; hoverLine = null; pickedLine = null; redactScan = null;
       images = await ensureAssets(page);
@@ -915,12 +987,29 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       selected = null; cropRect = null; history.clear(); zoom = 'fit'; dirty = false;
       root.classList.add('has-doc');
       setTool('select');
+      renderPages();
       render();
       await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     },
     get name() { return docName; },
     get meta() { return meta; },
     get page() { return page; },
+    get pageCount() { return pages.length; },
+    get pageIndex() { return pageIndex; },
+    goPage,
+    /** Todas as páginas em PNG, pela ordem do documento (STP-02). */
+    async renderAllPng() {
+      await save();
+      const out = [];
+      for (let i = 0; i < pages.length; i++) {
+        if (i === pageIndex) { out.push(await renderPng(page, images)); continue; }
+        const p = normalizePage(JSON.parse(JSON.stringify(pages[i])));
+        const ctx = document.createElement('canvas').getContext('2d');
+        for (const o of p.objects) if (o.type === 'text') layoutText(ctx, o);
+        out.push(await renderPng(p, await ensureAssets(p)));
+      }
+      return out;
+    },
     setTags(tags) { if (meta) { meta.tags = tags; dirty = true; save(); } },
     setZoom(z) { zoom = z; applyZoom(); render(); },
     zoomBy(f) { zoom = Math.min(8, Math.max(.05, currentZoom() * f)); applyZoom(); render(); },

@@ -33,14 +33,18 @@
   // Dois vídeos (VID-08): reproduzem o MP4 de amostra do banco de ensaio.
   items.splice(1, 0, ...[0, 1].map((i) => ({ id: 'vid' + i, path: 'C:\exemplo\v' + i + '.mp4', name: 'gravação-' + i, kind: 'video',
     createdAt: new Date(now - (i + 0.5) * 3600e3).toISOString(), modifiedAt: 0, width: 640, height: 360, app: 'Navegador', tags: [], durationMs: 4000 })));
-  const doc = { path: 'C:\\exemplo\\demo.rcx', name: 'demo', page, meta: { kind: 'image', createdAt: new Date().toISOString(), source: { app: 'Navegador' }, tags: ['demo'] } };
+  // Documento de várias páginas (STP-02): `#paginas` abre um guia de três passos.
+  const stepPage = (n) => ({ ...JSON.parse(JSON.stringify(page)), id: 'p-' + n, effects: [],
+    objects: [{ id: 's' + n, type: 'step', x: 200 + n * 250, y: 200 + n * 120, r: 18, label: String(n), seq: 'numeric', color: '#E5484DFF', textColor: '#FFFFFFFF', shadow: true }] });
+  let pages = location.hash.includes('paginas') ? [stepPage(1), stepPage(2), stepPage(3)] : [page];
+  const doc = { path: 'C:\\exemplo\\demo.rcx', name: 'demo', page: pages[0], pages, meta: { kind: 'image', createdAt: new Date().toISOString(), source: { app: 'Navegador' }, tags: ['demo'] } };
   const log = (...a) => console.log('[mock]', ...a);
   const commands = {
     settings_get: () => settings, settings_set: (a) => { settings = a.settings; },
     presets_get: () => presets, presets_set: (a) => { presets = a.presets; return presets.filter((p) => p.hotkey).map((p) => [`${p.name}: ${p.hotkey}`, true]); },
     app_info: () => ({ version: '0.2.0', platform: 'windows', selftest: false, screenPermission: !location.hash.includes('sem-permissao'), hotkeys: [['Região: CommandOrControl+Shift+2', true]], configDir: 'C:\\exemplo\\config' }),
     doc_current: () => (location.hash.includes('biblioteca') ? null : doc), doc_open: () => doc,
-    doc_put_asset: () => SAMPLE, doc_set_thumbnail: () => null, doc_save: (a) => { window.__savedPage = a.page; log('doc_save', a.page.objects.length, 'objetos'); },
+    doc_put_asset: () => SAMPLE, doc_set_thumbnail: () => null, doc_save: (a) => { window.__savedPage = a.page; window.__savedIndex = a.index; if (a.index != null && pages[a.index]) pages[a.index] = a.page; log('doc_save', a.page.objects.length, 'objetos'); },
     library_query: (a) => items.filter((i) => !a.query.app || i.app === a.query.app).filter((i) => !a.query.tag || i.tags.includes(a.query.tag)).slice(0, a.query.limit || 999),
     library_facets: () => ({ apps: [['Navegador', 3], ['Folha de cálculo', 1], ['Editor de texto', 1], ['Correio', 1]], tags: [['fatura', 3]], total: items.length }),
     library_scan: () => 0, library_trash: () => null, export_image: (b, o) => { window.__lastExport = { bytes: b, headers: o?.headers }; return 'C:\\exemplo\\export.' + (o?.headers?.['x-format'] || 'png'); }, clipboard_copy: () => null,
@@ -49,6 +53,11 @@
     overlay_ready: () => log('overlay pronta'), finish_selection: (a) => { window.__lastSelection = a; log('seleção', JSON.stringify(a)); }, cancel_selection: () => log('cancelada'),
     ocr_current: () => new Promise((ok) => setTimeout(() => ok('Painel de vendas\nReceita a subir\nT1  T2  T3  T4'), 300)),
     clipboard_text: (a) => { window.__lastClipboardText = a.text; log('texto copiado', a.text.length); },
+    doc_pages: (a) => { pages = a.order.map((id) => pages.find((p) => p.id === id)).filter(Boolean); window.__pageOrder = pages.map((p) => p.id); return JSON.parse(JSON.stringify(pages)); },
+    export_pages: (b, o) => { window.__lastPages = { bytes: b, headers: o?.headers }; return 'C:\\exemplo\\guia.pdf'; },
+    steps_count: () => 0, steps_stop: () => null,
+    slides_narration: (a) => { window.__narr = (window.__narr || []).concat(a.action); return a.action === 'stop' ? 3.2 : 0; },
+    slides_make: (b, o) => { window.__slides = { bytes: b.length, headers: o?.headers }; return 'vid0'; },
     save_text_file: (a) => { window.__lastSaved = a; return 'C:\\exemplo\\' + a.name + '.' + a.ext; },
     open_text_file: () => window.__nextOpenText ?? null,
     combine_load: (a) => a.ids.map((id, i) => {

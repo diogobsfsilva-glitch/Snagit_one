@@ -12,6 +12,7 @@ Captura, anotação e partilha de ecrã para **Windows e macOS** (Rust + Tauri 2
 | Capturar ecrã inteiro | `Ctrl+Shift+9` | `⌘⇧9` |
 | Região → só para a área de transferência | `Ctrl+Shift+8` | `⌘⇧8` |
 | Todos os ecrãs · Nova a partir da área de transferência | menu Capturar / bandeja | menu Capturar / barra de menus |
+| Passos (guia): cada clique noutra janela gera um passo | menu Capturar | — (M6-B) |
 
 Os atalhos e os presets editam-se em **Estúdio → ⚙ Definições**. Durante a seleção: arrastar = região,
 clique = janela sob o cursor, Ctrl/⌘ = 16:9 e Shift = 4:3 durante o arrasto, setas = 1 px (Shift = 10),
@@ -26,6 +27,9 @@ Cada captura é gravada logo na biblioteca (`Documentos/Recorte/AAAA-MM-DD_hh-mm
   **não destrutivos**; efeitos de borda e sombra; cores rápidas e estilos favoritos; gravação automática.
 * **Biblioteca**: grelha por dia, pesquisa, filtros por aplicação e etiqueta, etiquetas, lixo recuperável (`.lixo`).
 * **Exportar** para PNG, JPEG, WebP, PDF, TIFF, BMP e GIF; **Copiar** para a área de transferência.
+* **Documentos de várias páginas** (modo passos): faixa de páginas no editor; PDF com várias páginas e documento HTML.
+* **Modelos**: galeria com categorias e pesquisa; secções de título, texto, imagens e passos; arrastar da bandeja; modelos próprios em JSON.
+* **Vídeo a partir de imagens**: ordem, duração, transições e narração opcional pelo microfone.
 
 Sem telemetria. Por omissão guarda-se só o nome da app de origem (o título da janela é opcional).
 
@@ -36,7 +40,8 @@ cd app
 npm ci                        # CLI do Tauri
 npm run dev                   # app em modo de desenvolvimento
 npm run selftest              # autoteste (exclusão do HUD, 3 ciclos, .rcx gravados/indexados/reabertos)
-cargo test --manifest-path src-tauri/Cargo.toml --lib   # 12 testes do núcleo
+cargo test --manifest-path src-tauri/Cargo.toml --lib   # testes do núcleo
+node ui/js/templatecore.test.mjs                        # (e layout/pixels/batch .test.mjs) testes da interface
 npx tauri build --bundles nsis,msi                      # instaladores Windows
 npx tauri build --target universal-apple-darwin --bundles app,dmg   # macOS universal
 ```
@@ -79,5 +84,7 @@ app/
     ├── document.rs           formato .rcx (ZIP + JSON + PNG), gravação atómica
     ├── library.rs            índice SQLite reconstruível, miniaturas, pesquisa, etiquetas
     ├── presets.rs            presets e definições (JSON)
-    └── export.rs             PNG/JPEG/WebP/BMP/TIFF/GIF/PDF
+    ├── export.rs             PNG/JPEG/WebP/BMP/TIFF/GIF/PDF (uma ou várias páginas, pesquisável)
+    ├── steps.rs              modo passos: gancho de rato e janela sob o clique
+    └── slides.rs             vídeo a partir de imagens: linha temporal, transições, codificação
 ```
