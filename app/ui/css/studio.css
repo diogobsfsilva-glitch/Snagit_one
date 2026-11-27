@@ -53,7 +53,7 @@ main > section { position: absolute; inset: 0; }
 body[data-view="library"] .view-editor, body[data-view="editor"] .view-library { display: none; }
 
 /* editor */
-.view-editor { display: grid; grid-template-columns: 76px 1fr 270px; }
+.view-editor { display: grid; grid-template-columns: 84px 1fr 270px; }
 .tools { display: flex; flex-direction: column; gap: 2px; padding: 8px 6px; background: var(--panel); border-right: 1px solid var(--line); overflow-y: auto; }
 .tool { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 6px 2px; border: 1px solid transparent; background: transparent; font-size: 11px; color: var(--muted); }
 .tool:hover { color: var(--fg); background: var(--panel2); }
@@ -78,8 +78,8 @@ body[data-view="library"] .view-editor, body[data-view="editor"] .view-library {
 .props output { color: var(--fg); }
 .props .row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
 .props .row button { flex: 1; }
-.props .seg { display: flex; }
-.props .seg button { flex: 1; padding: 5px 4px; }
+.props .seg { display: flex; flex-wrap: wrap; row-gap: 4px; }
+.props .seg button { flex: 1 1 auto; padding: 5px 4px; white-space: nowrap; }
 .swatches { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .swatches .sw { width: 24px; height: 24px; padding: 0; border-radius: 50%; background: var(--c); border: 2px solid #0b100f; }
 .swatches .sw.on { background: var(--c); outline: 2px solid var(--accent); outline-offset: 1px; }
@@ -295,3 +295,18 @@ span.tpl-thumb.steps { display: grid; place-items: center; font-size: 42px; font
 .history th, .history td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .history td.target { word-break: break-all; color: var(--muted); }
 .history-wrap { flex: 1; overflow: auto; padding: 0 16px; }
+
+/* Rótulos legíveis em janelas estreitas e com escala de ecrã (ex.: 1366 px a 125 %) */
+.tool span { white-space: normal; text-align: center; line-height: 1.15; overflow-wrap: anywhere; max-width: 100%; }
+
+/* Janelas estreitas (ex.: 1366 px a 125 % ≈ 1090 px, ou a janela não maximizada): a barra superior
+   passa para duas linhas em vez de empurrar a página para fora do ecrã; nada fica cortado. */
+.topbar { flex-wrap: wrap; row-gap: 6px; min-width: 0; }
+.topbar .toolbar { flex-wrap: wrap; row-gap: 4px; }
+.topbar > * { flex-shrink: 0; }
+.topbar #doc-name { flex-shrink: 1; min-width: 40px; }
+body > main, .view-editor, .view-library { min-width: 0; }
+/* Predefinições: a tabela encolhe antes de precisar de deslocamento. */
+.presets input:not([type]) { min-width: 90px; }
+.presets input.hotkey { width: 130px; }
+.presets td.fx { white-space: normal; }
