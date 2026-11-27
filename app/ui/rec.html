@@ -6,8 +6,15 @@
   <style>
     html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
     body { font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; color: #e6f0ee; user-select: none; }
-    .bar { box-sizing: border-box; height: 100%; display: flex; align-items: center; gap: 7px; padding: 0 10px;
+    .hud { box-sizing: border-box; height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 6px; padding: 6px 10px;
       background: #151f1d; border: 1px solid #273733; border-radius: 12px; }
+    .bar { display: flex; align-items: center; gap: 7px; }
+    .row2 { display: flex; align-items: center; gap: 5px; border-top: 1px solid #273733; padding-top: 6px; }
+    .row2 button { padding: 4px 8px; font-size: 12px; }
+    .grp { display: inline-flex; gap: 3px; flex-wrap: nowrap; }
+    .grp[hidden] { display: none !important; }
+    .sep { width: 1px; align-self: stretch; background: #273733; margin: 0 3px; }
+    .toast { color: #30a46c; font-size: 12px; white-space: nowrap; }
     .col { display: flex; flex-direction: column; gap: 3px; min-width: 90px; }
     .rec .lbl { display: none; }
     .grow { flex: 1; }
@@ -31,6 +38,7 @@
   </style>
 </head>
 <body>
+  <div class="hud">
   <div class="bar">
     <!-- preparada -->
     <div class="col grow" id="ready-info"><b data-i18n="rec.ready">Pronto para gravar</b><small id="size">—</small></div>
@@ -45,19 +53,50 @@
     <button id="go" class="primary" title="Começar (contagem 3-2-1)" data-i18n="rec.go" data-i18n-title="rec.go.title">● Gravar</button>
     <button id="stop" class="primary" hidden title="Parar e guardar" data-i18n="rec.stop" data-i18n-title="rec.stop.title">■ Parar</button>
   </div>
+  <div class="row2">
+    <button id="hl" title="Realce amarelo à volta do cursor" data-i18n="rec.fx.highlight" data-i18n-title="rec.fx.highlight.title">✨ Cursor</button>
+    <button id="clk" title="Anel animado em cada clique" data-i18n="rec.fx.clicks" data-i18n-title="rec.fx.clicks.title">◎ Cliques</button>
+    <button id="dn" title="Reduzir o ruído de fundo do microfone" data-i18n="rec.fx.denoise" data-i18n-title="rec.fx.denoise.title">〰 Menos ruído</button>
+    <span class="sep" id="fx-sep"></span>
+    <button id="cam" title="Webcam por cima da gravação (arraste para mover)" data-i18n="rec.cam" data-i18n-title="rec.cam.title">🎥 Câmara</button>
+    <span class="grp" id="cam-ctl" hidden>
+      <button id="cam-shape" title="Forma: retângulo ou círculo" data-i18n-title="rec.cam.shape">◯</button>
+      <button data-cam="small" title="Pequena" data-i18n-title="rec.cam.small">P</button><button data-cam="medium" title="Média" data-i18n-title="rec.cam.medium">M</button><button data-cam="large" title="Grande" data-i18n-title="rec.cam.large">G</button>
+      <button id="cam-full" title="Alternar entre o ecrã e a câmara em toda a região" data-i18n="rec.cam.full" data-i18n-title="rec.cam.full.title">⇄</button>
+    </span>
+    <span class="sep"></span>
+    <button id="draw" title="Desenhar por cima da gravação (Esc para sair)" data-i18n="rec.draw" data-i18n-title="rec.draw.title">✏ Desenhar</button>
+    <span class="grp" id="draw-ctl" hidden>
+      <button data-tool="arrow" title="Seta (A)" data-i18n-title="rec.draw.arrow">↗</button><button data-tool="rect" title="Retângulo (R)" data-i18n-title="rec.draw.rect">▭</button><button data-tool="step" title="Passo numerado (S)" data-i18n-title="rec.draw.step">①</button><button data-tool="pen" title="Caneta (P)" data-i18n-title="rec.draw.pen">✎</button>
+      <button id="draw-undo" title="Desfazer (Ctrl+Z)" data-i18n-title="rec.draw.undo">↶</button><button id="draw-clear" title="Limpar tudo (Delete)" data-i18n-title="rec.draw.clear">🗑</button>
+    </span>
+    <span class="grow"></span>
+    <span class="toast" id="toast"></span>
+    <button id="snap" hidden title="Guardar o fotograma atual na biblioteca" data-i18n="rec.snap" data-i18n-title="rec.snap.title">📷 Fotograma</button>
+  </div>
+  </div>
   <div class="count" id="count">3</div>
   <script type="module">
     import { t, applyI18n } from './js/i18n.js';
     applyI18n(document);
     const { invoke } = window.__TAURI__.core;
     const $ = (id) => document.getElementById(id);
+    const root = document; // o banco de ensaio substitui pela sombra onde o HUD está
     const fmt = (ms) => { const s = Math.floor(ms / 1000); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
     const label = (k) => !k ? '' : k.replace(/CommandOrControl|CmdOrCtrl/g, navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl');
-    let mic = true, sys = false, paused = false, timer = 0;
+    let mic = true, sys = false, paused = false, timer = 0, hl = false, clk = true, dn = false, cam = false, camFull = false, drawing = false, tool = 'arrow';
+    const { emitTo, listen } = window.__TAURI__.event;
 
     const info = await invoke('rec_info');
-    mic = info.mic; sys = info.system;
-    const sync = () => { $('mic').classList.toggle('on', mic); $('sys').classList.toggle('on', sys); };
+    mic = info.mic; sys = info.system; hl = info.highlight; clk = info.clicks; dn = info.denoise;
+    const sync = () => {
+      $('mic').classList.toggle('on', mic); $('sys').classList.toggle('on', sys);
+      $('hl').classList.toggle('on', hl); $('clk').classList.toggle('on', clk); $('dn').classList.toggle('on', dn); $('dn').disabled = !mic || !!timer;
+      $('cam').classList.toggle('on', cam); $('cam-ctl').hidden = !cam; $('cam-full').classList.toggle('on', camFull);
+      $('draw').classList.toggle('on', drawing); $('draw-ctl').hidden = !drawing;
+      root.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === tool));
+      $('cam-shape').textContent = localStorage.getItem('recorte.cam.shape') === 'circle' ? '▢' : '◯';
+    };
     sync();
     $('size').textContent = `${info.width} × ${info.height} px · ${mic || sys ? [mic && t('rec.src.mic'), sys && t('rec.src.system')].filter(Boolean).join(' + ') : t('rec.src.none')}${info.hotkey ? ` · ${t('rec.toStop', { key: label(info.hotkey) })}` : ''}`;
     if (!info.platformOk) { $('go').disabled = true; $('size').textContent = t('rec.unavailable'); }
@@ -69,12 +108,15 @@
       for (const n of [3, 2, 1]) { $('count').textContent = n; $('count').classList.add('show'); await new Promise((r) => setTimeout(r, 800)); }
       $('count').classList.remove('show');
       try {
-        await invoke('rec_start', { mic, system: sys });
+        await invoke('rec_start', { mic, system: sys, highlight: hl, clicks: clk, denoise: dn && mic });
       } catch (e) { $('size').textContent = t('rec.error', { error: e }); $('size').className = 'warn'; $('go').disabled = false; return; }
       for (const id of ['ready-info', 'go']) $(id).hidden = true;
       for (const id of ['dot', 'time', 'rec-info', 'pause', 'stop']) $(id).hidden = false;
       $('mic-m').hidden = !mic; $('sys-m').hidden = !sys;
-      $('mic').disabled = $('sys').disabled = true;
+      $('mic').disabled = $('sys').disabled = $('hl').disabled = $('clk').disabled = $('dn').disabled = true;
+      // Os efeitos escolhem-se antes de gravar: durante a gravação dão lugar à câmara, ao desenho e ao fotograma.
+      for (const id of ['hl', 'clk', 'dn', 'fx-sep']) $(id).hidden = true;
+      $('snap').hidden = false;
       document.body.classList.add('rec');
       timer = setInterval(poll, 250);
     });
@@ -94,6 +136,31 @@
       $('pause').textContent = paused ? t('rec.resume') : t('rec.pause');
     });
     $('stop').addEventListener('click', () => { $('stop').disabled = true; invoke('rec_stop', { cancel: false }); });
+    // Efeitos (VID-05/07): escolhem-se antes de começar.
+    for (const [id, k] of [['hl', 'hl'], ['clk', 'clk'], ['dn', 'dn']]) $(id).addEventListener('click', () => { if (timer) return; if (k === 'hl') hl = !hl; if (k === 'clk') clk = !clk; if (k === 'dn') dn = !dn; sync(); });
+    // Webcam em PiP (VID-03).
+    $('cam').addEventListener('click', async () => { cam = !cam; camFull = false; await invoke('rec_cam', { action: cam ? 'show' : 'hide' }); sync(); });
+    root.querySelectorAll('[data-cam]').forEach((b) => b.addEventListener('click', () => invoke('rec_cam', { action: b.dataset.cam })));
+    $('cam-full').addEventListener('click', async () => { camFull = await invoke('rec_cam', { action: 'full' }); sync(); });
+    $('cam-shape').addEventListener('click', () => {
+      const next = localStorage.getItem('recorte.cam.shape') === 'circle' ? 'rect' : 'circle';
+      localStorage.setItem('recorte.cam.shape', next); emitTo('rec-cam', 'cam:shape', next); sync();
+    });
+    // Desenho no ecrã (VID-05).
+    $('draw').addEventListener('click', async () => { drawing = !drawing; await invoke('rec_draw', { on: drawing }); if (drawing) emitTo('rec-draw', 'draw:tool', tool); sync(); });
+    root.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => { tool = b.dataset.tool; emitTo('rec-draw', 'draw:tool', tool); sync(); }));
+    $('draw-undo').addEventListener('click', () => emitTo('rec-draw', 'draw:undo'));
+    $('draw-clear').addEventListener('click', () => emitTo('rec-draw', 'draw:clear'));
+    await listen('draw:mode', ({ payload }) => { drawing = !!payload; sync(); });
+    await listen('draw:tool', ({ payload }) => { tool = payload; sync(); });
+    // Fotograma durante a gravação (VID-06).
+    let toastTimer = 0;
+    $('snap').addEventListener('click', async () => {
+      try { await invoke('rec_snapshot'); $('toast').textContent = t('rec.snap.done'); }
+      catch (e) { $('toast').textContent = t('rec.error', { error: e }); }
+      clearTimeout(toastTimer); toastTimer = setTimeout(() => { $('toast').textContent = ''; }, 2500);
+    });
+    sync();
     $('cancel').addEventListener('click', () => invoke('rec_stop', { cancel: true }));
   </script>
 </body>

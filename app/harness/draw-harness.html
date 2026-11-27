@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="pt-PT">
+<head><meta charset="utf-8"><title>Recorte — ensaio do desenho na gravação</title></head>
+<body>
+  <!-- Banco de ensaio da camada de desenho (VID-05): carrega o ui/draw.html verdadeiro com a API simulada,
+       sobre um fundo cinzento que faz de «ecrã» por baixo. -->
+  <script>
+    fetch('/ui/draw.html', { cache: 'no-store' }).then((r) => r.text()).then((html) => {
+      html = html.replace('<head>', '<head><base href="/ui/"><script src="/harness/mock-tauri.js"><\/script><style>html{background:#cfd6d4 !important}<\/style>')
+        .replace('</body>', '<script>setTimeout(() => window.__mockEmit("draw:mode", true), 400)<\/script></body>');
+      document.open(); document.write(html); document.close();
+    });
+  </script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="pt-PT">
 <head><meta charset="utf-8"><title>Recorte — ensaio do HUD de gravação</title>
-<style>body { margin: 0; background: #2a2f2e; } #hud { width: 600px; height: 72px; margin: 40px; }</style></head>
+<style>body { margin: 0; background: #2a2f2e; } #hud { width: 820px; height: 112px; margin: 40px; }</style></head>
 <body>
   <!-- Banco de ensaio do HUD de gravação: carrega ui/rec.html dentro desta página, com a API simulada. -->
   <div id="hud"></div>
@@ -15,6 +15,7 @@
     // O script do HUD usa document.getElementById: redirecionar para a sombra. O módulo corre a partir de um blob:
     // o import relativo do i18n passa a URL completo e os textos traduzem-se dentro da sombra.
     const code = doc.querySelector('script[type="module"]').textContent.replace("const $ = (id) => document.getElementById(id);", "const $ = (id) => document.getElementById('hud').shadowRoot.getElementById(id);").replace("document.body.classList", "document.getElementById('hud').shadowRoot.querySelector('.bar').classList")
+      .replace("const root = document;", "const root = document.getElementById('hud').shadowRoot;")
       .replace("'./js/i18n.js'", JSON.stringify(new URL('/ui/js/i18n.js', location.href).href)).replace('applyI18n(document)', "applyI18n(document.getElementById('hud').shadowRoot)");
     await import(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
   </script>

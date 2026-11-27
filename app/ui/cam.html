@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <title data-i18n="cam.title">Recorte — câmara</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
+    .cam { position: fixed; inset: 4px; overflow: hidden; border-radius: 14px; background: #0b100f; border: 3px solid #fff; box-shadow: 0 2px 10px rgba(0,0,0,.45); cursor: grab; }
+    body.circle .cam { border-radius: 50%; aspect-ratio: 1; height: auto; width: auto; inset: auto; top: 4px; bottom: 4px; left: 50%; transform: translateX(-50%); }
+    body.full .cam { inset: 0; border: 0; border-radius: 0; box-shadow: none; transform: none; aspect-ratio: auto; left: 0; width: 100%; height: 100%; }
+    video { width: 100%; height: 100%; object-fit: cover; display: block; }
+    video.mirror { transform: scaleX(-1); }
+    .msg { position: absolute; inset: 0; display: grid; place-items: center; color: #e6f0ee; font: 13px system-ui, sans-serif; text-align: center; padding: 8px; }
+  </style>
+</head>
+<body>
+  <div class="cam"><video autoplay muted playsinline class="mirror"></video><div class="msg" hidden></div></div>
+  <script type="module">
+    // Webcam em picture-in-picture (VID-03): esta janela entra na gravação. A câmara liga quando a
+    // janela abre e desliga quando fecha. Arrastar move a janela; a forma e o tamanho vêm do HUD.
+    import { t, applyI18n } from './js/i18n.js';
+    applyI18n();
+    const { listen } = window.__TAURI__.event;
+    const win = window.__TAURI__.window.getCurrentWindow();
+    const v = document.querySelector('video'), msg = document.querySelector('.msg');
+    const shape = localStorage.getItem('recorte.cam.shape') || 'rect';
+    document.body.classList.toggle('circle', shape === 'circle');
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      v.srcObject = stream;
+      addEventListener('beforeunload', () => stream.getTracks().forEach((tr) => tr.stop()));
+    } catch (x) {
+      msg.hidden = false;
+      msg.textContent = x?.name === 'NotAllowedError' ? t('webcam.denied') : x?.name === 'NotFoundError' ? t('webcam.none') : t('webcam.error', { error: x?.message || x });
+    }
+    document.querySelector('.cam').addEventListener('mousedown', (e) => { if (e.button === 0 && !document.body.classList.contains('full')) win.startDragging(); });
+    await listen('cam:shape', ({ payload }) => { localStorage.setItem('recorte.cam.shape', payload); document.body.classList.toggle('circle', payload === 'circle'); });
+    await listen('cam:full', ({ payload }) => document.body.classList.toggle('full', !!payload));
+  </script>
+</body>
+</html>

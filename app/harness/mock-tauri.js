@@ -79,7 +79,10 @@
     }),
     combine_release: () => log('combinar: libertado'),
     doc_create_from_png: (b, o) => { window.__combined = { bytes: b.length, headers: o?.headers }; log('combinação criada', b.length, 'bytes'); return 'C:\\exemplo\\combinada.rcx'; },
-    rec_info: () => ({ width: 1280, height: 720, mic: true, system: false, hotkey: 'CommandOrControl+Shift+6', platformOk: true }),
+    rec_info: () => ({ width: 1280, height: 720, mic: true, system: false, hotkey: 'CommandOrControl+Shift+6', platformOk: true, highlight: false, clicks: true, denoise: false }),
+    rec_cam: (a) => { window.__cam = (window.__cam || []).concat(a.action); window.__camFull = a.action === 'full' ? !window.__camFull : (a.action === 'show' ? false : window.__camFull); return !!window.__camFull; },
+    rec_draw: (a) => { window.__draw = (window.__draw || []).concat(a.on); },
+    rec_snapshot: () => { window.__snaps = (window.__snaps || 0) + 1; return 'C:\exemplo\fotograma.rcx'; },
     rec_start: (a) => { window.__recStart = a; window.__recT0 = Date.now(); },
     rec_pause: (a) => { window.__recPaused = a.paused; },
     rec_status: () => window.__recT0 && ({ elapsedMs: Date.now() - window.__recT0, paused: !!window.__recPaused, frames: 42, micLevel: 0.12, systemLevel: null, micSilent: false, warnings: window.__recWarn || [] }),
@@ -111,7 +114,10 @@
       invoke: async (cmd, args, opts) => { if (!(cmd in commands)) throw new Error('mock: comando desconhecido ' + cmd); window.__calls = [...(window.__calls || []), cmd]; return commands[cmd](args || {}, opts); },
       convertFileSrc: (path) => (path.startsWith('thumb') ? '/harness/assets/thumb.png' : path.startsWith('video') ? '/harness/assets/sample.mp4' : '/harness/assets/sample.png'),
     },
-    event: { listen: async (name, cb) => { (listeners[name] ??= []).push(cb); return () => {}; } },
+    event: {
+      listen: async (name, cb) => { (listeners[name] ??= []).push(cb); return () => {}; },
+      emitTo: async (target, name, payload) => { window.__emitted = (window.__emitted || []).concat([[target, name, payload]]); },
+    },
     window: { getCurrentWindow: () => ({ hide() {} }) },
   };
   window.__mockEmit = (name, payload) => (listeners[name] || []).forEach((cb) => cb({ payload }));

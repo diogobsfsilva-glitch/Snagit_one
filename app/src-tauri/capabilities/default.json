@@ -16,7 +16,10 @@
     "steps-hud",
     "steps-test",
     "pan-hud",
-    "pan-test"
+    "pan-test",
+    "rec-draw",
+    "rec-cam",
+    "draw-test"
   ],
   "permissions": [
     "core:default",
