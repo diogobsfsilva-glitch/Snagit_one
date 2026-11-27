@@ -1170,16 +1170,18 @@ fn selftest_steps(app: &AppHandle) -> Value {
         let points = [(0.3, 0.3), (0.7, 0.5), (0.5, 0.8)].map(|(fx, fy)| steps::Click { x: pos.x + (size.width as f64 * fx) as i32, y: pos.y + (size.height as f64 * fy) as i32 });
         let app2 = app.clone();
         let clicker = std::thread::spawn(move || {
-            for c in points {
+            let clicked = points.iter().all(|&c| {
                 if !scroll::owned_by_us(c.x, c.y) {
                     return false;
                 }
                 steps::inject_click(c);
                 std::thread::sleep(Duration::from_millis(400));
-            }
+                true
+            });
             std::thread::sleep(Duration::from_millis(500));
+            // Parar sempre, mesmo quando não clicou (senão a recolha ficava à espera para sempre).
             state(&app2).steps_ctl.store(scrollcap::STOP, Ordering::SeqCst);
-            true
+            clicked
         });
         let shots = collect_steps(app, &hook, true);
         drop(hook);
