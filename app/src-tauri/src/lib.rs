@@ -20,6 +20,7 @@ mod uia;
 mod email;
 mod hdr;
 mod i18n;
+mod redact;
 pub mod document;
 pub mod export;
 pub mod library;
@@ -509,13 +510,28 @@ fn selftest_scroll(app: &AppHandle) -> Value {
                 let _ = img.save(std::env::temp_dir().join("recorte-selftest-rolagem.png"));
             }
         }
+        // RED-01 de ponta a ponta: OCR real da imagem juntada e deteção dos dados fictícios da página.
+        let redaction = if cfg!(windows) {
+            match ocr::layout(shot.width, shot.height, &shot.rgba) {
+                Ok(lines) => {
+                    let mut cats: Vec<&str> = redact::detect(&lines).iter().map(|d| d.category).collect();
+                    cats.sort();
+                    cats.dedup();
+                    let found_all = ["email", "iban", "nif", "phone"].iter().all(|c| cats.contains(c));
+                    json!({ "lines": lines.len(), "categories": cats, "pass": found_all })
+                }
+                Err(e) => json!({ "skipped": e }),
+            }
+        } else {
+            json!({ "skipped": "só Windows" })
+        };
         // A página de ensaio tem 3 648 px CSS de altura (cabeçalho fixo de 48 + 120 linhas de 30).
         let expected = (3648.0 * scale).round();
         let err = (shot.height as f64 - expected).abs() / expected;
         Ok(json!({
             "method": last.method, "frames": last.frames, "warnings": warnings,
             "image": [shot.width, shot.height], "expected_height": expected,
-            "height_error": (err * 1000.0).round() / 1000.0, "ms": capture::ms(t), "pass": err < 0.02, "ui_scan": ui,
+            "height_error": (err * 1000.0).round() / 1000.0, "ms": capture::ms(t), "pass": err < 0.02, "ui_scan": ui, "redaction": redaction,
         }))
     };
     run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
@@ -1347,7 +1363,17 @@ async fn export_image(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resul
         .map_err(|_| "formato desconhecido")?;
     let quality: u8 = header("x-quality").and_then(|q| q.parse().ok()).unwrap_or(90);
     let name = header("x-name").unwrap_or_else(|| "recorte".into());
-    let bytes = export::convert(png, format, quality)?;
+    // OCR-04: PDF pesquisável — o texto da imagem exportada (com as anotações) fica invisível por cima.
+    let bytes = if format == export::Format::Pdf && header("x-searchable").as_deref() == Some("1") {
+        let img = image::load_from_memory(png).map_err(|e| e.to_string())?.to_rgba8();
+        let words: Vec<(String, [f64; 4])> = match ocr::layout(img.width(), img.height(), img.as_raw()) {
+            Ok(lines) => lines.into_iter().flat_map(|l| l.words).map(|w| (w.text, w.rect)).collect(),
+            Err(e) => return Err(loc(&app, &e)),
+        };
+        export::pdf_searchable(png, quality, &words)?
+    } else {
+        export::convert(png, format, quality)?
+    };
     let picked = app
         .dialog()
         .file()
@@ -1393,6 +1419,75 @@ async fn ocr_current(app: AppHandle) -> Result<String, String> {
     .map_err(|e| loc(&app, &e))?;
     queue_write(&app, WriteJob::SetOcr { path, text: text.clone() });
     Ok(text)
+}
+
+/// PNG do fundo original do documento aberto.
+fn current_background(app: &AppHandle) -> Result<Vec<u8>, String> {
+    let st = state(app);
+    let g = st.open_doc.lock();
+    let o = g.as_ref().ok_or("nenhum documento aberto")?;
+    let page = o.doc.first_page().ok_or("documento sem páginas")?;
+    let name = page["background"]["asset"].as_str().unwrap_or_default().to_string();
+    o.doc.assets.get(&name).cloned().ok_or_else(|| "fundo em falta".into())
+}
+
+/// Linhas e palavras do fundo com posição, em píxeis do fundo (OCR-02/05).
+#[tauri::command]
+async fn ocr_layout_current(app: AppHandle) -> Result<Vec<ocr::Line>, String> {
+    let png = current_background(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let img = image::load_from_memory(&png).map_err(|e| e.to_string())?.to_rgba8();
+        ocr::layout(img.width(), img.height(), img.as_raw())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| loc(&app, &e))
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RedactScan {
+    detections: Vec<redact::Detection>,
+    /// A deteção de rostos pode não existir no sistema; o resto continua a funcionar.
+    faces_error: Option<String>,
+    ms: f64,
+}
+
+/// Dados pessoais no fundo (RED-01): texto (OCR + regras PT/UE) e rostos.
+#[tauri::command]
+async fn redact_scan_current(app: AppHandle) -> Result<RedactScan, String> {
+    let png = current_background(&app)?;
+    let t = Instant::now();
+    let (mut detections, faces) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+        let img = image::load_from_memory(&png).map_err(|e| e.to_string())?.to_rgba8();
+        let lines = ocr::layout(img.width(), img.height(), img.as_raw())?;
+        Ok((redact::detect(&lines), ocr::faces(img.width(), img.height(), img.as_raw())))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| loc(&app, &e))?;
+    let faces_error = match faces {
+        Ok(f) => {
+            detections.extend(f.into_iter().map(|rect| redact::Detection { category: "face", text: String::new(), rect }));
+            None
+        }
+        Err(e) => Some(loc(&app, &e)),
+    };
+    Ok(RedactScan { detections, faces_error, ms: capture::ms(t) })
+}
+
+#[derive(Serialize)]
+struct TableOut {
+    rows: Vec<Vec<String>>,
+    csv: String,
+    tsv: String,
+}
+
+/// Tabela do fundo (OCR-02), em CSV e TSV; `None` se o texto não tiver forma de tabela.
+#[tauri::command]
+async fn ocr_table_current(app: AppHandle) -> Result<Option<TableOut>, String> {
+    let lines = ocr_layout_current(app).await?;
+    Ok(redact::table(&lines).map(|rows| TableOut { csv: redact::to_csv(&rows, ','), tsv: redact::to_csv(&rows, '\t'), rows }))
 }
 
 #[tauri::command]
@@ -1889,6 +1984,7 @@ fn finish_selftest(app: &AppHandle) {
     let video_ok = report["video"]["skipped"].is_string() || report["video"]["pass"].as_bool().unwrap_or(false);
     let hdr_ok = report["hdr"]["pass"].as_bool().unwrap_or(true);
     let scroll_ok = report["scrolling"]["skipped"].is_string() || report["scrolling"]["pass"].as_bool().unwrap_or(false);
+    let redact_ok = report["scrolling"]["redaction"]["pass"].as_bool().unwrap_or(true);
     let pass = report["hud_exclusion"]["pass"].as_bool().unwrap_or(false)
         && runs.len() == SELFTEST_RUNS
         && runs.iter().all(|r| r.overlay_visible_ms > 0.0 && r.studio_visible_ms > 0.0)
@@ -1898,7 +1994,8 @@ fn finish_selftest(app: &AppHandle) {
         && reopened
         && scroll_ok
         && video_ok
-        && hdr_ok;
+        && hdr_ok
+        && redact_ok;
     report["pass"] = json!(pass);
     let out = std::env::temp_dir().join("recorte-selftest.json");
     let text = serde_json::to_string_pretty(&report).unwrap_or_default();
@@ -2010,6 +2107,9 @@ pub fn run() {
             doc_set_thumbnail,
             doc_save,
             ocr_current,
+            ocr_layout_current,
+            redact_scan_current,
+            ocr_table_current,
             combine_load,
             items_load,
             batch_write,

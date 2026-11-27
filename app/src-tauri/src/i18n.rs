@@ -41,6 +41,8 @@ const MESSAGES: &[(&str, &str)] = &[
     ("a janela de ensaio deixou de estar visível", "The test window is no longer visible; scrolling stopped."),
     ("A gravação e a edição de vídeo ainda não estão disponíveis", "Video recording and editing aren't available on this system yet."),
     ("A captura de áudio ainda não está disponível", "Audio capture isn't available on this system yet."),
+    ("A deteção de rostos ainda não está disponível", "Face detection isn't available on this system yet."),
+    ("deteção de rostos não suportada", "face detection isn't supported on this system"),
     ("Não há um programa de e-mail configurado", "No email program is set up in Windows (a MAPI client such as Outlook or Thunderbird is required)."),
     ("não há microfone ligado", "no microphone connected"),
     ("não há saída de áudio", "no audio output device"),

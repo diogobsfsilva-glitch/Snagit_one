@@ -13,14 +13,15 @@ const TOOLS = [
   ['select', t('editor.tool.select'), 'V'], ['arrow', t('editor.tool.arrow'), 'A'], ['line', t('editor.tool.line'), 'L'], ['rect', t('editor.tool.rect'), 'R'],
   ['ellipse', t('editor.tool.ellipse'), 'E'], ['text', t('editor.tool.text'), 'T'], ['highlight', t('editor.tool.highlight'), 'H'], ['blur', t('editor.tool.blur'), 'B'],
   ['step', t('editor.tool.step'), 'S'], ['callout', t('editor.tool.callout'), 'K'], ['magnify', t('editor.tool.magnify'), 'M'], ['pen', t('editor.tool.pen'), 'P'],
-  ['spotlight', t('editor.tool.spotlight'), 'D'], ['stamp', t('editor.tool.stamp'), 'G'], ['crop', t('editor.tool.crop'), 'C'],
+  ['spotlight', t('editor.tool.spotlight'), 'D'], ['stamp', t('editor.tool.stamp'), 'G'], ['erase', t('editor.tool.erase'), 'X'],
+  ['smartmove', t('editor.tool.smartmove'), 'J'], ['textedit', t('editor.tool.textedit'), 'Y'], ['crop', t('editor.tool.crop'), 'C'],
 ];
 // Nomes dos objetos no painel de propriedades.
 const OBJECT_NAMES = {
   arrow: t('editor.tool.arrow'), line: t('editor.tool.line'), rect: t('editor.tool.rect'), ellipse: t('editor.tool.ellipse'),
   text: t('editor.tool.text'), highlight: t('editor.tool.highlight'), blur: t('editor.tool.blur'), step: t('editor.tool.step'),
   image: t('editor.object.image'), cursor: t('editor.object.cursor'), callout: t('editor.tool.callout'), magnify: t('editor.tool.magnify'),
-  pen: t('editor.tool.pen'), spotlight: t('editor.tool.spotlight'),
+  pen: t('editor.tool.pen'), spotlight: t('editor.tool.spotlight'), patch: t('editor.object.patch'),
 };
 const SHAPES = { rounded: t('editor.shape.rounded'), ellipse: t('editor.shape.ellipse'), rect: t('editor.shape.rect') };
 const stampName = (s) => t(`stamp.${s.id}`);
@@ -31,6 +32,7 @@ const ICONS = {
   step: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM11 9l2-1v8', crop: 'M7 3v14h14M3 7h14v14',
   callout: 'M4 5h16v10H10l-4 4v-4H4z', magnify: 'M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM14.5 14.5L20 20',
   pen: 'M4 20c3-1 4-5 7-8s6-6 9-8', spotlight: 'M3 3h18v18H3zM8 8h8v8H8z', stamp: 'M9 4h6l-1 6h3l1 4H6l1-4h3zM5 18h14v2H5z',
+  erase: 'M4 15l7-7 6 6-4 4H8zM13 18h7', smartmove: 'M4 4h8v8H4zM14 14l6 6M20 14v6h-6', textedit: 'M4 7V5h10v2M9 5v12M7 17h4M14 13l6 6M20 13l-6 6',
 };
 const svg = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 
@@ -59,6 +61,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
   let zoom = 'fit', dirty = false, saveTimer = 0, renderPending = false, lastOx = 0, lastOy = 0;
   let stamps = null, stampQuery = '';
   let cursors = null;                                        // galeria de cursores (TL-14)
+  let ocrLines = null, hoverLine = null, pickedLine = null;   // editar texto na imagem (OCR-05)
+  let redactScan = null;                                     // ocultação automática (RED-01/02)
   let picking = false, replaceDraft = { from: null, to: '#FFFFFFFF', tol: 12, transparent: false }; // FX-05
   const history = new History();
   let style = JSON.parse(localStorage.getItem('recorte.style') || 'null') || { color: currentTheme().colors[0], width: 6 };
@@ -102,6 +106,16 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       const x = Math.min(a[0], b[0]), y = Math.min(a[1], b[1]), w = Math.abs(b[0] - a[0]), h = Math.abs(b[1] - a[1]);
       uctx.fillStyle = 'rgba(0,0,0,.5)'; uctx.fillRect(0, 0, ui.width, ui.height); uctx.clearRect(x, y, w, h);
       uctx.strokeStyle = '#fff'; uctx.setLineDash([6 * r, 4 * r]); uctx.strokeRect(x, y, w, h); uctx.setLineDash([]);
+    }
+    if (tool === 'textedit' && ocrLines) {
+      uctx.setLineDash([4 * r, 3 * r]);
+      for (const l of ocrLines) {
+        const [x, y, w, h] = lineRect(l), a = toCanvas([x, y]), b = toCanvas([x + w, y + h]);
+        const on = l === hoverLine || l === pickedLine;
+        uctx.strokeStyle = on ? '#14b8a6' : 'rgba(20,184,166,.45)'; uctx.lineWidth = (on ? 2.5 : 1.2) * r;
+        uctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
+      }
+      uctx.setLineDash([]); uctx.lineWidth = 1.5 * r;
     }
     if (!selected || editingText) return;
     uctx.strokeStyle = '#14b8a6'; uctx.fillStyle = '#fff';
@@ -169,6 +183,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
 
   // ---------- ferramentas ----------
   function setTool(t) {
+    if (t === 'textedit') { selected = null; pickedLine = null; if (!ocrLines && page) loadOcrLines(); }
     commitText();
     if (t !== 'crop') cropRect = null;
     tool = t;
@@ -240,6 +255,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       return;
     }
     if (tool === 'stamp') return;
+    if (tool === 'textedit') { pickedLine = lineAt(p); render(); renderProps(); return; }
     if (tool === 'pen') {
       const o = { id: uid(), ...defaultsFor('pen', style.color, style.width), points: [[...p]] };
       drag = { kind: 'pen', obj: o };
@@ -252,6 +268,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
   });
 
   ui.addEventListener('pointermove', (e) => {
+    if (tool === 'textedit' && ocrLines && !drag) { const l = lineAt(toContent(e)); if (l !== hoverLine) { hoverLine = l; render(); } }
     if (!page) return;
     if (!drag) {
       if (tool === 'select') ui.style.cursor = handleAt(e) ? 'nwse-resize' : hitTest(page, toContent(e), 6 * ratio()) ? 'move' : 'default';
@@ -298,6 +315,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       if (!page.objects.includes(o) || Math.max(b.w, b.h) < 4) { page.objects = page.objects.filter((x) => x !== o); render(); return; }
       if (!o.a) normRect(o);
       if (o.type === 'callout') { o.tail = [o.x + o.w * 0.2, o.y + o.h + Math.max(24, o.h * 0.6)]; selected = o; change(); startTextEdit(o, true); return; }
+      if (o.type === 'patch' && tool === 'smartmove') { liftRegion(o); return; }
       selected = o; change(); return;
     }
     if (d.kind === 'crop') { renderProps(); return; }
@@ -519,6 +537,78 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       ? cursors.map((c) => `<button class="stamp" data-cursor="${c.id}" data-cmode="${mode}" title="${t(`cursor.${c.id}`)}"><img src="${new URL('../cursors/' + c.file, import.meta.url)}" alt="${t(`cursor.${c.id}`)}"></button>`).join('')
       : `<p class="hint">${t('common.loading')}</p>`}</div>`;
   }
+  // ---------- preenchimento, mover inteligente e texto na imagem (RS-04/05, OCR-05) ----------
+  const bgRect = ([x, y, w, h]) => { const [ax, ay] = page.background.at; return [x + ax, y + ay, w, h]; };
+  const lineRect = (l) => bgRect(l.rect);
+  function lineAt([px, py]) {
+    if (!ocrLines) return null;
+    const pad = 4 * ratio();
+    return ocrLines.find((l) => { const [x, y, w, h] = lineRect(l); return px >= x - pad && py >= y - pad && px <= x + w + pad && py <= y + h + pad; }) || null;
+  }
+  async function loadOcrLines() {
+    onStatus({ info: t('editor.textedit.busy') });
+    try { ocrLines = await invoke('ocr_layout_current'); }
+    catch (e) { ocrLines = []; onStatus({ error: String(e) }); }
+    render(); renderProps();
+  }
+  /** Pixeis do fundo (com espelho/ajustes) numa área do conteúdo, para recortar ou amostrar. */
+  function bgCanvas(x, y, w, h) {
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h));
+    const [ax, ay] = page.background.at;
+    c.getContext('2d', { willReadFrequently: true }).drawImage(backgroundOf(page, images), -(x - ax), -(y - ay));
+    return c;
+  }
+  /** Mover inteligente: o conteúdo da área passa a uma imagem móvel e o buraco é preenchido. */
+  async function liftRegion(patchObj) {
+    const { x, y, w, h } = patchObj;
+    const c = bgCanvas(x, y, w, h);
+    const bytes = new Uint8Array(await (await new Promise((ok) => c.toBlob(ok, 'image/png'))).arrayBuffer());
+    const asset = await invokeRaw('doc_put_asset', bytes);
+    images = await ensureAssets({ ...page, objects: [...page.objects, { asset }] });
+    const img = { id: uid(), type: 'image', asset, x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
+    page.objects.push(img); selected = img; setTool('select'); selected = img; change();
+  }
+  /** Cor do texto numa área: o píxel mais distante da cor do fundo (amostrada nas orlas). */
+  function textColorIn([x, y, w, h]) {
+    const c = bgCanvas(x - 2, y - 2, w + 4, h + 4), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+    const at = (i) => [d[i], d[i + 1], d[i + 2]];
+    const edge = at(0), dist = (p) => Math.hypot(p[0] - edge[0], p[1] - edge[1], p[2] - edge[2]);
+    let best = edge, bd = 0;
+    for (let i = 0; i < d.length; i += 4) { const p = at(i), dd = dist(p); if (dd > bd) { bd = dd; best = p; } }
+    return '#' + best.map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase() + 'FF';
+  }
+  function eraseLine(l, replace) {
+    const [x, y, w, h] = lineRect(l), m = Math.max(2, h * 0.15);
+    const color = replace ? textColorIn([x, y, w, h]) : null;
+    snapshot();
+    page.objects.push({ id: uid(), type: 'patch', x: x - m, y: y - m, w: w + 2 * m, h: h + 2 * m });
+    ocrLines = ocrLines.filter((o) => o !== l); pickedLine = null;
+    if (replace) {
+      const o = { id: uid(), ...defaultsFor('text', color, style.width), x, y: y - h * 0.12, text: l.text, outline: false, background: null };
+      o.font = { ...o.font, size: Math.max(8, Math.round(h * 1.05)), bold: false };
+      page.objects.push(o); selected = o; setTool('select'); selected = o; change(); startTextEdit(o);
+      return;
+    }
+    change();
+  }
+  // ---------- ocultação automática por categoria (RED-01/02) ----------
+  async function scanRedactions() {
+    redactScan = { busy: true }; renderProps();
+    try { redactScan = await invoke('redact_scan_current'); }
+    catch (e) { redactScan = { error: String(e) }; }
+    renderProps();
+  }
+  function setRedactCategory(cat, on) {
+    snapshot();
+    page.objects = page.objects.filter((o) => o.redact !== cat);
+    if (on) {
+      for (const d of redactScan.detections.filter((x) => x.category === cat)) {
+        const [x, y, w, h] = bgRect(d.rect), m = Math.max(3, h * 0.2);
+        page.objects.push({ id: uid(), type: 'blur', mode: 'pixelate', strength: 12, color: '#1C2024FF', x: x - m, y: y - m, w: w + 2 * m, h: h + 2 * m, redact: cat });
+      }
+    }
+    change();
+  }
   function rotate(deg) {
     snapshot();
     page.rotation = (page.rotation + deg + 360) % 360;
@@ -550,7 +640,13 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     const color = o ? (o.type === 'callout' ? o.fill : o.stroke?.color || o.color || style.color) : style.color;
     const width = o?.stroke?.width ?? style.width;
     let h = '';
-    if (tool === 'stamp' && !selected) {
+    if (tool === 'textedit' && !selected) {
+      h += `<h3>${t('editor.tool.textedit')}</h3>`;
+      if (!ocrLines) h += `<p class="hint">${t('editor.textedit.busy')}</p>`;
+      else if (!ocrLines.length) h += `<p class="hint">${t('editor.textedit.none')}</p>`;
+      else if (!pickedLine) h += `<p class="hint">${t('editor.textedit.hint', { n: ocrLines.length })}</p>`;
+      else h += `<p class="textedit-line">«${escAttr(pickedLine.text)}»</p><div class="row"><button data-a="lineerase">${t('editor.textedit.erase')}</button><button data-a="linereplace" class="primary">${t('editor.textedit.replace')}</button></div>`;
+    } else if (tool === 'stamp' && !selected) {
       const q = stampQuery.trim().toLowerCase();
       const list = (stamps || []).filter((s) => !q || s.keywords.some((k) => k.includes(q)) || s.name.toLowerCase().includes(q) || stampName(s).toLowerCase().includes(q));
       h += `<h3>${t('editor.stamps')}</h3><input type="search" data-c="stampq" placeholder="${t('editor.stamps.search')}" value="${stampQuery}" style="width:100%">
@@ -627,6 +723,18 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     const border = fx('border'), shadow = fx('shadow'), edge = fx('edge'), wm = fx('watermark'), cap = fx('caption'), persp = fx('perspective'), curl = fx('curl');
     const adj = { brightness: 100, contrast: 100, saturation: 100, grayscale: false, invert: false, sepia: 0, blur: 0, sharpen: 0, replace: [], ...page.background.adjust };
     const theme = currentTheme();
+    h += `<h3>${t('editor.redact')}</h3>` + (() => {
+      if (!redactScan) return `<button data-a="redactscan">${t('editor.redact.scan')}</button><p class="hint">${t('editor.redact.hint')}</p>`;
+      if (redactScan.busy) return `<p class="hint">${t('editor.redact.busy')}</p>`;
+      if (redactScan.error) return `<p class="err">${escAttr(redactScan.error)}</p><button data-a="redactscan">${t('editor.redact.scan')}</button>`;
+      const counts = {}; for (const d of redactScan.detections) counts[d.category] = (counts[d.category] || 0) + 1;
+      const cats = Object.keys(counts);
+      const labels = { face: t('redact.cat.face'), email: t('redact.cat.email'), phone: t('redact.cat.phone'), nif: t('redact.cat.nif'), niss: t('redact.cat.niss'), iban: t('redact.cat.iban'), card: t('redact.cat.card'), ip: t('redact.cat.ip'), url: t('redact.cat.url'), date: t('redact.cat.date') };
+      return (cats.length ? cats.map((c) => `<label class="check"><input type="checkbox" data-c="redact:${c}" ${page.objects.some((o) => o.redact === c) ? 'checked' : ''}> ${labels[c] || c} <small>(${counts[c]})</small></label>`).join('')
+        + `<div class="row"><button data-a="redactall">${t('editor.redact.all')}</button><button data-a="redactscan">${t('editor.redact.rescan')}</button></div>`
+        : `<p class="hint">${t('editor.redact.nothing')}</p><button data-a="redactscan">${t('editor.redact.rescan')}</button>`)
+        + (redactScan.facesError ? `<p class="hint">${t('editor.redact.noFaces')}</p>` : '');
+    })();
     h += `<h3>${t('editor.section.image')}</h3>
       <div class="row"><button data-a="rotl" title="${t('editor.image.rotateLeft')}">⟲ 90°</button><button data-a="rotr" title="${t('editor.image.rotateRight')}">⟳ 90°</button><button data-a="croptool">${t('editor.tool.crop')}</button></div>
       <div class="row"><button data-a="fliph" class="${page.background.flip?.h ? 'on' : ''}" title="${t('editor.image.flipH.title')}">${t('editor.image.flipH')}</button><button data-a="flipv" class="${page.background.flip?.v ? 'on' : ''}" title="${t('editor.image.flipV.title')}">${t('editor.image.flipV')}</button></div>
@@ -714,6 +822,10 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       case 'flipv': return flip('v');
       case 'croptool': return setTool('crop');
       case 'trim': return autoTrim();
+      case 'redactscan': return scanRedactions();
+      case 'redactall': { const cats = [...new Set(redactScan.detections.map((d) => d.category))]; snapshot(); for (const c of cats) setRedactCategory(c, true); return; }
+      case 'lineerase': return eraseLine(pickedLine, false);
+      case 'linereplace': return eraseLine(pickedLine, true);
       case 'pickcolor': picking = !picking; ui.style.cursor = picking ? 'copy' : ''; return renderProps();
       case 'repadd': return addReplace();
       case 'adjreset': snapshot(); delete page.background.adjust; return ensureDerived(page, images).then(change);
@@ -761,6 +873,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     const el = e.target, c = el.dataset.c; if (!c || !page) return;
     const v = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
     if (c.startsWith('adj:')) return setAdjust(c.slice(4), v);
+    if (c.startsWith('redact:')) return setRedactCategory(c.slice(7), v);
     if (c.startsWith('rep:')) { const k = c.slice(4); replaceDraft[k] = k === 'to' ? v.toUpperCase() + 'FF' : v; return renderProps(); }
     if (c.startsWith('fx:')) { const [, type, key] = c.split(':'); snapshot(); fxOf(type)[key] = v; return change(); }
     if (c.startsWith('side:')) {
@@ -795,6 +908,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       commitText();
       page = normalizePage(docView.page);
       meta = docView.meta; docName = docView.name;
+      ocrLines = null; hoverLine = null; pickedLine = null; redactScan = null;
       images = await ensureAssets(page);
       const ctx = document.createElement('canvas').getContext('2d');
       for (const o of page.objects) if (o.type === 'text') layoutText(ctx, o);

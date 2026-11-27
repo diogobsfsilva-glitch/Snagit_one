@@ -22,7 +22,9 @@
     const words = ['captura', 'rolagem', 'página', 'junção', 'fotograma', 'sobreposição', 'cabeçalho', 'linha', 'teste', 'imagem'];
     document.getElementById('rows').innerHTML = Array.from({ length: 120 }, (_, i) => {
       const n = i + 1, text = Array.from({ length: 2 + (n % 7) }, (_, k) => words[(n * 3 + k * 7) % words.length]).join(' ');
-      return `<div class="row"><i style="background:hsl(${(n * 47) % 360} 70% 50%)"></i><span><b>Linha ${String(n).padStart(3, '0')}</b> · ${text}</span></div>`;
+      // Linhas com dados fictícios para o autoteste da ocultação automática (RED-01).
+      const pii = { 5: 'contacto ana.silva@exemplo.pt', 6: 'telefone +351 912 345 678', 7: 'NIF 123 456 789', 8: 'IBAN PT50 0002 0123 1234 5678 9015 4' }[n];
+      return `<div class="row"><i style="background:hsl(${(n * 47) % 360} 70% 50%)"></i><span><b>Linha ${String(n).padStart(3, '0')}</b> · ${pii || text}</span></div>`;
     }).join('');
     // Autoteste do vídeo: uma barra que se move (o vídeo tem de ter vários fotogramas diferentes).
     if (location.search.includes('anim')) {

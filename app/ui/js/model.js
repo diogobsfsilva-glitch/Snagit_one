@@ -176,6 +176,7 @@ export function defaultsFor(tool, color, width) {
     case 'magnify': return { type: 'magnify', scale: 2, shape: 'ellipse', stroke: { color: '#FFFFFFFF', width: Math.max(3, width / 2), dash: 'solid' }, shadow: true };
     case 'pen': return { type: 'pen', points: [], stroke: { color, width, dash: 'solid' }, opacity: 1 };
     case 'spotlight': return { type: 'spotlight', shape: 'rounded', dim: 0.55 };
+    case 'erase': case 'smartmove': return { type: 'patch' };
     default: return {};
   }
 }

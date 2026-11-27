@@ -4,7 +4,7 @@
 //   conteúdo  — onde vivem os objetos (antes da rotação); o fundo está em background.at
 //   página    — conteúdo rodado (page.rotation ∈ {0,90,180,270}); tamanho = page.size
 //   composto  — página + efeitos não destrutivos (borda, sombra), deslocada por `pad`
-import { processPixels, isNeutral } from './pixels.js';
+import { processPixels, isNeutral, inpaintRect } from './pixels.js';
 import { contentSize } from './model.js';
 import { loadAsset } from './api.js';
 
@@ -374,6 +374,7 @@ export function drawObject(ctx, o, images, page, k = 1) {
       ctx.fillStyle = o.color; ctx.fillRect(o.x, o.y, o.w, o.h);
       break;
     case 'blur': drawBlur(ctx, o, images, page); break;
+    case 'patch': drawPatch(ctx, o, images, page); break;
     case 'step': {
       withShadow(ctx, o.shadow, k);
       ctx.fillStyle = o.color; ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2); ctx.fill();
@@ -428,6 +429,35 @@ export function drawObject(ctx, o, images, page, k = 1) {
     }
   }
   ctx.restore();
+}
+
+/**
+ * Preenchimento (RS-04/05, OCR-05): a área é reconstruída a partir das orlas do fundo (pixels.js).
+ * Não destrutivo: guarda-se só o retângulo; o resultado fica em cache por fundo e posição.
+ */
+const patchCache = new Map();
+function drawPatch(ctx, o, images, page) {
+  const bg = backgroundOf(page, images); if (!bg) return;
+  const [ax, ay] = page.background.at, m = 3;
+  const x = Math.round(Math.min(o.x, o.x + o.w)), y = Math.round(Math.min(o.y, o.y + o.h));
+  const w = Math.round(Math.abs(o.w)), h = Math.round(Math.abs(o.h));
+  if (w < 1 || h < 1) return;
+  const bx = x - ax, by = y - ay;
+  const ex0 = Math.max(0, bx - m), ey0 = Math.max(0, by - m), ex1 = Math.min(bg.width, bx + w + m), ey1 = Math.min(bg.height, by + h + m);
+  if (ex1 <= ex0 || ey1 <= ey0) return;
+  const key = `${derivedKey(page)}|${x},${y},${w},${h}`;
+  let c = patchCache.get(key);
+  if (!c) {
+    c = document.createElement('canvas'); c.width = ex1 - ex0; c.height = ey1 - ey0;
+    const cx = c.getContext('2d', { willReadFrequently: true });
+    cx.drawImage(bg, -ex0, -ey0);
+    const img = cx.getImageData(0, 0, c.width, c.height);
+    inpaintRect(img.data, c.width, c.height, { x: bx - ex0, y: by - ey0, w, h });
+    cx.putImageData(img, 0, 0);
+    if (patchCache.size > 64) patchCache.clear();
+    patchCache.set(key, c);
+  }
+  ctx.drawImage(c, bx - ex0, by - ey0, w, h, x, y, w, h);
 }
 
 function drawBlur(ctx, o, images, page) {

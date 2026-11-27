@@ -11,7 +11,7 @@ import { themeName } from './model.js';
 
 applyI18n();
 const $ = (s) => document.querySelector(s);
-const FORMATS = [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP'], ['pdf', 'PDF'], ['svg', 'SVG'], ['tiff', 'TIFF'], ['bmp', 'BMP'], ['gif', 'GIF']];
+const FORMATS = [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP'], ['pdf', 'PDF'], ['pdfs', t('studio.export.searchablePdf')], ['svg', 'SVG'], ['tiff', 'TIFF'], ['bmp', 'BMP'], ['gif', 'GIF']];
 
 let view = 'library', currentPath = null, settings = null;
 
@@ -40,6 +40,7 @@ const status = { left: $('#status-left'), right: $('#status-right') };
 const editor = createEditor($('#editor'), {
   onStatus(s) {
     if (s.error) return toast(s.error, 'err');
+    if (s.info) return toast(s.info);
     status.right.textContent = `${s.size[0]} × ${s.size[1]} px${s.outputScale !== 1 ? ` → ${Math.round(s.size[0] * s.outputScale)} × ${Math.round(s.size[1] * s.outputScale)}` : ''} · ${Math.round(s.zoom * 100)}% · ${t('studio.status.render', { ms: s.renderMs.toFixed(1) })}`;
   },
   onSaved() { tray.refresh(currentPath); },
@@ -111,7 +112,9 @@ async function exportAs(format) {
   try {
     // SVG: o documento vetorial é gerado aqui; o núcleo só o valida e grava.
     const blob = format === 'svg' ? new Blob([await editor.exportSvg()], { type: 'image/svg+xml' }) : await editor.exportPng();
-    const path = await invokeRaw('export_image', new Uint8Array(await blob.arrayBuffer()), { 'x-format': format, 'x-quality': '90', 'x-name': editor.name || 'recorte' });
+    const searchable = format === 'pdfs';
+    if (searchable) toast(t('studio.export.searchableBusy'));
+    const path = await invokeRaw('export_image', new Uint8Array(await blob.arrayBuffer()), { 'x-searchable': searchable ? '1' : '0', 'x-format': searchable ? 'pdf' : format, 'x-quality': '90', 'x-name': editor.name || 'recorte' });
     if (path) toast(t('common.exported', { path }));
   } catch (e) { toast(t('studio.export.error', { error: e }), 'err'); }
 }
@@ -170,7 +173,7 @@ async function showText(force = false) {
   const d = $('#ocr');
   const draw = (body, text = '') => {
     d.innerHTML = `<form method="dialog"><h3>${t('studio.ocr.dialogTitle')}</h3>${body}
-      <footer><button value="close">${t('common.close')}</button><button type="button" data-ocr="again">${t('studio.ocr.again')}</button><button type="button" class="primary" data-ocr="copy" ${text ? '' : 'disabled'}>${t('studio.ocr.copy')}</button></footer></form>`;
+      <footer><button value="close">${t('common.close')}</button><button type="button" data-ocr="again">${t('studio.ocr.again')}</button><button type="button" data-ocr="table">${t('studio.ocr.table')}</button><button type="button" data-ocr="csv">${t('studio.ocr.csv')}</button><button type="button" class="primary" data-ocr="copy" ${text ? '' : 'disabled'}>${t('studio.ocr.copy')}</button></footer></form>`;
   };
   if (!d.open) d.showModal();
   let text = !force && editor.meta?.ocrText;
@@ -185,6 +188,17 @@ async function showText(force = false) {
 $('#ocr').addEventListener('click', async (e) => {
   const b = e.target.closest('[data-ocr]'); if (!b) return;
   if (b.dataset.ocr === 'again') return showText(true);
+  if (b.dataset.ocr === 'table' || b.dataset.ocr === 'csv') {
+    // OCR-02: tabela reconhecida → TSV na área de transferência (cola numa folha de cálculo) ou CSV.
+    try {
+      const tb = await invoke('ocr_table_current');
+      if (!tb) return toast(t('studio.ocr.noTable'), 'err');
+      if (b.dataset.ocr === 'table') { await invoke('clipboard_text', { text: tb.tsv }); return toast(t('studio.ocr.tableCopied', { rows: tb.rows.length, cols: tb.rows[0].length })); }
+      const p = await invoke('save_text_file', { name: (editor.name || 'tabela') + '-tabela', content: '\ufeff' + tb.csv, filter: 'CSV', ext: 'csv' });
+      if (p) toast(t('common.exported', { path: p }));
+    } catch (x) { toast(String(x), 'err'); }
+    return;
+  }
   const ta = $('#ocr textarea');
   const sel = ta && ta.selectionStart !== ta.selectionEnd ? ta.value.slice(ta.selectionStart, ta.selectionEnd) : ta?.value;
   try { await invoke('clipboard_text', { text: sel || '' }); toast(t('studio.ocr.copied')); $('#ocr').close(); } catch (x) { toast(String(x), 'err'); }

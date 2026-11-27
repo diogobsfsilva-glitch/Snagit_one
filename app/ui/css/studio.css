@@ -218,3 +218,6 @@ body[data-view="video"] .doc-only:not(#doc-name):not(.tray) { display: none !imp
 .seg.wrap { flex-wrap: wrap; }
 .batch-progress { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
 .batch-progress progress { flex: 1; }
+
+/* v2 M2: editar texto na imagem */
+.textedit-line { font-style: italic; color: var(--fg); word-break: break-word; }

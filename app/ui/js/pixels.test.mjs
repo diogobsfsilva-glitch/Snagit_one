@@ -37,3 +37,21 @@ processPixels(d, 8, 1, { sharpen: 100 });
 ok(px(d, 8, 3, 0)[0] < 100 && px(d, 8, 4, 0)[0] > 160, 'nitidez acentua a aresta: ' + px(d, 8, 3, 0)[0] + '/' + px(d, 8, 4, 0)[0]);
 
 console.log(`pixels: ${n} verificações OK`);
+
+// RS-05: preenchimento reconstrói fundos lisos e gradientes, apagando o «texto» do meio.
+{
+  const { inpaintRect } = await import('./pixels.js');
+  const W = 40, H = 20;
+  // Gradiente horizontal com um bloco escuro («texto») no meio.
+  const grad = (x) => [Math.round(x * 6), 120, 200, 255];
+  const d2 = img(W, H, (x, y) => (x >= 15 && x < 25 && y >= 6 && y < 14 ? [10, 10, 10, 255] : grad(x)));
+  inpaintRect(d2, W, H, { x: 14, y: 5, w: 12, h: 10 });
+  let worst = 0;
+  for (let y = 5; y < 15; y++) for (let x = 14; x < 26; x++) worst = Math.max(worst, Math.abs(px(d2, W, x, y)[0] - grad(x)[0]));
+  assert.ok(worst <= 2, 'gradiente reconstruído (erro máx. ' + worst + ')');
+  // Encostado à margem da imagem: usa só as orlas que existem.
+  const d3 = img(10, 10, (x, y) => (x < 4 && y < 4 ? [0, 0, 0, 255] : [200, 200, 200, 255]));
+  inpaintRect(d3, 10, 10, { x: 0, y: 0, w: 4, h: 4 });
+  assert.deepEqual(px(d3, 10, 0, 0), [200, 200, 200, 255]);
+  console.log('preenchimento: 2 verificações OK');
+}

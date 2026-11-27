@@ -97,13 +97,60 @@ fn flatten(img: &RgbaImage) -> image::RgbImage {
 }
 
 /// PDF de uma página com a imagem em JPEG (DCTDecode). Tamanho da página: 1 px = 0,75 pt (96 ppp).
+/// Texto para PDF em WinAnsi (cp1252): letras portuguesas e «€» mantêm-se; o resto vira «?».
+fn pdf_text(s: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for c in s.chars() {
+        let b = match c {
+            '€' => 0x80,
+            '‘' => 0x91, '’' => 0x92, '“' => 0x93, '”' => 0x94, '–' => 0x96, '—' => 0x97,
+            c if (c as u32) < 0x80 || ((c as u32) >= 0xA0 && (c as u32) <= 0xFF) => c as u32 as u8,
+            _ => b'?',
+        };
+        if matches!(b, b'(' | b')' | b'\\') {
+            out.push(b'\\');
+        }
+        out.push(b);
+    }
+    out
+}
+
+/// PDF pesquisável (OCR-04): a imagem e, por cima de cada palavra reconhecida, o texto invisível
+/// (modo de desenho 3), à mesma posição e largura, para se poder pesquisar, selecionar e copiar.
+/// `words`: (texto, [x, y, largura, altura] em píxeis da imagem).
+pub fn pdf_searchable(png: &[u8], quality: u8, words: &[(String, [f64; 4])]) -> Result<Vec<u8>, String> {
+    let img = image::load_from_memory_with_format(png, ImageFormat::Png).map_err(|e| e.to_string())?.to_rgba8();
+    let ph = img.height() as f64 * 0.75;
+    let mut text = b"\nBT 3 Tr\n".to_vec();
+    for (t, r) in words {
+        if t.trim().is_empty() || r[2] <= 0.0 || r[3] <= 0.0 {
+            continue;
+        }
+        let fs = r[3] * 0.75 * 0.9;
+        // Largura aproximada da Helvetica (≈ 0,5 em por carácter) ajustada à palavra com Tz.
+        let approx = fs * 0.5 * t.chars().count().max(1) as f64;
+        let tz = (100.0 * r[2] * 0.75 / approx).clamp(20.0, 400.0);
+        let (x, y) = (r[0] * 0.75, ph - (r[1] + r[3] * 0.82) * 0.75);
+        text.extend_from_slice(format!("/F1 {fs:.2} Tf {tz:.1} Tz 1 0 0 1 {x:.2} {y:.2} Tm (").as_bytes());
+        text.extend_from_slice(&pdf_text(t));
+        text.extend_from_slice(b") Tj\n");
+    }
+    text.extend_from_slice(b"ET");
+    pdf_build(&img, quality, &text)
+}
+
 fn pdf_with_jpeg(img: &RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
+    pdf_build(img, quality, b"")
+}
+
+fn pdf_build(img: &RgbaImage, quality: u8, text_layer: &[u8]) -> Result<Vec<u8>, String> {
     let rgb = flatten(img);
     let mut jpg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpg, quality).encode_image(&rgb).map_err(|e| e.to_string())?;
     let (w, h) = (img.width(), img.height());
     let (pw, ph) = (w as f64 * 0.75, h as f64 * 0.75);
-    let content = format!("q {pw:.2} 0 0 {ph:.2} 0 0 cm /Im0 Do Q");
+    let mut content = format!("q {pw:.2} 0 0 {ph:.2} 0 0 cm /Im0 Do Q").into_bytes();
+    content.extend_from_slice(text_layer);
     let mut out: Vec<u8> = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
     let mut offsets = Vec::new();
     let mut obj = |out: &mut Vec<u8>, body: &[u8]| {
@@ -114,28 +161,47 @@ fn pdf_with_jpeg(img: &RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
     };
     obj(&mut out, b"<< /Type /Catalog /Pages 2 0 R >>");
     obj(&mut out, b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-    obj(&mut out, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {ph:.2}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>").as_bytes());
+    obj(&mut out, format!("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pw:.2} {ph:.2}] /Resources << /XObject << /Im0 4 0 R >> /Font << /F1 7 0 R >> >> /Contents 5 0 R >>").as_bytes());
     let mut image_obj = format!("<< /Type /XObject /Subtype /Image /Width {w} /Height {h} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length {} >>\nstream\n", jpg.len()).into_bytes();
     image_obj.extend_from_slice(&jpg);
     image_obj.extend_from_slice(b"\nendstream");
     obj(&mut out, &image_obj);
     let mut content_obj = format!("<< /Length {} >>\nstream\n", content.len()).into_bytes();
-    content_obj.extend_from_slice(content.as_bytes());
+    content_obj.extend_from_slice(&content);
     content_obj.extend_from_slice(b"\nendstream");
     obj(&mut out, &content_obj);
     obj(&mut out, format!("<< /Producer (Recorte {}) >>", env!("CARGO_PKG_VERSION")).as_bytes());
+    obj(&mut out, b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
     let xref = out.len();
     out.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len() + 1).as_bytes());
     for o in &offsets {
         out.extend_from_slice(format!("{o:010} 00000 n \n").as_bytes());
     }
-    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R /Info {} 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1, offsets.len()).as_bytes());
+    // Objeto 6 = informação; 7 = fonte (para a camada de texto do PDF pesquisável).
+    out.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R /Info 6 0 R >>\nstartxref\n{xref}\n%%EOF\n", offsets.len() + 1).as_bytes());
     Ok(out)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pdf_pesquisavel() {
+        let words = vec![("Fatura".to_string(), [10.0, 5.0, 60.0, 16.0]), ("n.º (7)".to_string(), [80.0, 5.0, 50.0, 16.0]), ("1.250,00 €".to_string(), [10.0, 30.0, 90.0, 16.0])];
+        let pdf = pdf_searchable(&sample_png(), 85, &words).unwrap();
+        let s = String::from_utf8_lossy(&pdf);
+        assert!(s.starts_with("%PDF-1.4"));
+        assert!(s.contains("BT 3 Tr") && s.contains("(Fatura) Tj"));
+        // «º» em cp1252 (0xBA) e parênteses escapados: (n.º \(7\)) Tj
+        let expected: &[u8] = &[b'(', b'n', b'.', 0xBA, b' ', b'\\', b'(', b'7', b'\\', b')', b')', b' ', b'T', b'j'];
+        assert!(pdf.windows(expected.len()).any(|w| w == expected), "texto com «º» e parênteses");
+        assert!(pdf.windows(2).any(|w| w == [b' ', 0x80]), "€ em cp1252");
+        assert!(s.contains("/BaseFont /Helvetica") && s.contains("/Font << /F1 7 0 R >>"));
+        // O PDF sem texto continua válido e com a mesma estrutura.
+        let plain = convert(&sample_png(), Format::Pdf, 85).unwrap();
+        assert!(String::from_utf8_lossy(&plain).contains("/Info 6 0 R"));
+    }
 
     fn sample_png() -> Vec<u8> {
         let mut img = RgbaImage::new(20, 10);

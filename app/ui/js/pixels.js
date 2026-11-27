@@ -91,3 +91,44 @@ export function processPixels(d, w, h, adj) {
   if (a.sharpen > 0) sharpen(d, w, h, a.sharpen);
   return d;
 }
+
+/**
+ * Preenchimento de uma área (RS-04/05, OCR-05), variante para interfaces: cada píxel é interpolado entre
+ * as orlas esquerda/direita e cima/baixo da área (amostradas 1–3 px para fora, para ignorar restos de
+ * anti-aliasing), pesando mais a orla mais próxima. Reconstrói exatamente fundos lisos e gradientes
+ * lineares. `r` = { x, y, w, h } em píxeis; altera `d` (RGBA `w`×`h`) no próprio array.
+ */
+export function inpaintRect(d, w, h, r) {
+  const x0 = Math.max(0, Math.round(r.x)), y0 = Math.max(0, Math.round(r.y));
+  const x1 = Math.min(w, Math.round(r.x + r.w)), y1 = Math.min(h, Math.round(r.y + r.h));
+  if (x1 <= x0 || y1 <= y0) return d;
+  // Amostra de orla: média dos píxeis a 1–3 px fora da área, na direção dada; null fora da imagem.
+  const edge = (x, y, dx, dy) => {
+    const acc = [0, 0, 0, 0]; let n = 0;
+    for (let k = 0; k < 3; k++) {
+      const xx = x + dx * k, yy = y + dy * k;
+      if (xx < 0 || yy < 0 || xx >= w || yy >= h) break;
+      const i = (yy * w + xx) * 4;
+      for (let c = 0; c < 4; c++) acc[c] += d[i + c];
+      n++;
+    }
+    // A média fica centrada a (n−1)/2 px da primeira amostra: guardar essa posição para interpolar.
+    return n ? { c: acc.map((v) => v / n), at: (dx ? x : y) + (dx || dy) * (n - 1) / 2 } : null;
+  };
+  const left = [], right = [], top = [], bottom = [];
+  for (let y = y0; y < y1; y++) { left[y] = edge(x0 - 1, y, -1, 0); right[y] = edge(x1, y, 1, 0); }
+  for (let x = x0; x < x1; x++) { top[x] = edge(x, y0 - 1, 0, -1); bottom[x] = edge(x, y1, 0, 1); }
+  // Interpolação linear entre as duas amostras, pela posição real de cada uma (ou a única que existir).
+  const mix = (a, b, p) => (a && b ? a.c.map((v, c) => v + (b.c[c] - v) * (p - a.at) / (b.at - a.at)) : (a || b)?.c);
+  for (let y = y0; y < y1; y++) {
+    for (let x = x0; x < x1; x++) {
+      const hz = mix(left[y], right[y], x), vt = mix(top[x], bottom[x], y);
+      const dh = Math.min(x - x0 + 1, x1 - x), dv = Math.min(y - y0 + 1, y1 - y);
+      const wh = hz ? 1 / dh : 0, wv = vt ? 1 / dv : 0;
+      if (!wh && !wv) continue;
+      const i = (y * w + x) * 4;
+      for (let c = 0; c < 4; c++) d[i + c] = ((hz ? hz[c] * wh : 0) + (vt ? vt[c] * wv : 0)) / (wh + wv);
+    }
+  }
+  return d;
+}
