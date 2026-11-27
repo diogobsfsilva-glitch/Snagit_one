@@ -53,7 +53,21 @@ console.log(`pixels: ${n} verificações OK`);
   const d3 = img(10, 10, (x, y) => (x < 4 && y < 4 ? [0, 0, 0, 255] : [200, 200, 200, 255]));
   inpaintRect(d3, 10, 10, { x: 0, y: 0, w: 4, h: 4 });
   assert.deepEqual(px(d3, 10, 0, 0), [200, 200, 200, 255]);
-  console.log('preenchimento: 2 verificações OK');
+  // Texto real atravessa a orla (o retângulo raramente fica só sobre fundo): «letras» curtas (traços de
+  // 1×5 e 4×1 px, como hastes e barras) espalhadas por toda a imagem, também sobre a orla, não podem virar
+  // riscas dentro da área — o fundo branco tem de ficar limpo.
+  const T = 60, hash = (a, b) => ((a * 73856093) ^ (b * 19349663)) >>> 0;
+  const glyph = (x, y) => {
+    const gx = Math.floor(x / 6), gy = Math.floor(y / 8), h = hash(gx, gy), lx = x - gx * 6, ly = y - gy * 8;
+    if (h % 3 === 0) return false; // espaço entre palavras
+    return h % 2 ? lx === 2 && ly >= 1 && ly < 6 : ly === 4 && lx >= 1 && lx < 5;
+  };
+  const d4 = img(T, T, (x, y) => (glyph(x, y) ? [20, 20, 20, 255] : [250, 250, 250, 255]));
+  inpaintRect(d4, T, T, { x: 12, y: 12, w: 36, h: 36 });
+  let dark = 0, sum = 0;
+  for (let y = 12; y < 48; y++) for (let x = 12; x < 48; x++) { const v = 250 - px(d4, T, x, y)[0]; dark = Math.max(dark, v); sum += v; }
+  assert.ok(dark <= 40 && sum / (36 * 36) <= 4, `sem riscas do texto da orla (desvio máx. ${dark}, médio ${(sum / 1296).toFixed(1)})`);
+  console.log('preenchimento: 3 verificações OK');
 }
 
 // Remover fundo (RS-07): fundo branco, quadrado vermelho com um «buraco» branco fechado lá dentro.

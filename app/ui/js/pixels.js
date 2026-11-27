@@ -183,20 +183,40 @@ export function inpaintRect(d, w, h, r) {
   if (x1 <= x0 || y1 <= y0) return d;
   // Amostra de orla: média dos píxeis a 1–3 px fora da área, na direção dada; null fora da imagem.
   const edge = (x, y, dx, dy) => {
-    const acc = [0, 0, 0, 0]; let n = 0;
+    const vals = [[], [], [], []]; let n = 0;
     for (let k = 0; k < 3; k++) {
       const xx = x + dx * k, yy = y + dy * k;
       if (xx < 0 || yy < 0 || xx >= w || yy >= h) break;
       const i = (yy * w + xx) * 4;
-      for (let c = 0; c < 4; c++) acc[c] += d[i + c];
+      for (let c = 0; c < 4; c++) vals[c].push(d[i + c]);
       n++;
     }
-    // A média fica centrada a (n−1)/2 px da primeira amostra: guardar essa posição para interpolar.
-    return n ? { c: acc.map((v) => v / n), at: (dx ? x : y) + (dx || dy) * (n - 1) / 2 } : null;
+    // Com 3 amostras, a mediana (ignora um píxel de letra isolado); com menos, a média. Em ambos os
+    // casos o valor fica centrado a (n−1)/2 px da primeira amostra: guardar essa posição para interpolar.
+    const pick = (v) => (v.length === 3 ? v.slice().sort((p, q) => p - q)[1] : v.reduce((a2, b2) => a2 + b2, 0) / v.length);
+    return n ? { c: vals.map(pick), at: (dx ? x : y) + (dx || dy) * (n - 1) / 2 } : null;
   };
   const left = [], right = [], top = [], bottom = [];
   for (let y = y0; y < y1; y++) { left[y] = edge(x0 - 1, y, -1, 0); right[y] = edge(x1, y, 1, 0); }
   for (let x = x0; x < x1; x++) { top[x] = edge(x, y0 - 1, 0, -1); bottom[x] = edge(x, y1, 0, 1); }
+  // Numa captura real a orla quase sempre toca em letras ou linhas: cada píxel escuro da orla seria
+  // esticado para dentro da área (riscas). Mediana local ao longo de cada orla: tira os traços finos
+  // (menos de metade da janela) e mantém fundos lisos e gradientes (a mediana de valores monótonos é o
+  // próprio valor).
+  const clean = (arr, a0, a1, win = 15) => {
+    const half = win >> 1, src = arr.slice(), vals = [[], [], [], []];
+    for (let k = a0; k < a1; k++) {
+      if (!src[k]) continue;
+      for (const v of vals) v.length = 0;
+      // Janela simétrica (encolhe junto aos cantos): num gradiente a mediana fica no próprio valor.
+      const r = Math.min(half, k - a0, a1 - 1 - k);
+      for (let j = k - r; j <= k + r; j++) {
+        if (src[j]) for (let c = 0; c < 4; c++) vals[c].push(src[j].c[c]);
+      }
+      arr[k] = { c: vals.map((v) => { v.sort((p, q) => p - q); return v[v.length >> 1]; }), at: src[k].at };
+    }
+  };
+  clean(left, y0, y1); clean(right, y0, y1); clean(top, x0, x1); clean(bottom, x0, x1);
   // Interpolação linear entre as duas amostras, pela posição real de cada uma (ou a única que existir).
   const mix = (a, b, p) => (a && b ? a.c.map((v, c) => v + (b.c[c] - v) * (p - a.at) / (b.at - a.at)) : (a || b)?.c);
   for (let y = y0; y < y1; y++) {
