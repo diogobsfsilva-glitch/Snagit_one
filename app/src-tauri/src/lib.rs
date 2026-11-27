@@ -12,6 +12,7 @@ mod share;
 mod stitch;
 mod fx;
 mod menus;
+mod multitrack;
 mod pan;
 mod scroll;
 mod scrollcap;
