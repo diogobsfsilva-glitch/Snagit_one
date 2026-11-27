@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <title data-i18n="draw.title">Recorte — desenho</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+    canvas { position: fixed; inset: 0; width: 100%; height: 100%; }
+    body.on { cursor: crosshair; }
+    /* Em modo de desenho, um véu quase invisível garante que a janela recebe os cliques. */
+    body.on::before { content: ''; position: fixed; inset: 0; background: rgba(0, 0, 0, .01); }
+  </style>
+</head>
+<body>
+  <canvas id="c"></canvas>
+  <script type="module">
+    // Desenho no ecrã durante a gravação (VID-05): esta janela fica por cima da região e ENTRA na
+    // gravação. Ferramentas: seta, retângulo, passo numerado e caneta; Ctrl/⌘+Z desfaz, Delete limpa,
+    // Esc sai do modo de desenho (as aplicações por baixo voltam a receber os cliques).
+    import { applyI18n } from './js/i18n.js';
+    applyI18n();
+    const { invoke } = window.__TAURI__.core;
+    const { listen, emitTo } = window.__TAURI__.event;
+    const c = document.getElementById('c'), x = c.getContext('2d');
+    const COLOR = '#E5484D';
+    let shapes = [], tool = 'arrow', cur = null, on = false;
+
+    function fit() { const k = devicePixelRatio || 1; c.width = innerWidth * k; c.height = innerHeight * k; x.setTransform(k, 0, 0, k, 0, 0); draw(); }
+    addEventListener('resize', fit);
+
+    function arrow(a, b) {
+      const ang = Math.atan2(b.y - a.y, b.x - a.x), head = 18;
+      x.beginPath(); x.moveTo(a.x, a.y); x.lineTo(b.x - Math.cos(ang) * head * .6, b.y - Math.sin(ang) * head * .6); x.stroke();
+      x.beginPath(); x.moveTo(b.x, b.y);
+      x.lineTo(b.x - head * Math.cos(ang - .45), b.y - head * Math.sin(ang - .45));
+      x.lineTo(b.x - head * Math.cos(ang + .45), b.y - head * Math.sin(ang + .45));
+      x.closePath(); x.fill();
+    }
+    function shape(s) {
+      x.strokeStyle = x.fillStyle = s.color || COLOR; x.lineWidth = 6; x.lineCap = x.lineJoin = 'round';
+      x.shadowColor = 'rgba(0,0,0,.35)'; x.shadowBlur = 4; x.shadowOffsetY = 1;
+      if (s.type === 'arrow') arrow(s.a, s.b);
+      if (s.type === 'rect') { const r = norm(s); s.fill ? x.fillRect(r.x, r.y, r.w, r.h) : x.strokeRect(r.x, r.y, r.w, r.h); }
+      if (s.type === 'pen') { x.beginPath(); s.pts.forEach((p, i) => (i ? x.lineTo(p.x, p.y) : x.moveTo(p.x, p.y))); x.stroke(); }
+      if (s.type === 'step') {
+        x.beginPath(); x.arc(s.a.x, s.a.y, 20, 0, Math.PI * 2); x.fill();
+        x.shadowColor = 'transparent'; x.fillStyle = '#fff'; x.font = '700 20px system-ui, sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle';
+        x.fillText(String(s.n), s.a.x, s.a.y + 1);
+      }
+      x.shadowColor = 'transparent';
+    }
+    const norm = (s) => ({ x: Math.min(s.a.x, s.b.x), y: Math.min(s.a.y, s.b.y), w: Math.abs(s.b.x - s.a.x), h: Math.abs(s.b.y - s.a.y) });
+    function draw() { x.clearRect(0, 0, innerWidth, innerHeight); shapes.forEach(shape); if (cur) shape(cur); }
+    const pt = (e) => ({ x: e.clientX, y: e.clientY });
+    const nextStep = () => shapes.filter((s) => s.type === 'step').length + 1;
+
+    addEventListener('mousedown', (e) => {
+      if (!on || e.button !== 0) return;
+      const p = pt(e);
+      if (tool === 'step') { shapes.push({ type: 'step', a: p, n: nextStep() }); draw(); return; }
+      cur = tool === 'pen' ? { type: 'pen', pts: [p] } : { type: tool, a: p, b: p };
+    });
+    addEventListener('mousemove', (e) => {
+      if (!cur) return;
+      if (cur.type === 'pen') cur.pts.push(pt(e)); else cur.b = pt(e);
+      draw();
+    });
+    addEventListener('mouseup', () => {
+      if (!cur) return;
+      const big = cur.type === 'pen' ? cur.pts.length > 2 : Math.hypot(cur.b.x - cur.a.x, cur.b.y - cur.a.y) > 6;
+      if (big) shapes.push(cur);
+      cur = null; draw();
+    });
+    function undo() { shapes.pop(); draw(); }
+    function clear() { shapes = []; draw(); }
+    addEventListener('keydown', (e) => {
+      if (!on) return;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') return undo();
+      if (e.key === 'Delete' || e.key === 'Backspace') return clear();
+      if (e.key === 'Escape') { invoke('rec_draw', { on: false }); emitTo('rec-hud', 'draw:mode', false); return; }
+      const t = { a: 'arrow', r: 'rect', s: 'step', p: 'pen' }[e.key.toLowerCase()];
+      if (t) { tool = t; emitTo('rec-hud', 'draw:tool', t); }
+    });
+    await listen('draw:mode', ({ payload }) => { on = !!payload; document.body.classList.toggle('on', on); });
+    await listen('draw:tool', ({ payload }) => { tool = payload; });
+    await listen('draw:undo', undo);
+    await listen('draw:clear', clear);
+    // Autoteste: desenhar formas conhecidas sem rato.
+    window.__drawShapes = (list) => { shapes.push(...list); draw(); };
+    fit();
+  </script>
+</body>
+</html>

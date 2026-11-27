@@ -10,6 +10,7 @@ mod cursor;
 mod ocr;
 mod share;
 mod stitch;
+mod fx;
 mod menus;
 mod pan;
 mod scroll;
@@ -141,6 +142,9 @@ struct VideoState {
     region: recorder::Region,
     point: (i32, i32),
     rec: Option<recorder::Recording>,
+    /// Webcam em picture-in-picture (VID-03): lado em pontos e se ocupa a região inteira.
+    cam_side: f64,
+    cam_full: bool,
 }
 
 fn state(app: &AppHandle) -> State<'_, AppState> {
@@ -835,7 +839,7 @@ fn prepare_video(app: &AppHandle, session: Session, x: i32, y: i32, w: i32, h: i
     let st = state(app);
     let (region, point) = video_region(&session.frozen, x, y, w, h);
     show_rec_windows(app, &session.frozen, &region);
-    *st.video.lock() = Some(VideoState { session, region, point, rec: None });
+    *st.video.lock() = Some(VideoState { session, region, point, rec: None, cam_side: 220.0, cam_full: false });
     Ok(())
 }
 
@@ -847,7 +851,7 @@ fn show_rec_windows(app: &AppHandle, f: &Frozen, r: &recorder::Region) {
         }
     }
     let div = if cfg!(target_os = "macos") { 1.0 } else { app.get_webview_window("studio").and_then(|s| s.scale_factor().ok()).unwrap_or(1.0) };
-    let (hw, hh) = (600.0, 72.0);
+    let (hw, hh) = (820.0, 112.0);
     let lx = (f.mon_x as f64 + f.mon_w as f64 / 2.0) / div - hw / 2.0;
     let ly = f.mon_y as f64 / div + 12.0;
     let hud = WebviewWindowBuilder::new(app, "rec-hud", WebviewUrl::App("rec.html".into()))
@@ -887,7 +891,7 @@ fn show_rec_windows(app: &AppHandle, f: &Frozen, r: &recorder::Region) {
 }
 
 fn close_rec_windows(app: &AppHandle) {
-    for l in ["rec-hud", "rec-frame"] {
+    for l in ["rec-hud", "rec-frame", "rec-draw", "rec-cam"] {
         if let Some(w) = app.get_webview_window(l) {
             let _ = w.close();
         }
@@ -903,6 +907,9 @@ struct RecInfo {
     system: bool,
     hotkey: Option<String>,
     platform_ok: bool,
+    highlight: bool,
+    clicks: bool,
+    denoise: bool,
 }
 
 #[tauri::command]
@@ -918,16 +925,22 @@ fn rec_info(app: AppHandle) -> Result<RecInfo, String> {
         system: s.video_system,
         hotkey: v.session.preset.hotkey.clone(),
         platform_ok: cfg!(windows),
+        highlight: s.video_highlight,
+        clicks: s.video_clicks,
+        denoise: s.video_denoise,
     })
 }
 
 #[tauri::command]
-fn rec_start(app: AppHandle, mic: bool, system: bool) -> Result<(), String> {
+fn rec_start(app: AppHandle, mic: bool, system: bool, highlight: bool, clicks: bool, denoise: bool) -> Result<(), String> {
     let st = state(&app);
     {
         let mut s = st.settings.lock();
         s.video_mic = mic;
         s.video_system = system;
+        s.video_highlight = highlight;
+        s.video_clicks = clicks;
+        s.video_denoise = denoise;
         let _ = st.store.save_settings(&s);
     }
     let mut g = st.video.lock();
@@ -937,9 +950,114 @@ fn rec_start(app: AppHandle, mic: bool, system: bool) -> Result<(), String> {
     }
     let dir = st.settings.lock().library_dir.clone();
     let path = new_library_path(&dir).with_extension("mp4");
-    let opts = recorder::Options { mic, system, cursor: v.session.preset.capture_cursor };
+    let opts = recorder::Options { mic, system, cursor: v.session.preset.capture_cursor, highlight, clicks, denoise };
     v.rec = Some(recorder::Recording::start(v.point, v.region.clone(), opts, path).map_err(|e| loc(&app, &e))?);
     Ok(())
+}
+
+/// Fotograma da gravação em curso (VID-06): vai para a biblioteca sem interromper a gravação.
+#[tauri::command]
+async fn rec_snapshot(app: AppHandle) -> Result<String, String> {
+    let (rec_snap, source) = {
+        let st = state(&app);
+        let g = st.video.lock();
+        let v = g.as_ref().ok_or("nenhuma gravação em curso")?;
+        let r = v.rec.as_ref().ok_or("a gravação ainda não começou")?;
+        // A thread de gravação responde no fotograma seguinte (≤ 33 ms); não usa este cadeado.
+        (r.snapshot(), v.session.source.clone())
+    };
+    let (w, h, px) = rec_snap?;
+    let doc = Document::from_capture(&Rgba { width: w, height: h, data: &px }, 1.0, None, Source { app: format!("{} · {}", source.app, i18n::tr(&lang(&app), "fotograma", "frame")), ..source }, APP_VERSION)?;
+    let path = new_library_path(&state(&app).settings.lock().library_dir);
+    queue_write(&app, WriteJob::Save { path: path.clone(), doc: Box::new(doc) });
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// Desenho no ecrã durante a gravação (VID-05): uma janela transparente sobre a região, que entra na
+/// gravação. Fora do modo de desenho deixa passar os cliques para as aplicações por baixo.
+#[tauri::command]
+fn rec_draw(app: AppHandle, on: bool) -> Result<(), String> {
+    let st = state(&app);
+    let region = st.video.lock().as_ref().map(|v| v.region.clone()).ok_or("nenhuma gravação preparada")?;
+    let win = match app.get_webview_window("rec-draw") {
+        Some(w) => w,
+        None => {
+            let div = if cfg!(target_os = "macos") { 1.0 } else { app.get_webview_window("studio").and_then(|s| s.scale_factor().ok()).unwrap_or(1.0) };
+            WebviewWindowBuilder::new(&app, "rec-draw", WebviewUrl::App("draw.html".into()))
+                .title("Recorte — desenho")
+                .inner_size(region.w as f64 / div, region.h as f64 / div)
+                .position(region.screen_x as f64 / div, region.screen_y as f64 / div)
+                .decorations(false)
+                .transparent(true)
+                .resizable(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .shadow(false)
+                .build()
+                .map_err(|e| e.to_string())?
+        }
+    };
+    win.set_ignore_cursor_events(!on).map_err(|e| e.to_string())?;
+    let _ = app.emit_to("rec-draw", "draw:mode", on);
+    if on {
+        let _ = win.set_focus();
+    }
+    Ok(())
+}
+
+/// Webcam em picture-in-picture (VID-03). `action`: show, hide, full (alternar ecrã ↔ câmara),
+/// small, medium, large. A janela da câmara entra na gravação; a câmara só liga com ela aberta.
+#[tauri::command]
+fn rec_cam(app: AppHandle, action: String) -> Result<bool, String> {
+    let st = state(&app);
+    let mut g = st.video.lock();
+    let v = g.as_mut().ok_or("nenhuma gravação preparada")?;
+    if action == "hide" {
+        if let Some(w) = app.get_webview_window("rec-cam") {
+            let _ = w.close();
+        }
+        return Ok(false);
+    }
+    match action.as_str() {
+        "full" => v.cam_full = !v.cam_full,
+        "small" => v.cam_side = 160.0,
+        "medium" => v.cam_side = 220.0,
+        "large" => v.cam_side = 320.0,
+        _ => {}
+    }
+    let div = if cfg!(target_os = "macos") { 1.0 } else { app.get_webview_window("studio").and_then(|s| s.scale_factor().ok()).unwrap_or(1.0) };
+    let r = &v.region;
+    let (rx, ry, rw, rh) = (r.screen_x as f64 / div, r.screen_y as f64 / div, r.w as f64 / div, r.h as f64 / div);
+    let (x, y, w, h) = if v.cam_full {
+        (rx, ry, rw, rh)
+    } else {
+        let side = v.cam_side.min(rw * 0.6).min(rh * 0.6).max(80.0);
+        let cw = side * 4.0 / 3.0;
+        (rx + rw - cw - 16.0, ry + rh - side - 16.0, cw, side)
+    };
+    match app.get_webview_window("rec-cam") {
+        Some(w0) => {
+            let _ = w0.set_position(tauri::LogicalPosition::new(x, y));
+            let _ = w0.set_size(tauri::LogicalSize::new(w, h));
+        }
+        None => {
+            WebviewWindowBuilder::new(&app, "rec-cam", WebviewUrl::App("cam.html".into()))
+                .title("Recorte — câmara")
+                .inner_size(w, h)
+                .position(x, y)
+                .decorations(false)
+                .transparent(true)
+                .resizable(false)
+                .always_on_top(true)
+                .skip_taskbar(true)
+                .shadow(false)
+                .focused(false)
+                .build()
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    let _ = app.emit_to("rec-cam", "cam:full", v.cam_full);
+    Ok(v.cam_full)
 }
 
 #[tauri::command]
@@ -1206,17 +1324,43 @@ fn selftest_video(app: &AppHandle) -> Value {
         let m = xcap::Monitor::from_point(pos.x + 10, pos.y + 10).map_err(|e| e.to_string())?;
         let (mx, my) = (m.x().unwrap_or(0), m.y().unwrap_or(0));
         let region = recorder::Region { x: (pos.x - mx) as u32, y: (pos.y - my) as u32, w: size.width, h: size.height, screen_x: pos.x, screen_y: pos.y };
+        // Desenho por cima (VID-05): a camada de desenho real, com um retângulo vermelho cheio.
+        let scale = win.scale_factor().unwrap_or(1.0);
+        let draw = WebviewWindowBuilder::new(app, "draw-test", WebviewUrl::App("draw.html".into()))
+            .title("Recorte — ensaio de desenho")
+            .inner_size(size.width as f64 / scale, size.height as f64 / scale)
+            .position(pos.x as f64 / scale, pos.y as f64 / scale)
+            .decorations(false)
+            .transparent(true)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .shadow(false)
+            .build()
+            .map_err(|e| e.to_string())?;
+        let _ = draw.set_ignore_cursor_events(true);
+        std::thread::sleep(Duration::from_millis(1200));
+        let _ = draw.eval("window.__drawShapes([{ type: 'rect', a: { x: 20, y: 20 }, b: { x: 140, y: 100 }, fill: true, color: '#E5484D' }])");
+        std::thread::sleep(Duration::from_millis(300));
         let dir = state(app).data_dir.join("video-autoteste");
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = dir.join("gravacao.mp4");
         let t = Instant::now();
-        let rec = recorder::Recording::start((pos.x + 10, pos.y + 10), region, recorder::Options { mic: false, system: false, cursor: true }, path.clone())?;
+        let rec = recorder::Recording::start((pos.x + 10, pos.y + 10), region, recorder::Options { mic: false, system: false, cursor: true, highlight: true, clicks: true, denoise: false }, path.clone())?;
         std::thread::sleep(Duration::from_millis(1000));
+        // Fotograma a meio da gravação (VID-06).
+        let snap = rec.snapshot().map(|(sw, sh, px)| sw * sh * 4 == px.len() as u32 && sw == size.width & !1);
+        // O desenho entra na gravação: o centro do retângulo (80, 60 px CSS) está vermelho no fotograma.
+        let drawn = rec.snapshot().map(|(sw, _, px)| {
+            let (dx, dy) = ((80.0 * scale) as u32, (60.0 * scale) as u32);
+            let i = ((dy * sw + dx) * 4) as usize;
+            px[i] > 180 && px[i + 1] < 120 && px[i + 2] < 120
+        });
         rec.set_paused(true);
-        std::thread::sleep(Duration::from_millis(500));
+        std::thread::sleep(Duration::from_millis(1000));
         rec.set_paused(false);
         std::thread::sleep(Duration::from_millis(1000));
         let o = rec.finish(false)?.ok_or("cancelada")?;
+        let _ = draw.close();
         let _ = win.close();
         let dec = mf::Decoder::open(&path, false)?;
         let (dur, w, h) = (dec.duration, dec.width, dec.height);
@@ -1226,11 +1370,11 @@ fn selftest_video(app: &AppHandle) -> Value {
         let gif = dir.join("a.gif");
         let gif_frames = videoedit::gif(&path, &gif, &videoedit::GifOptions { start: 0, end: 10_000_000, fps: 10, width: 240, speed: 10 })?;
         let _ = std::fs::remove_dir_all(&dir);
-        // 2 s gravados (a pausa de 0,5 s não conta), dimensões pares, vários fotogramas (animação).
-        let pass = (dur - 20_000_000).abs() < 3_000_000 && w % 2 == 0 && h % 2 == 0 && o.frames >= 10
-            && (cut_dur - 10_000_000).abs() < 1_000_000 && gif_frames >= 5;
+        // 2 s gravados (a pausa de 1 s não conta: com ela seriam ≥ 3 s), dimensões pares, vários fotogramas.
+        let pass = (dur - 20_000_000).abs() < 4_500_000 && w % 2 == 0 && h % 2 == 0 && o.frames >= 10
+            && (cut_dur - 10_000_000).abs() < 1_000_000 && gif_frames >= 5 && snap == Ok(true) && drawn == Ok(true);
         Ok(json!({
-            "duration_ms": dur / 10_000, "size": [w, h], "frames": o.frames, "cut_ms": cut_dur / 10_000,
+            "duration_ms": dur / 10_000, "size": [w, h], "frames": o.frames, "cut_ms": cut_dur / 10_000, "snapshot": snap, "drawing_recorded": drawn,
             "gif_frames": gif_frames, "ms": capture::ms(t), "pass": pass,
         }))
     };
@@ -2728,6 +2872,9 @@ pub fn run() {
             library_restore,
             scroll_stop,
             steps_stop,
+            rec_snapshot,
+            rec_draw,
+            rec_cam,
             finish_areas,
             steps_count,
             doc_pages,

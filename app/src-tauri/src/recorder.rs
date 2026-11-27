@@ -19,7 +19,15 @@ pub struct Options {
     pub mic: bool,
     pub system: bool,
     pub cursor: bool,
+    /// Realce do cursor e anéis nos cliques (VID-05).
+    pub highlight: bool,
+    pub clicks: bool,
+    /// Redução de ruído do microfone (VID-07, clássica).
+    pub denoise: bool,
 }
+
+/// Pedido de fotograma (VID-06): a thread de gravação responde com a imagem atual.
+type SnapReq = std::sync::mpsc::Sender<(u32, u32, Vec<u8>)>;
 
 /// Região a gravar: relativa ao monitor (unidades do xcap) e origem em píxeis físicos do ecrã.
 #[derive(Clone)]
@@ -65,6 +73,7 @@ pub struct Recording {
     ctl: Arc<AtomicU8>,
     paused: Arc<AtomicBool>,
     status: Arc<Mutex<Status>>,
+    snap: Arc<Mutex<Option<SnapReq>>>,
     thread: Option<std::thread::JoinHandle<Result<Option<Outcome>, String>>>,
 }
 
@@ -74,12 +83,13 @@ impl Recording {
         let ctl = Arc::new(AtomicU8::new(RUN));
         let paused = Arc::new(AtomicBool::new(false));
         let status = Arc::new(Mutex::new(Status::default()));
-        let (c2, p2, s2) = (ctl.clone(), paused.clone(), status.clone());
+        let snap: Arc<Mutex<Option<SnapReq>>> = Arc::new(Mutex::new(None));
+        let (c2, p2, s2, n2) = (ctl.clone(), paused.clone(), status.clone(), snap.clone());
         let (tx, rx) = std::sync::mpsc::channel();
-        let thread = std::thread::spawn(move || run(point, region, opts, path, &c2, &p2, &s2, tx));
+        let thread = std::thread::spawn(move || run(point, region, opts, path, &c2, &p2, &s2, &n2, tx));
         // Esperar que o codificador abra (erros de arranque aparecem logo, não no fim).
         match rx.recv_timeout(Duration::from_secs(10)) {
-            Ok(Ok(())) => Ok(Recording { ctl, paused, status, thread: Some(thread) }),
+            Ok(Ok(())) => Ok(Recording { ctl, paused, status, snap, thread: Some(thread) }),
             Ok(Err(e)) => Err(e),
             Err(_) => Err("o gravador não arrancou".into()),
         }
@@ -93,6 +103,13 @@ impl Recording {
         self.paused.store(p, Ordering::SeqCst);
     }
 
+    /// Fotograma atual da gravação (VID-06), tal como está a ser gravado (com cursor e efeitos).
+    pub fn snapshot(&self) -> Result<(u32, u32, Vec<u8>), String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        *self.snap.lock().unwrap() = Some(tx);
+        rx.recv_timeout(Duration::from_secs(2)).map_err(|_| "a gravação não devolveu nenhum fotograma".to_string())
+    }
+
 
     /// Termina e devolve o resultado (`None` se cancelada).
     pub fn finish(mut self, cancel: bool) -> Result<Option<Outcome>, String> {
@@ -102,8 +119,7 @@ impl Recording {
 }
 
 /// Desenha o cursor (RGBA com alfa) na posição do ecrã, se estiver dentro da região.
-fn draw_cursor(frame: &mut [u8], w: u32, h: u32, region: &Region) {
-    let Some(c) = crate::cursor::grab() else { return };
+fn draw_cursor(frame: &mut [u8], w: u32, h: u32, region: &Region, c: &crate::cursor::CursorImage) {
     let ox = c.screen_x - c.hotspot.0 - region.screen_x;
     let oy = c.screen_y - c.hotspot.1 - region.screen_y;
     for cy in 0..c.height as i32 {
@@ -138,6 +154,7 @@ fn run(
     ctl: &AtomicU8,
     paused: &AtomicBool,
     status: &Mutex<Status>,
+    snap: &Mutex<Option<SnapReq>>,
     ready: std::sync::mpsc::Sender<Result<(), String>>,
 ) -> Result<Option<Outcome>, String> {
     let monitor = match Monitor::from_point(point.0, point.1) {
@@ -195,6 +212,10 @@ fn run(
     let mut silent_since = Instant::now();
     let mut next = Instant::now();
     let now_ts = |paused_total: Duration| -> i64 { ((start.elapsed() - paused_total).as_nanos() / 100) as i64 };
+    // Efeitos (VID-05) e redução de ruído (VID-07).
+    let mut clicks: Vec<(Instant, f32, f32)> = Vec::new();
+    let mut was_down = false;
+    let mut denoiser = opts.denoise.then(crate::fx::Denoiser::new);
 
     loop {
         let c = ctl.load(Ordering::SeqCst);
@@ -224,8 +245,29 @@ fn run(
 
         // Vídeo: só se escreve quando a imagem muda.
         let mut img = grab()?;
-        if opts.cursor {
-            draw_cursor(&mut img, w, h, &region);
+        let cur = if opts.cursor || opts.highlight || opts.clicks { crate::cursor::grab() } else { None };
+        if let Some(c) = &cur {
+            let (cx, cy) = ((c.screen_x - region.screen_x) as f32, (c.screen_y - region.screen_y) as f32);
+            if opts.clicks {
+                let down = crate::fx::left_down();
+                if down && !was_down {
+                    clicks.push((Instant::now(), cx, cy));
+                }
+                was_down = down;
+                clicks.retain(|(t0, _, _)| t0.elapsed().as_millis() < crate::fx::CLICK_MS as u128);
+            }
+            if opts.highlight {
+                crate::fx::highlight(&mut img, w, h, cx, cy);
+            }
+            for (t0, x, y) in &clicks {
+                crate::fx::click_ring(&mut img, w, h, *x, *y, t0.elapsed().as_millis() as u64);
+            }
+            if opts.cursor {
+                draw_cursor(&mut img, w, h, &region, c);
+            }
+        }
+        if let Some(tx) = snap.lock().unwrap().take() {
+            let _ = tx.send((w, h, img.clone()));
         }
         let changed = pending.as_ref().map(|(_, p)| *p != img).unwrap_or(true);
         if changed {
@@ -243,7 +285,20 @@ fn run(
         if enc.has_audio() {
             let due = (ts.max(0) as u64 * AUDIO_RATE as u64 / SECOND as u64).saturating_sub(audio_written) as usize;
             if due > 0 {
-                let parts: Vec<Vec<f32>> = sources.iter().map(|s| s.take(due, AUDIO_RATE as usize / 4)).collect();
+                let parts: Vec<Vec<f32>> = sources
+                    .iter()
+                    .map(|s| {
+                        let v = s.take(due, AUDIO_RATE as usize / 4);
+                        match (&mut denoiser, s.kind) {
+                            // Microfone: mono → redutor → estéreo.
+                            (Some(d), Kind::Mic) => {
+                                let mono: Vec<f32> = v.chunks_exact(2).map(|p| (p[0] + p[1]) * 0.5).collect();
+                                d.process(&mono).into_iter().flat_map(|x| [x, x]).collect()
+                            }
+                            _ => v,
+                        }
+                    })
+                    .collect();
                 let pcm = wasapi::mix(&parts);
                 enc.write_audio(&pcm, (audio_written as i64) * SECOND / AUDIO_RATE as i64)?;
                 audio_written += due as u64;

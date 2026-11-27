@@ -81,6 +81,13 @@ pub struct Settings {
     pub video_mic: bool,
     #[serde(default)]
     pub video_system: bool,
+    /// Efeitos da última gravação (VID-05, VID-07).
+    #[serde(default)]
+    pub video_highlight: bool,
+    #[serde(default = "yes")]
+    pub video_clicks: bool,
+    #[serde(default)]
+    pub video_denoise: bool,
     /// Idioma da interface (NF-06): "auto" (o do sistema), "pt-PT" ou "en-US".
     #[serde(default = "auto_lang")]
     pub lang: String,
@@ -107,6 +114,9 @@ impl Default for Settings {
             programs: Vec::new(),
             video_mic: true,
             video_system: false,
+            video_highlight: false,
+            video_clicks: true,
+            video_denoise: false,
             lang: auto_lang(),
         }
     }

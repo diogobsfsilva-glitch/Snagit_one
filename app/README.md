@@ -89,5 +89,6 @@ app/
     ├── steps.rs              modo passos: gancho de rato e janela sob o clique
     ├── slides.rs             vídeo a partir de imagens: linha temporal, transições, codificação
     ├── pan.rs                panorâmica manual (deslocamento nos dois eixos) e várias áreas
-    └── menus.rs              menus abertos no ecrã (menu em cascata)
+    ├── menus.rs              menus abertos no ecrã (menu em cascata)
+    └── fx.rs                 efeitos da gravação (cursor, cliques) e redução de ruído
 ```
