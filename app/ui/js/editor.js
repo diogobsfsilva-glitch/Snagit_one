@@ -1113,7 +1113,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       setTool('select');
       renderPages();
       render();
-      await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+      // Esperar pela pintura só com a janela visível: o WebKit (macOS) não dispara rAF em janelas escondidas.
+      if (document.visibilityState === 'visible') await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
     },
     get name() { return docName; },
     get meta() { return meta; },

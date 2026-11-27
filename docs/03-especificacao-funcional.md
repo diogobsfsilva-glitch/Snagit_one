@@ -2,7 +2,7 @@
 
 **Nome de trabalho:** *Recorte* (provisório; a validar em termos de marca antes de publicar).
 **Plataformas (obrigatórias desde a v1):** Windows 10 22H2+ / Windows 11 (x64 e ARM64) e
-**macOS 13 Ventura+** (Apple Silicon e Intel, *universal binary*). Instalação nativa em ambos (ver §0).
+**macOS 14 Sonoma+** (subido de 13 no M6-B: o `SCScreenshotManager` do ScreenCaptureKit só existe a partir do 14) (Apple Silicon e Intel, *universal binary*). Instalação nativa em ambos (ver §0).
 **Princípio:** reproduzir o *comportamento útil* descrito em `01-relatorio-funcionalidades.md`, com
 identidade, textos, ícones, recursos gráficos, formatos e nomes próprios.
 

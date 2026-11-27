@@ -1,0 +1,112 @@
+//! Captura no macOS com o ScreenCaptureKit (M6-B; macOS 14 ou posterior).
+//!
+//! Substitui o `CGWindowListCreateImage` (obsoleto) que o `xcap` usa: a imagem sai em **sRGB** (e não no
+//! espaço de cor do ecrã, p. ex. Display P3), sem cursor e sem as janelas protegidas desta app. Devolve
+//! também os identificadores das janelas normais (camada 0), para a lista de janelas não incluir a barra
+//! de menus, o Dock nem a Central de notificações.
+
+use std::ptr::NonNull;
+use std::sync::mpsc;
+use std::time::Duration;
+
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::{AnyThread, MainThreadMarker};
+use objc2_app_kit::{NSApplication, NSWindowSharingType};
+use objc2_core_foundation::{CFRetained, CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{kCGColorSpaceSRGB, CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo};
+use objc2_foundation::{NSArray, NSError};
+use objc2_screen_capture_kit::{SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration, SCWindow};
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Os objetos do ScreenCaptureKit chegam noutra fila; só passam de uma thread para outra uma vez.
+struct Sendable<T>(T);
+unsafe impl<T> Send for Sendable<T> {}
+
+fn error_text(e: *mut NSError) -> String {
+    match unsafe { e.as_ref() } {
+        Some(e) => e.localizedDescription().to_string(),
+        None => "erro desconhecido".into(),
+    }
+}
+
+fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
+    let (tx, rx) = mpsc::channel();
+    let block = RcBlock::new(move |c: *mut SCShareableContent, e: *mut NSError| {
+        let r = unsafe { Retained::retain(c) }.ok_or_else(|| error_text(e));
+        let _ = tx.send(Sendable(r));
+    });
+    unsafe { SCShareableContent::getShareableContentExcludingDesktopWindows_onScreenWindowsOnly_completionHandler(true, true, &block) };
+    rx.recv_timeout(TIMEOUT).map_err(|_| "ScreenCaptureKit: sem resposta (permissão de Gravação do ecrã?)".to_string())?.0
+}
+
+/// Números das janelas desta app marcadas como protegidas (`content_protected`) e visíveis.
+/// O AppKit só se consulta na thread principal.
+fn protected_window_numbers() -> Vec<u32> {
+    fn collect(mtm: MainThreadMarker) -> Vec<u32> {
+        NSApplication::sharedApplication(mtm)
+            .windows()
+            .iter()
+            .filter(|w| w.isVisible() && w.sharingType() == NSWindowSharingType::None)
+            .map(|w| w.windowNumber() as u32)
+            .collect()
+    }
+    if let Some(mtm) = MainThreadMarker::new() {
+        return collect(mtm);
+    }
+    let (tx, rx) = mpsc::channel();
+    dispatch2::DispatchQueue::main().exec_sync(move || {
+        let _ = tx.send(collect(MainThreadMarker::new().expect("fila principal")));
+    });
+    rx.recv().unwrap_or_default()
+}
+
+/// Desenha a imagem num contexto RGBA sRGB: o CoreGraphics converte a cor se a origem vier noutro espaço.
+fn to_srgb_rgba(img: &CGImage) -> Result<image::RgbaImage, String> {
+    let (w, h) = (CGImage::width(Some(img)), CGImage::height(Some(img)));
+    let mut buf = vec![0u8; w * h * 4];
+    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB })).ok_or("espaço de cor sRGB")?;
+    {
+        let ctx = unsafe { CGBitmapContextCreate(buf.as_mut_ptr().cast(), w, h, 8, w * 4, Some(&space), CGImageAlphaInfo::PremultipliedLast.0) }
+            .ok_or("CGBitmapContextCreate")?;
+        CGContext::draw_image(Some(&ctx), CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w as f64, h as f64)), Some(img));
+    }
+    image::RgbaImage::from_raw(w as u32, h as u32, buf).ok_or_else(|| "imagem inválida".into())
+}
+
+/// Captura o ecrã `display_id` (o `CGDirectDisplayID`, igual a `xcap::Monitor::id()`) em píxeis físicos.
+/// Devolve a imagem em sRGB e os números das janelas normais no ecrã (camada 0).
+pub fn capture_display(display_id: u32) -> Result<(image::RgbaImage, Vec<u32>), String> {
+    let content = shareable_content()?;
+    let display = unsafe { content.displays() }
+        .iter()
+        .find(|d| unsafe { d.displayID() } == display_id)
+        .ok_or("ecrã não encontrado no ScreenCaptureKit")?;
+    let windows = unsafe { content.windows() };
+    let normal: Vec<u32> = windows.iter().filter(|w| unsafe { w.windowLayer() } == 0).map(|w| unsafe { w.windowID() }).collect();
+
+    let hidden = protected_window_numbers();
+    let excluded: Vec<Retained<SCWindow>> = windows.iter().filter(|w| hidden.contains(&unsafe { w.windowID() })).collect();
+    let excluded = NSArray::from_retained_slice(&excluded);
+    let filter = unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display, &excluded) };
+
+    let scale = unsafe { filter.pointPixelScale() } as f64;
+    let rect = unsafe { filter.contentRect() };
+    let config = unsafe { SCStreamConfiguration::new() };
+    unsafe {
+        config.setWidth((rect.size.width * scale).round() as usize);
+        config.setHeight((rect.size.height * scale).round() as usize);
+        config.setShowsCursor(false); // o cursor é capturado à parte (CAP-04)
+        config.setColorSpaceName(kCGColorSpaceSRGB);
+    }
+
+    let (tx, rx) = mpsc::channel();
+    let block = RcBlock::new(move |img: *mut CGImage, e: *mut NSError| {
+        let r = NonNull::new(img).map(|p| unsafe { CFRetained::retain(p) }).ok_or_else(|| error_text(e));
+        let _ = tx.send(Sendable(r));
+    });
+    unsafe { SCScreenshotManager::captureImageWithFilter_configuration_completionHandler(&filter, &config, Some(&block)) };
+    let img = rx.recv_timeout(TIMEOUT).map_err(|_| "ScreenCaptureKit: a captura não respondeu".to_string())?.0?;
+    Ok((to_srgb_rgba(&img)?, normal))
+}

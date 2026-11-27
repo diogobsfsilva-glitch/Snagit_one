@@ -6,6 +6,8 @@
 //! * `studio`  — Estúdio: biblioteca + editor (pré-criado e oculto).
 
 mod capture;
+#[cfg(target_os = "macos")]
+mod sck;
 mod cursor;
 mod ocr;
 mod share;
@@ -1683,7 +1685,7 @@ fn capture_step(c: steps::Click, allow_own: bool) -> Option<StepShot> {
     let wb = steps::window_at(c, allow_own)?;
     let m = xcap::Monitor::from_point(c.x, c.y).ok()?;
     let (mx, my) = (m.x().ok()?, m.y().ok()?);
-    let full = m.capture_image().ok()?;
+    let (full, _) = capture::grab_monitor(&m).ok()?;
     let x0 = (wb.x - mx).clamp(0, full.width() as i32);
     let y0 = (wb.y - my).clamp(0, full.height() as i32);
     let x1 = (wb.x + wb.w - mx).clamp(0, full.width() as i32);

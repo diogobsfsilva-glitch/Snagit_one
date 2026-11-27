@@ -40,13 +40,15 @@ node ui/js/layout.test.mjs && node ui/js/pixels.test.mjs && node ui/js/batch.tes
 node ui/locales/check.mjs
 ```
 
-Para o autoteste, corre-se a app compilada com `--selftest`; o relatório fica em
+Para o autoteste, corre-se a app compilada com `--selftest` (no macOS, a partir de um terminal com a
+permissão de Gravação do ecrã); o relatório fica em
 `$TMPDIR/recorte-selftest.json`. Vários testes com o motor real estão marcados `#[ignore]` (impressora,
 OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
 
 ## macOS: o que falta (M6-B, ver `docs/08` §9)
 
-- **Captura e cursor** com ScreenCaptureKit.
+- ~~Captura com ScreenCaptureKit~~ (feita: `src/sck.rs`, sRGB, mínimo macOS 14; ver `docs/08` §9).
+- **Cursor** no macOS (`cursor.rs` devolve `None`).
 - **OCR** com o Vision.
 - **Rolagem** pela Acessibilidade (AX).
 - **Vídeo** com o AVFoundation. Hoje `src/mf.rs` (Media Foundation) é só Windows, e a gravação

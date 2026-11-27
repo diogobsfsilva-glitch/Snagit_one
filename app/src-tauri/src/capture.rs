@@ -3,6 +3,7 @@
 //! O `xcap` devolve as coordenadas de monitores e janelas em **píxeis físicos** no Windows e em
 //! **pontos** no macOS, mas a imagem capturada vem sempre em píxeis físicos. Por isso convertemos
 //! tudo para «píxeis da imagem do monitor» com `scale = largura_da_imagem / largura_do_monitor`.
+//! No macOS os píxeis vêm do ScreenCaptureKit (`sck.rs`), em sRGB; o `xcap` dá só a geometria.
 
 use std::time::Instant;
 
@@ -64,6 +65,18 @@ fn units_to_physical(m: &Monitor) -> f64 {
     }
 }
 
+/// Captura um monitor inteiro. No macOS usa o ScreenCaptureKit e devolve também os números das janelas
+/// normais (camada 0), para filtrar a lista de janelas; nos outros sistemas, o `xcap`.
+pub fn grab_monitor(m: &Monitor) -> Result<(image::RgbaImage, Option<Vec<u32>>), String> {
+    #[cfg(target_os = "macos")]
+    {
+        let id = m.id().map_err(|e| format!("Monitor::id: {e}"))?;
+        crate::sck::capture_display(id).map(|(img, ids)| (img, Some(ids)))
+    }
+    #[cfg(not(target_os = "macos"))]
+    m.capture_image().map(|img| (img, None)).map_err(|e| format!("capture_image: {e}"))
+}
+
 /// Escolhe o monitor onde está o cursor (coordenadas físicas do Tauri); recurso: monitor principal.
 pub fn pick_monitor(cursor: Option<(f64, f64)>) -> Result<Monitor, String> {
     let monitors = Monitor::all().map_err(|e| format!("Monitor::all: {e}"))?;
@@ -87,7 +100,7 @@ pub fn pick_monitor(cursor: Option<(f64, f64)>) -> Result<Monitor, String> {
 /// Captura o monitor inteiro e enumera as janelas visíveis desse monitor (mais acima primeiro).
 pub fn freeze_monitor(m: &Monitor) -> Result<Frozen, String> {
     let t = Instant::now();
-    let mut img = m.capture_image().map_err(|e| format!("capture_image: {e}"))?;
+    let (mut img, normal) = grab_monitor(m)?;
     // CAP-07: num monitor em modo HDR, a captura GDI sai lavada; usar FP16 com mapeamento de tons.
     if cfg!(windows) {
         let (cx, cy) = (m.x().unwrap_or(0) + m.width().unwrap_or(0) as i32 / 2, m.y().unwrap_or(0) + m.height().unwrap_or(0) as i32 / 2);
@@ -108,7 +121,7 @@ pub fn freeze_monitor(m: &Monitor) -> Result<Frozen, String> {
     let scale = if mon_w > 0 { img.width() as f64 / mon_w as f64 } else { 1.0 };
 
     let t = Instant::now();
-    let windows = list_windows(mon_x, mon_y, scale, img.width() as i32, img.height() as i32);
+    let windows = list_windows(mon_x, mon_y, scale, img.width() as i32, img.height() as i32, normal.as_deref());
     let windows_ms = ms(t);
 
     let (width, height) = (img.width(), img.height());
@@ -166,8 +179,12 @@ pub fn freeze_all_monitors() -> Result<Frozen, String> {
     let monitors = Monitor::all().map_err(|e| format!("Monitor::all: {e}"))?;
     let mut tiles = Vec::new();
     let mut scale: f64 = 1.0;
+    let mut normal: Option<Vec<u32>> = None;
     for m in &monitors {
-        let img = m.capture_image().map_err(|e| format!("capture_image: {e}"))?;
+        let (img, ids) = grab_monitor(m)?;
+        if let Some(ids) = ids {
+            normal.get_or_insert_with(Vec::new).extend(ids);
+        }
         let (w, h) = (m.width().unwrap_or(img.width()), m.height().unwrap_or(img.height()));
         if w > 0 {
             scale = scale.max(img.width() as f64 / w as f64);
@@ -180,18 +197,22 @@ pub fn freeze_all_monitors() -> Result<Frozen, String> {
     let (frame, mon_x, mon_y, mon_w, mon_h) = compose_tiles(&tiles, scale);
     let capture_ms = ms(t);
     let t = Instant::now();
-    let windows = list_windows(mon_x, mon_y, scale, frame.width as i32, frame.height as i32);
+    let windows = list_windows(mon_x, mon_y, scale, frame.width as i32, frame.height as i32, normal.as_deref());
     Ok(Frozen { frame, windows, mon_x, mon_y, mon_w, mon_h, scale, capture_ms, windows_ms: ms(t) })
 }
 
 /// Lista as janelas de topo que intersetam o monitor, em coordenadas da imagem.
 /// A ordem do `xcap` segue a ordem Z (a primeira é a de cima). As janelas desta app são excluídas.
-fn list_windows(mon_x: i32, mon_y: i32, scale: f64, img_w: i32, img_h: i32) -> Vec<WinRect> {
+/// Com `only` (macOS), ficam só essas janelas: sem barra de menus, Dock nem Central de notificações.
+fn list_windows(mon_x: i32, mon_y: i32, scale: f64, img_w: i32, img_h: i32, only: Option<&[u32]>) -> Vec<WinRect> {
     let own_pid = std::process::id();
     let Ok(all) = Window::all() else { return Vec::new() };
     let mut out = Vec::new();
     for w in all {
         if w.pid().map(|p| p == own_pid).unwrap_or(false) || w.is_minimized().unwrap_or(false) {
+            continue;
+        }
+        if only.is_some_and(|ids| !ids.contains(&w.id().unwrap_or(0))) {
             continue;
         }
         let (Ok(x), Ok(y), Ok(ww), Ok(wh)) = (w.x(), w.y(), w.width(), w.height()) else { continue };
