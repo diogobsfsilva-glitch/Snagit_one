@@ -42,7 +42,7 @@ npm ci                        # CLI do Tauri
 npm run dev                   # app em modo de desenvolvimento
 npm run selftest              # autoteste (exclusão do HUD, 3 ciclos, .rcx gravados/indexados/reabertos)
 cargo test --manifest-path src-tauri/Cargo.toml --lib   # testes do núcleo
-node ui/js/templatecore.test.mjs                        # (e layout/pixels/batch .test.mjs) testes da interface
+node ui/js/simplify.test.mjs                            # (e layout/pixels/batch/templatecore .test.mjs) testes da interface
 npx tauri build --bundles nsis,msi                      # instaladores Windows
 npx tauri build --target universal-apple-darwin --bundles app,dmg   # macOS universal
 ```

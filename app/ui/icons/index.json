@@ -1,0 +1,92 @@
+[
+ {
+  "id": "avatar",
+  "file": "avatar.svg",
+  "category": "pessoas"
+ },
+ {
+  "id": "image",
+  "file": "image.svg",
+  "category": "media"
+ },
+ {
+  "id": "video",
+  "file": "video.svg",
+  "category": "media"
+ },
+ {
+  "id": "play",
+  "file": "play.svg",
+  "category": "media"
+ },
+ {
+  "id": "button",
+  "file": "button.svg",
+  "category": "interface"
+ },
+ {
+  "id": "checkbox",
+  "file": "checkbox.svg",
+  "category": "interface"
+ },
+ {
+  "id": "toggle",
+  "file": "toggle.svg",
+  "category": "interface"
+ },
+ {
+  "id": "search",
+  "file": "search.svg",
+  "category": "interface"
+ },
+ {
+  "id": "menu",
+  "file": "menu.svg",
+  "category": "interface"
+ },
+ {
+  "id": "close",
+  "file": "close.svg",
+  "category": "interface"
+ },
+ {
+  "id": "gear",
+  "file": "gear.svg",
+  "category": "interface"
+ },
+ {
+  "id": "arrowcursor",
+  "file": "arrowcursor.svg",
+  "category": "cursores"
+ },
+ {
+  "id": "hand",
+  "file": "hand.svg",
+  "category": "cursores"
+ },
+ {
+  "id": "info",
+  "file": "info.svg",
+  "category": "sinais"
+ },
+ {
+  "id": "warning",
+  "file": "warning.svg",
+  "category": "sinais"
+ },
+ {
+  "id": "star",
+  "file": "star.svg",
+  "category": "sinais"
+ },
+ {
+  "id": "heart",
+  "file": "heart.svg",
+  "category": "sinais"
+ },
+ {
+  "id": "chat",
+  "file": "chat.svg",
+  "category": "sinais"
+ }
+]

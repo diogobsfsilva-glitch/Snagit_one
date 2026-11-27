@@ -8,6 +8,7 @@ import {
 } from './model.js';
 import { compose, ensureAssets, ensureDerived, renderPng, renderThumbnail, rotatePoint, unrotatePoint, layoutText, trimBounds, backgroundOf } from './render.js';
 import { t, lang } from './i18n.js';
+import { simplify as simplifyImage, toEditorObjects, toHex, fromHex } from './simplify.js';
 
 const TOOLS = [
   ['select', t('editor.tool.select'), 'V'], ['arrow', t('editor.tool.arrow'), 'A'], ['line', t('editor.tool.line'), 'L'], ['rect', t('editor.tool.rect'), 'R'],
@@ -64,6 +65,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   let zoom = 'fit', dirty = false, saveTimer = 0, renderPending = false, lastOx = 0, lastOy = 0;
   let stamps = null, stampQuery = '';
   let cursors = null;                                        // galeria de cursores (TL-14)
+  let icons = null;                                          // ícones genéricos próprios (SIM-03)
+  let simplifyBusy = false;
   let ocrLines = null, hoverLine = null, pickedLine = null;   // editar texto na imagem (OCR-05)
   let redactScan = null;                                     // ocultação automática (RED-01/02)
   let picking = false, replaceDraft = { from: null, to: '#FFFFFFFF', tol: 12, transparent: false }; // FX-05
@@ -601,6 +604,84 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     }
     change();
   }
+  // ---------- simplificar (SIM-01/02) ----------
+  const PALETTES = 'recorte.palettes';
+  const savedPalettes = () => JSON.parse(localStorage.getItem(PALETTES) || '[]');
+  /** Recria os objetos do esquema a partir de `page.simplify` (paleta, opacidade, original). */
+  function applyScheme() {
+    const sp = page.simplify;
+    page.objects = page.objects.filter((o) => !o.simplify);
+    if (!sp) return;
+    const [ax, ay] = page.background.at || [0, 0];
+    const objs = toEditorObjects(sp.scheme, { palette: sp.palette.map(fromHex), opacity: sp.opacity, showOriginal: sp.showOriginal, size: sp.size })
+      .map((o) => ({ ...o, id: uid(), x: o.x + ax, y: o.y + ay }));
+    page.objects.unshift(...objs); // por baixo das anotações que já existiam
+  }
+  async function runSimplify(detail) {
+    const bg = backgroundOf(page, images);
+    if (!bg || simplifyBusy) return;
+    simplifyBusy = true; renderProps();
+    await new Promise((r) => setTimeout(r, 20));
+    try {
+      // Imagens grandes: analisar numa cópia reduzida (o esquema é a traço grosso) e voltar à escala.
+      const k = Math.min(1, 1600 / Math.max(bg.width, bg.height));
+      const c = document.createElement('canvas'); c.width = Math.round(bg.width * k); c.height = Math.round(bg.height * k);
+      const x = c.getContext('2d', { willReadFrequently: true }); x.drawImage(bg, 0, 0, c.width, c.height);
+      const s = simplifyImage(x.getImageData(0, 0, c.width, c.height), { detail });
+      const up = (v) => Math.round(v / k);
+      s.objects = s.objects.map((o) => ({ ...o, x: up(o.x), y: up(o.y), w: up(o.w), h: up(o.h) }));
+      const extracted = s.palette.map((p) => toHex(p));
+      snapshot();
+      const prev = page.simplify;
+      page.simplify = {
+        detail, scheme: { palette: s.palette, objects: s.objects }, extracted, size: [bg.width, bg.height],
+        palette: prev?.custom ? prev.palette : extracted, custom: prev?.custom || false,
+        opacity: prev?.opacity ?? 1, showOriginal: prev?.showOriginal ?? false,
+      };
+      applyScheme();
+      change();
+    } finally { simplifyBusy = false; renderProps(); }
+  }
+  function setSimplify(patch) { snapshot(); Object.assign(page.simplify, patch); applyScheme(); change(); }
+  function simplifyPanel() {
+    const sp = page.simplify, saved = savedPalettes();
+    if (!sp) return `<button data-a="simplify" ${simplifyBusy ? 'disabled' : ''}>${t(simplifyBusy ? 'editor.simplify.busy' : 'editor.simplify.run')}</button><p class="hint">${t('editor.simplify.hint')}</p>`;
+    const n = page.objects.filter((o) => o.simplify && o.simplify !== 'cover').length;
+    return `<p class="hint">${t('editor.simplify.count', { n })}</p>
+      <label>${t('editor.simplify.detail')} <output>${sp.detail}</output></label><input type="range" min="1" max="5" value="${sp.detail}" data-c="simp:detail" ${simplifyBusy ? 'disabled' : ''}>
+      <label>${t('editor.simplify.palette')}</label>
+      <div class="row">${sp.palette.map((c, i) => `<input type="color" data-c="simp:pal:${i}" value="${c.slice(0, 7)}" title="${t('editor.simplify.paletteColor', { n: i + 1 })}">`).join('')}</div>
+      <select data-c="simp:palsel" style="width:100%"><option value="">${t('editor.simplify.paletteChoose')}</option><option value="extracted">${t('editor.simplify.paletteExtracted')}</option>
+        ${saved.map((p, i) => `<option value="${i}">${escAttr(p.name)}</option>`).join('')}</select>
+      <div class="row"><button data-a="palsave">${t('editor.simplify.paletteSave')}</button>${saved.length ? `<button data-a="paldel" title="${t('editor.simplify.paletteDelete.title')}">${t('editor.simplify.paletteDelete')}</button>` : ''}</div>
+      <label class="check"><input type="checkbox" data-c="simp:orig" ${sp.showOriginal ? 'checked' : ''}> ${t('editor.simplify.original')}</label>
+      <label>${t('editor.simplify.opacity')} <output>${Math.round(sp.opacity * 100)}%</output></label><input type="range" min="10" max="100" value="${Math.round(sp.opacity * 100)}" data-c="simp:opacity">
+      <button data-a="simpremove" class="danger">${t('editor.simplify.remove')}</button>`;
+  }
+  // ---------- ícones genéricos (SIM-03) ----------
+  async function insertIcon(ic) {
+    let svg = await (await fetch(new URL('../icons/' + ic.file, import.meta.url))).text();
+    svg = svg.replaceAll('currentColor', style.color.slice(0, 7));
+    const img = new Image(); img.src = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    await img.decode();
+    const k = page.pixelScale || 1, size = Math.round(96 * k), cv = document.createElement('canvas');
+    cv.width = cv.height = size; cv.getContext('2d').drawImage(img, 0, 0, size, size);
+    URL.revokeObjectURL(img.src);
+    const bytes = new Uint8Array(await (await new Promise((ok) => cv.toBlob(ok, 'image/png'))).arrayBuffer());
+    const asset = await invokeRaw('doc_put_asset', bytes);
+    images = await ensureAssets({ ...page, objects: [...page.objects, { asset }] });
+    const [cw, ch] = contentSize(page);
+    snapshot();
+    const o = { id: uid(), type: 'image', asset, x: Math.round(cw / 2 - size / 2), y: Math.round(ch / 2 - size / 2), w: size, h: size };
+    page.objects.push(o); selected = o; setTool('select'); selected = o;
+    change();
+  }
+  function iconGallery() {
+    if (!icons) fetch(new URL('../icons/index.json', import.meta.url)).then((r) => r.json()).then((j) => { icons = j; renderProps(); });
+    return `<div class="stamps icons" style="--ic:${style.color.slice(0, 7)}">${icons
+      ? icons.map((c) => `<button class="stamp" data-icon="${c.id}" title="${t(`icon.${c.id}`)}"><img src="${new URL('../icons/' + c.file, import.meta.url)}" alt="${t(`icon.${c.id}`)}"></button>`).join('')
+      : `<p class="hint">${t('common.loading')}</p>`}</div><p class="hint">${t('editor.icons.hint')}</p>`;
+  }
   function cursorGallery(mode) {
     if (!cursors) fetch(new URL('../cursors/index.json', import.meta.url)).then((r) => r.json()).then((j) => { cursors = j; renderProps(); });
     return `<h3>${t(mode === 'replace' ? 'editor.cursor.replace' : 'editor.cursor.insert')}</h3><div class="stamps cursors">${cursors
@@ -831,6 +912,15 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         <button data-a="repadd" ${replaceDraft.from ? '' : 'disabled'}>${t('editor.replace.apply')}</button>
         ${adj.replace.map((r, i) => `<div class="row rep-rule"><span class="swatch-mini" style="--c:${r.from}"></span>→<span class="swatch-mini" style="--c:${r.to.endsWith('00') ? 'transparent' : r.to.slice(0, 7)}"></span><small>${r.tol}%</small><button class="icon" data-reprm="${i}" title="${t('common.remove')}">✕</button></div>`).join('')}
       </details>
+      <details ${adj.removeBg ? 'open' : ''}><summary>${t('editor.rmbg')}</summary>
+        <label class="check"><input type="checkbox" data-c="rmbg:on" ${adj.removeBg ? 'checked' : ''}> ${t('editor.rmbg.on')}</label>
+        ${adj.removeBg ? `<label>${t('editor.rmbg.tolerance')} <output>${adj.removeBg.tol}%</output></label><input type="range" min="1" max="60" value="${adj.removeBg.tol}" data-c="rmbg:tol">
+          <label>${t('editor.rmbg.feather')} <output>${adj.removeBg.feather} px</output></label><input type="range" min="0" max="6" value="${adj.removeBg.feather}" data-c="rmbg:feather">
+          <label class="check"><input type="checkbox" data-c="rmbg:solid" ${adj.removeBg.fill ? 'checked' : ''}> ${t('editor.rmbg.solid')}</label>
+          ${adj.removeBg.fill ? `<input type="color" data-c="rmbg:fill" value="${adj.removeBg.fill}">` : ''}` : `<p class="hint">${t('editor.rmbg.hint')}</p>`}
+      </details>
+      <details ${page.simplify ? 'open' : ''}><summary>${t('editor.simplify')}</summary>${simplifyPanel()}</details>
+      <details><summary>${t('editor.icons')}</summary>${iconGallery()}</details>
       <h3>${t('editor.effects')}</h3>
       <label class="check"><input type="checkbox" data-a="border" ${border ? 'checked' : ''}> ${t('editor.effects.border')}</label>
       ${border ? `<div class="row"><input type="color" data-a="bordercolor" value="${border.color.slice(0, 7)}"><input type="range" min="1" max="40" value="${border.width}" data-a="borderwidth"></div>` : ''}
@@ -870,6 +960,11 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (b.dataset.shape) return edit((o) => { o.shape = b.dataset.shape; });
     if (b.dataset.stamp) return insertStamp(stamps.find((x) => x.id === b.dataset.stamp));
     if (b.dataset.cursor) return applyCursor(cursors.find((c) => c.id === b.dataset.cursor), b.dataset.cmode);
+    if (b.dataset.icon) return insertIcon(icons.find((c) => c.id === b.dataset.icon));
+    if (a === 'simplify') return runSimplify(page.simplify?.detail || 3);
+    if (a === 'simpremove') { snapshot(); page.simplify = null; applyScheme(); return change(); }
+    if (a === 'palsave') { const list = savedPalettes(); list.push({ name: t('editor.simplify.paletteName', { n: list.length + 1 }), colors: [...page.simplify.palette] }); localStorage.setItem(PALETTES, JSON.stringify(list)); onStatus({ info: t('editor.simplify.paletteSaved') }); return renderProps(); }
+    if (a === 'paldel') { const list = savedPalettes(); list.pop(); localStorage.setItem(PALETTES, JSON.stringify(list)); return renderProps(); }
     if (b.dataset.persp) { const st = b.dataset.persp; return setEffect('perspective', st !== 'none', { style: st, axis: fxOf('perspective')?.axis || 'y', amount: fxOf('perspective')?.amount || 25 }); }
     if (b.dataset.paxis) { snapshot(); fxOf('perspective').axis = b.dataset.paxis; return change(); }
     if (b.dataset.curl) { snapshot(); fxOf('curl').corner = b.dataset.curl; return change(); }
@@ -943,6 +1038,21 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     const el = e.target, c = el.dataset.c; if (!c || !page) return;
     const v = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
     if (c.startsWith('adj:')) return setAdjust(c.slice(4), v);
+    if (c.startsWith('rmbg:')) {
+      const k = c.slice(5), cur = page.background.adjust?.removeBg;
+      if (k === 'on') return setAdjust('removeBg', v ? { tol: 12, feather: 1, fill: null } : null);
+      if (k === 'solid') return setAdjust('removeBg', { ...cur, fill: v ? '#ffffff' : null });
+      return setAdjust('removeBg', { ...cur, [k]: v });
+    }
+    if (c.startsWith('simp:')) {
+      const k = c.slice(5);
+      if (k === 'detail') return runSimplify(v);
+      if (k === 'orig') return setSimplify({ showOriginal: v });
+      if (k === 'opacity') return setSimplify({ opacity: v / 100 });
+      if (k.startsWith('pal:')) { const pal = [...page.simplify.palette]; pal[+k.slice(4)] = v.toUpperCase(); return setSimplify({ palette: pal, custom: true }); }
+      if (k === 'palsel' && v) { const pal = v === 'extracted' ? page.simplify.extracted : savedPalettes()[+v].colors; return setSimplify({ palette: [...pal], custom: v !== 'extracted' }); }
+      return;
+    }
     if (c.startsWith('redact:')) return setRedactCategory(c.slice(7), v);
     if (c.startsWith('rep:')) { const k = c.slice(4); replaceDraft[k] = k === 'to' ? v.toUpperCase() + 'FF' : v; return renderProps(); }
     if (c.startsWith('fx:')) { const [, type, key] = c.split(':'); snapshot(); fxOf(type)[key] = v; return change(); }

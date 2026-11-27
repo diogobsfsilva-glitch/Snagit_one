@@ -1,6 +1,6 @@
 // Testes do processamento de píxeis (correr com `node app/ui/js/pixels.test.mjs`).
 import assert from 'node:assert/strict';
-import { processPixels, isNeutral } from './pixels.js';
+import { removeBackground, processPixels, isNeutral } from './pixels.js';
 
 const img = (w, h, f) => { const d = new Uint8ClampedArray(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) d.set(f(x, y), (y * w + x) * 4); return d; };
 const px = (d, w, x, y) => [...d.slice((y * w + x) * 4, (y * w + x) * 4 + 4)];
@@ -54,4 +54,35 @@ console.log(`pixels: ${n} verificações OK`);
   inpaintRect(d3, 10, 10, { x: 0, y: 0, w: 4, h: 4 });
   assert.deepEqual(px(d3, 10, 0, 0), [200, 200, 200, 255]);
   console.log('preenchimento: 2 verificações OK');
+}
+
+// Remover fundo (RS-07): fundo branco, quadrado vermelho com um «buraco» branco fechado lá dentro.
+{
+  const W = 40, H = 30, d = new Uint8ClampedArray(W * H * 4);
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = (y * W + x) * 4, inSq = x >= 10 && x < 30 && y >= 5 && y < 25, hole = x >= 17 && x < 23 && y >= 12 && y < 18;
+    const c = inSq && !hole ? [220, 30, 40] : [250, 250, 250];
+    d[i] = c[0]; d[i + 1] = c[1]; d[i + 2] = c[2]; d[i + 3] = 255;
+  }
+  const a = (x, y, arr = d) => arr[(y * W + x) * 4 + 3];
+  const copy = new Uint8ClampedArray(d);
+  const n = removeBackground(copy, W, H, { tol: 10, feather: 0 });
+  assert.equal(n, W * H - 20 * 20, 'só o fundo ligado à orla');
+  assert.equal(a(0, 0, copy), 0); assert.equal(a(5, 15, copy), 0);
+  assert.equal(a(12, 8, copy), 255, 'primeiro plano fica');
+  assert.equal(a(20, 15, copy), 255, 'branco fechado dentro do primeiro plano fica');
+  // Orla suave: o vermelho encostado ao fundo fica parcialmente transparente, o interior não.
+  const soft = new Uint8ClampedArray(d);
+  removeBackground(soft, W, H, { tol: 10, feather: 2 });
+  assert.ok(a(10, 15, soft) > 0 && a(10, 15, soft) < 255, 'orla suave');
+  assert.equal(a(14, 15, soft), 255);
+  // Fundo sólido em vez de transparente.
+  const solid = new Uint8ClampedArray(d);
+  removeBackground(solid, W, H, { tol: 10, feather: 0, fill: '#0090FF' });
+  assert.deepEqual([...solid.slice(0, 4)], [0, 144, 255, 255]);
+  // Integrado nos ajustes: processPixels aplica-o e isNeutral deixa de o considerar neutro.
+  assert.equal(isNeutral({ removeBg: { tol: 10 } }), false);
+  const viaAdj = processPixels(new Uint8ClampedArray(d), W, H, { removeBg: { tol: 10, feather: 0 } });
+  assert.equal(viaAdj[3], 0);
+  console.log('remover fundo: 9 verificações OK');
 }
