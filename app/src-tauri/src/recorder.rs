@@ -24,6 +24,9 @@ pub struct Options {
     pub clicks: bool,
     /// Redução de ruído do microfone (VID-07, clássica).
     pub denoise: bool,
+    /// Gravação multipista (VID-11): pasta das pistas. O ecrã é gravado limpo (sem cursor nem efeitos),
+    /// o cursor e cada fonte de áudio ficam em pistas próprias; o vídeo final é composto no fim.
+    pub tracks: Option<PathBuf>,
 }
 
 /// Pedido de fotograma (VID-06): a thread de gravação responde com a imagem atual.
@@ -63,6 +66,8 @@ pub struct Outcome {
     pub has_audio: bool,
     /// Primeiro fotograma (RGBA), para a miniatura.
     pub first: Vec<u8>,
+    /// Multipista: a pasta das pistas (o vídeo final ainda tem de ser composto).
+    pub tracks: Option<PathBuf>,
 }
 
 const RUN: u8 = 0;
@@ -176,7 +181,25 @@ fn run(
             }
         }
     }
-    let mut enc = match Encoder::new(&path, w, h, MAX_FPS, !sources.is_empty()) {
+    // Multipista: o codificador recebe o ecrã limpo e o áudio vai para pistas WAV próprias.
+    let multi = opts.tracks.clone();
+    if let Some(dir) = &multi {
+        if let Err(e) = std::fs::create_dir_all(dir) {
+            let _ = ready.send(Err(e.to_string()));
+            return Err(e.to_string());
+        }
+    }
+    let enc_path = multi.as_ref().map(|d| d.join("ecra.mp4")).unwrap_or_else(|| path.clone());
+    let mut wavs: Vec<Option<crate::multitrack::WavWriter>> = Vec::new();
+    if let Some(dir) = &multi {
+        for s in &sources {
+            let name = if s.kind == Kind::Mic { "microfone.wav" } else { "sistema.wav" };
+            wavs.push(crate::multitrack::WavWriter::create(&dir.join(name)).ok());
+        }
+    }
+    let mut track = crate::multitrack::CursorTrack::default();
+    let mut shape_ids: std::collections::HashMap<u64, i32> = std::collections::HashMap::new();
+    let mut enc = match Encoder::new(&enc_path, w, h, MAX_FPS, multi.is_none() && !sources.is_empty()) {
         Ok(e) => e,
         Err(e) => {
             let _ = ready.send(Err(e.clone()));
@@ -222,7 +245,11 @@ fn run(
         if c != RUN {
             if c == CANCEL {
                 drop(enc);
+                drop(wavs);
                 let _ = std::fs::remove_file(&path);
+                if let Some(dir) = &multi {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
                 return Ok(None);
             }
             break;
@@ -245,8 +272,37 @@ fn run(
 
         // Vídeo: só se escreve quando a imagem muda.
         let mut img = grab()?;
-        let cur = if opts.cursor || opts.highlight || opts.clicks { crate::cursor::grab() } else { None };
-        if let Some(c) = &cur {
+        let cur = if multi.is_some() || opts.cursor || opts.highlight || opts.clicks { crate::cursor::grab() } else { None };
+        if let Some(dir) = &multi {
+            // Pista do cursor: posição e forma a cada fotograma; formas guardadas uma vez cada.
+            let t_ms = ts / 10_000;
+            match &cur {
+                Some(c) => {
+                    let mut hsh = std::collections::hash_map::DefaultHasher::new();
+                    std::hash::Hash::hash(&(c.width, c.height, c.hotspot, &c.rgba), &mut hsh);
+                    let key = std::hash::Hasher::finish(&hsh);
+                    let s = match shape_ids.get(&key) {
+                        Some(s) => *s,
+                        None => {
+                            let n = track.shapes.len() as i32;
+                            let file = format!("cursor-{n}.png");
+                            let _ = image::save_buffer(dir.join(&file), &c.rgba, c.width, c.height, image::ExtendedColorType::Rgba8);
+                            track.shapes.push(crate::multitrack::Shape { file, hotspot: [c.hotspot.0, c.hotspot.1] });
+                            shape_ids.insert(key, n);
+                            n
+                        }
+                    };
+                    let (cx, cy) = ((c.screen_x - region.screen_x) as f32, (c.screen_y - region.screen_y) as f32);
+                    track.samples.push(crate::multitrack::Sample { t: t_ms, x: cx, y: cy, s });
+                    let down = crate::fx::left_down();
+                    if down && !was_down {
+                        track.clicks.push([t_ms as f64, cx as f64, cy as f64]);
+                    }
+                    was_down = down;
+                }
+                None => track.samples.push(crate::multitrack::Sample { t: t_ms, x: 0.0, y: 0.0, s: -1 }),
+            }
+        } else if let Some(c) = &cur {
             let (cx, cy) = ((c.screen_x - region.screen_x) as f32, (c.screen_y - region.screen_y) as f32);
             if opts.clicks {
                 let down = crate::fx::left_down();
@@ -267,7 +323,14 @@ fn run(
             }
         }
         if let Some(tx) = snap.lock().unwrap().take() {
-            let _ = tx.send((w, h, img.clone()));
+            // O fotograma pedido leva o cursor, mesmo em multipista (onde a pista do ecrã é limpa).
+            let mut shot = img.clone();
+            if let (Some(_), Some(c)) = (&multi, &cur) {
+                if opts.cursor {
+                    draw_cursor(&mut shot, w, h, &region, c);
+                }
+            }
+            let _ = tx.send((w, h, shot));
         }
         let changed = pending.as_ref().map(|(_, p)| *p != img).unwrap_or(true);
         if changed {
@@ -282,7 +345,8 @@ fn run(
         }
 
         // Áudio: misturar o que corresponde ao tempo decorrido (as fontes completam com silêncio).
-        if enc.has_audio() {
+        // Multipista: cada fonte vai para o seu WAV, sem misturar.
+        if enc.has_audio() || (multi.is_some() && !sources.is_empty()) {
             let due = (ts.max(0) as u64 * AUDIO_RATE as u64 / SECOND as u64).saturating_sub(audio_written) as usize;
             if due > 0 {
                 let parts: Vec<Vec<f32>> = sources
@@ -299,8 +363,16 @@ fn run(
                         }
                     })
                     .collect();
-                let pcm = wasapi::mix(&parts);
-                enc.write_audio(&pcm, (audio_written as i64) * SECOND / AUDIO_RATE as i64)?;
+                if multi.is_some() {
+                    for (part, wav) in parts.iter().zip(wavs.iter_mut()) {
+                        if let Some(wv) = wav {
+                            let _ = wv.write(&wasapi::mix(std::slice::from_ref(part)));
+                        }
+                    }
+                } else {
+                    let pcm = wasapi::mix(&parts);
+                    enc.write_audio(&pcm, (audio_written as i64) * SECOND / AUDIO_RATE as i64)?;
+                }
                 audio_written += due as u64;
             }
         }
@@ -332,7 +404,22 @@ fn run(
     if let Some((pts, pimg)) = pending.take() {
         enc.write_video(&pimg, pts, (end - pts).max(SECOND / MAX_FPS as i64))?;
     }
-    let has_audio = enc.has_audio();
+    let has_audio = enc.has_audio() || (multi.is_some() && !sources.is_empty());
     enc.finish()?;
-    Ok(Some(Outcome { path, width: w, height: h, duration_ms: (end / 10_000).max(0) as u64, frames, has_audio, first }))
+    let duration_ms = (end / 10_000).max(0) as u64;
+    if let Some(dir) = &multi {
+        let mut has = (false, false);
+        for (src, wav) in sources.iter().zip(wavs) {
+            if let Some(wv) = wav {
+                if wv.finish().is_ok() {
+                    if src.kind == Kind::Mic { has.0 = true } else { has.1 = true }
+                }
+            }
+        }
+        std::fs::write(dir.join("cursor.json"), serde_json::to_vec(&track).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        let edit = crate::multitrack::Edit { cursor_visible: opts.cursor, highlight: opts.highlight, clicks: opts.clicks, ..Default::default() };
+        let project = crate::multitrack::Project { version: 1, width: w, height: h, duration_ms: duration_ms as i64, mic: has.0, system: has.1, camera: None, edit };
+        crate::multitrack::save_project(dir, &project)?;
+    }
+    Ok(Some(Outcome { path, width: w, height: h, duration_ms, frames, has_audio, first, tracks: multi }))
 }

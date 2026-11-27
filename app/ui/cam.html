@@ -18,15 +18,39 @@
   <script type="module">
     // Webcam em picture-in-picture (VID-03): esta janela entra na gravação. A câmara liga quando a
     // janela abre e desliga quando fecha. Arrastar move a janela; a forma e o tamanho vêm do HUD.
+    // Multipista (VID-11): a janela sai da captura e grava a câmara numa pista própria (MediaRecorder),
+    // enviada ao núcleo em blocos de 1 s; no fim do vídeo a câmara é composta onde a janela estava.
     import { t, applyI18n } from './js/i18n.js';
+    import { invoke, invokeRaw } from './js/api.js';
     applyI18n();
     const { listen } = window.__TAURI__.event;
     const win = window.__TAURI__.window.getCurrentWindow();
     const v = document.querySelector('video'), msg = document.querySelector('.msg');
     const shape = localStorage.getItem('recorte.cam.shape') || 'rect';
     document.body.classList.toggle('circle', shape === 'circle');
+    let stream = null, rec = null, sending = Promise.resolve();
+    // Formato da pista: MP4 (H.264) primeiro, que o Media Foundation lê sem extensões; WebM em último caso.
+    const TYPES = [['video/mp4;codecs=avc1', 'mp4'], ['video/mp4', 'mp4'], ['video/webm;codecs=vp9', 'webm'], ['video/webm', 'webm']];
+    async function startTrack() {
+      if (!stream || rec || typeof MediaRecorder === 'undefined') return;
+      const [mime, ext] = TYPES.find(([m]) => MediaRecorder.isTypeSupported(m)) || [];
+      if (!mime) return;
+      const ok = await invoke('rec_cam_begin', { ext, shape: localStorage.getItem('recorte.cam.shape') || 'rect' }).catch(() => false);
+      if (!ok) return;
+      rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 4_000_000 });
+      // Os blocos vão em sequência (o ficheiro é escrito por ordem de chegada).
+      rec.ondataavailable = (e) => {
+        if (!e.data.size) return;
+        sending = sending.then(async () => invokeRaw('rec_cam_chunk', new Uint8Array(await e.data.arrayBuffer()))).catch(() => {});
+      };
+      rec.onstop = () => { sending = sending.then(() => invoke('rec_cam_end')).catch(() => {}); rec = null; };
+      rec.start(1000);
+    }
+    function stopTrack() {
+      if (rec && rec.state !== 'inactive') rec.stop();
+    }
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+      stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
       v.srcObject = stream;
       addEventListener('beforeunload', () => stream.getTracks().forEach((tr) => tr.stop()));
     } catch (x) {
@@ -36,6 +60,14 @@
     document.querySelector('.cam').addEventListener('mousedown', (e) => { if (e.button === 0 && !document.body.classList.contains('full')) win.startDragging(); });
     await listen('cam:shape', ({ payload }) => { localStorage.setItem('recorte.cam.shape', payload); document.body.classList.toggle('circle', payload === 'circle'); });
     await listen('cam:full', ({ payload }) => document.body.classList.toggle('full', !!payload));
+    await listen('cam:record', ({ payload }) => (payload ? startTrack() : stopTrack()));
+    await listen('cam:pause', ({ payload }) => {
+      if (!rec) return;
+      if (payload && rec.state === 'recording') rec.pause();
+      else if (!payload && rec.state === 'paused') rec.resume();
+    });
+    // Aberta a meio de uma gravação multipista: a pista começa já.
+    if (await invoke('rec_cam_should_record').catch(() => false)) startTrack();
   </script>
 </body>
 </html>

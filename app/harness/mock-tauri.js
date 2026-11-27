@@ -97,7 +97,7 @@
     }),
     combine_release: () => log('combinar: libertado'),
     doc_create_from_png: (b, o) => { window.__combined = { bytes: b.length, headers: o?.headers }; log('combinação criada', b.length, 'bytes'); return 'C:\\exemplo\\combinada.rcx'; },
-    rec_info: () => ({ width: 1280, height: 720, mic: true, system: false, hotkey: 'CommandOrControl+Shift+6', platformOk: true, highlight: false, clicks: true, denoise: false }),
+    rec_info: () => ({ width: 1280, height: 720, mic: true, system: false, hotkey: 'CommandOrControl+Shift+6', platformOk: true, highlight: false, clicks: true, denoise: false, multitrack: false }),
     rec_cam: (a) => { window.__cam = (window.__cam || []).concat(a.action); window.__camFull = a.action === 'full' ? !window.__camFull : (a.action === 'show' ? false : window.__camFull); return !!window.__camFull; },
     rec_draw: (a) => { window.__draw = (window.__draw || []).concat(a.on); },
     rec_snapshot: () => { window.__snaps = (window.__snaps || 0) + 1; return 'C:\exemplo\fotograma.rcx'; },
@@ -123,6 +123,25 @@
     video_frame: (a) => { window.__videoFrame = a; return 'C:\exemplo\fotograma.rcx'; },
     video_gif: (a) => { window.__videoGif = a.req; return 'C:\exemplo\gravação.gif'; },
     video_export: () => 'C:\exemplo\gravação.mp4',
+    // VID-11: «vid0» é uma gravação multipista (com câmara e microfone); «vid1» não tem pistas.
+    mt_info: (a) => (a.id !== 'vid0' ? null : { version: 1, width: 640, height: 360, durationMs: 4000, mic: true, system: false,
+      camera: { file: 'camara.mp4', startMs: 500 },
+      edit: { cursorVisible: true, cursorScale: 1, smooth: 0, dx: 0, dy: 0, hideIdle: false, highlight: false, clicks: true,
+        micVolume: 1, systemVolume: 1, cameraVisible: true, camera: [0.74, 0.7, 0.24], cameraShape: 'rect' } }),
+    mt_preview: async (a) => {
+      window.__mtPreview = (window.__mtPreview || []).concat([a]);
+      const c = new OffscreenCanvas(640, 360), g = c.getContext('2d');
+      g.fillStyle = '#556'; g.fillRect(0, 0, 640, 360);
+      const e = a.edit;
+      if (e.cameraVisible) { g.fillStyle = '#2a5bd7'; const w = e.camera[2] * 640; g.fillRect(e.camera[0] * 640, e.camera[1] * 360, w, e.cameraShape === 'circle' ? w : w * 0.75); }
+      if (e.cursorVisible) { g.fillStyle = '#e33'; g.fillRect(200 + e.dx, 150 + e.dy, 12 * e.cursorScale, 12 * e.cursorScale); }
+      return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer()).buffer;
+    },
+    mt_render: (a) => { window.__mtRender = a; return 'vid1'; },
+    rec_cam_should_record: () => false,
+    rec_cam_begin: (a) => { window.__camBegin = a; return true; },
+    rec_cam_chunk: () => null,
+    rec_cam_end: () => null,
     share_open_with: (_b, o) => log('abrir com', o), reveal_in_folder: (a) => log('mostrar na pasta', a), print_image: () => log('imprimir'),
     import_clipboard: () => { throw 'A área de transferência não tem nenhuma imagem.'; }, open_privacy_settings: () => log('abrir definições'), restart_app: () => log('reiniciar'),
     set_ui_lang: (a) => { window.__lang = a.lang; },
