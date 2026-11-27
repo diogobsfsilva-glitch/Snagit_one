@@ -152,6 +152,18 @@ struct VideoState {
     /// Webcam em picture-in-picture (VID-03): lado em pontos e se ocupa a região inteira.
     cam_side: f64,
     cam_full: bool,
+    /// Multipista (VID-11): pasta das pistas e a pista da câmara em curso.
+    tracks: Option<PathBuf>,
+    cam_track: Option<CamTrack>,
+}
+
+/// Pista da câmara: ficheiro, instante de início no vídeo e posição da janela na região (frações).
+struct CamTrack {
+    file: PathBuf,
+    start_ms: i64,
+    rect: [f32; 3],
+    shape: String,
+    ended: bool,
 }
 
 fn state(app: &AppHandle) -> State<'_, AppState> {
@@ -846,7 +858,7 @@ fn prepare_video(app: &AppHandle, session: Session, x: i32, y: i32, w: i32, h: i
     let st = state(app);
     let (region, point) = video_region(&session.frozen, x, y, w, h);
     show_rec_windows(app, &session.frozen, &region);
-    *st.video.lock() = Some(VideoState { session, region, point, rec: None, cam_side: 220.0, cam_full: false });
+    *st.video.lock() = Some(VideoState { session, region, point, rec: None, cam_side: 220.0, cam_full: false, tracks: None, cam_track: None });
     Ok(())
 }
 
@@ -917,6 +929,7 @@ struct RecInfo {
     highlight: bool,
     clicks: bool,
     denoise: bool,
+    multitrack: bool,
 }
 
 #[tauri::command]
@@ -935,11 +948,13 @@ fn rec_info(app: AppHandle) -> Result<RecInfo, String> {
         highlight: s.video_highlight,
         clicks: s.video_clicks,
         denoise: s.video_denoise,
+        multitrack: s.video_multitrack,
     })
 }
 
 #[tauri::command]
-fn rec_start(app: AppHandle, mic: bool, system: bool, highlight: bool, clicks: bool, denoise: bool) -> Result<(), String> {
+fn rec_start(app: AppHandle, mic: bool, system: bool, highlight: bool, clicks: bool, denoise: bool, multitrack: Option<bool>) -> Result<(), String> {
+    let multitrack = multitrack.unwrap_or(false);
     let st = state(&app);
     {
         let mut s = st.settings.lock();
@@ -948,6 +963,7 @@ fn rec_start(app: AppHandle, mic: bool, system: bool, highlight: bool, clicks: b
         s.video_highlight = highlight;
         s.video_clicks = clicks;
         s.video_denoise = denoise;
+        s.video_multitrack = multitrack;
         let _ = st.store.save_settings(&s);
     }
     let mut g = st.video.lock();
@@ -957,8 +973,17 @@ fn rec_start(app: AppHandle, mic: bool, system: bool, highlight: bool, clicks: b
     }
     let dir = st.settings.lock().library_dir.clone();
     let path = new_library_path(&dir).with_extension("mp4");
-    let opts = recorder::Options { mic, system, cursor: v.session.preset.capture_cursor, highlight, clicks, denoise };
+    let tracks = multitrack.then(|| multitrack::tracks_dir(&path));
+    let opts = recorder::Options { mic, system, cursor: v.session.preset.capture_cursor, highlight, clicks, denoise, tracks: tracks.clone() };
     v.rec = Some(recorder::Recording::start(v.point, v.region.clone(), opts, path).map_err(|e| loc(&app, &e))?);
+    v.tracks = tracks;
+    // Multipista: a janela da câmara sai da captura (a câmara grava a sua própria pista).
+    if v.tracks.is_some() {
+        if let Some(w) = app.get_webview_window("rec-cam") {
+            let _ = w.set_content_protected(true);
+            let _ = app.emit_to("rec-cam", "cam:record", true);
+        }
+    }
     Ok(())
 }
 
@@ -1021,7 +1046,16 @@ fn rec_cam(app: AppHandle, action: String) -> Result<bool, String> {
     let v = g.as_mut().ok_or("nenhuma gravação preparada")?;
     if action == "hide" {
         if let Some(w) = app.get_webview_window("rec-cam") {
-            let _ = w.close();
+            if v.cam_track.as_ref().map(|c| !c.ended).unwrap_or(false) {
+                // A pista da câmara precisa do último bloco antes de a janela fechar.
+                let _ = app.emit_to("rec-cam", "cam:record", false);
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(1500));
+                    let _ = w.close();
+                });
+            } else {
+                let _ = w.close();
+            }
         }
         return Ok(false);
     }
@@ -1059,8 +1093,10 @@ fn rec_cam(app: AppHandle, action: String) -> Result<bool, String> {
                 .skip_taskbar(true)
                 .shadow(false)
                 .focused(false)
+                .content_protected(v.tracks.is_some())
                 .build()
                 .map_err(|e| e.to_string())?;
+            // Aberta a meio de uma gravação multipista: começa logo a pista (a página pede-o ao carregar).
         }
     }
     let _ = app.emit_to("rec-cam", "cam:full", v.cam_full);
@@ -1071,6 +1107,57 @@ fn rec_cam(app: AppHandle, action: String) -> Result<bool, String> {
 fn rec_pause(app: AppHandle, paused: bool) {
     if let Some(r) = state(&app).video.lock().as_ref().and_then(|v| v.rec.as_ref()) {
         r.set_paused(paused);
+        let _ = app.emit_to("rec-cam", "cam:pause", paused);
+    }
+}
+
+/// A janela da câmara pergunta se deve gravar a sua pista (multipista com a gravação a decorrer).
+#[tauri::command]
+fn rec_cam_should_record(app: AppHandle) -> bool {
+    state(&app).video.lock().as_ref().map(|v| v.tracks.is_some() && v.rec.is_some()).unwrap_or(false)
+}
+
+/// Começa a pista da câmara (`ext`: mp4 ou webm). Guarda o instante e a posição da janela na região.
+/// Devolve `false` se já houver uma pista: só o primeiro troço da câmara é guardado (reabrir a câmara
+/// a meio não apaga o que já foi gravado).
+#[tauri::command]
+fn rec_cam_begin(app: AppHandle, ext: String, shape: Option<String>) -> Result<bool, String> {
+    let st = state(&app);
+    let mut g = st.video.lock();
+    let v = g.as_mut().ok_or("nenhuma gravação preparada")?;
+    let (Some(dir), Some(rec)) = (&v.tracks, &v.rec) else { return Err("a gravação não é multipista".into()) };
+    if v.cam_track.is_some() {
+        return Ok(false);
+    }
+    let ext = if ext == "webm" { "webm" } else { "mp4" };
+    let file = dir.join(format!("camara.{ext}"));
+    std::fs::write(&file, b"").map_err(|e| e.to_string())?;
+    let mut rect = [0.74f32, 0.70, 0.24];
+    if let Some(w) = app.get_webview_window("rec-cam") {
+        if let (Ok(p), Ok(sz)) = (w.outer_position(), w.outer_size()) {
+            let r = &v.region;
+            let (rw, rh) = (r.w.max(1) as f32, r.h.max(1) as f32);
+            rect = [((p.x - r.screen_x) as f32 / rw).clamp(0.0, 1.0), ((p.y - r.screen_y) as f32 / rh).clamp(0.0, 1.0), (sz.width as f32 / rw).clamp(0.08, 1.0)];
+        }
+    }
+    let shape = if shape.as_deref() == Some("circle") { "circle" } else { "rect" }.to_string();
+    v.cam_track = Some(CamTrack { file, start_ms: rec.status().elapsed_ms as i64, rect, shape, ended: false });
+    Ok(true)
+}
+
+/// Bloco da pista da câmara (corpo binário), acrescentado ao ficheiro.
+#[tauri::command]
+fn rec_cam_chunk(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let InvokeBody::Raw(bytes) = request.body() else { return Err("corpo binário esperado".into()) };
+    let file = state(&app).video.lock().as_ref().and_then(|v| v.cam_track.as_ref()).map(|c| c.file.clone()).ok_or("sem pista da câmara")?;
+    use std::io::Write as _;
+    std::fs::OpenOptions::new().append(true).open(&file).and_then(|mut f| f.write_all(bytes)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn rec_cam_end(app: AppHandle) {
+    if let Some(c) = state(&app).video.lock().as_mut().and_then(|v| v.cam_track.as_mut()) {
+        c.ended = true;
     }
 }
 
@@ -1082,6 +1169,17 @@ fn rec_status(app: AppHandle) -> Option<recorder::Status> {
 /// Parar (guardar) ou cancelar. Sem gravação em curso, cancela a preparação.
 #[tauri::command]
 async fn rec_stop(app: AppHandle, cancel: bool) -> Result<(), String> {
+    // Multipista com câmara: pedir o último bloco da câmara antes de fechar a janela (até 3 s).
+    let cam_running = state(&app).video.lock().as_ref().and_then(|v| v.cam_track.as_ref()).map(|c| !c.ended).unwrap_or(false);
+    if cam_running {
+        let _ = app.emit_to("rec-cam", "cam:record", false);
+        for _ in 0..30 {
+            if state(&app).video.lock().as_ref().and_then(|v| v.cam_track.as_ref()).map(|c| c.ended).unwrap_or(true) {
+                break;
+            }
+            tokio_sleep(100).await;
+        }
+    }
     let v = state(&app).video.lock().take();
     close_rec_windows(&app);
     let st = state(&app);
@@ -1102,6 +1200,32 @@ async fn rec_stop(app: AppHandle, cancel: bool) -> Result<(), String> {
             return Err(e);
         }
     };
+    // Multipista (VID-11): juntar a pista da câmara ao projeto e compor o vídeo final das pistas.
+    if let Some(dir) = &o.tracks {
+        if let Ok((mut project, _)) = multitrack::load(dir) {
+            if let Some(c) = &v.cam_track {
+                if std::fs::metadata(&c.file).map(|m| m.len() > 0).unwrap_or(false) {
+                    project.camera = Some(multitrack::Camera { file: c.file.file_name().unwrap_or_default().to_string_lossy().to_string(), start_ms: c.start_ms });
+                    project.edit.camera = c.rect;
+                    project.edit.camera_shape = c.shape.clone();
+                }
+            }
+            let _ = multitrack::save_project(dir, &project);
+            let _ = app.emit_to("studio", "video:composing", json!({ "progress": 0.0 }));
+            let (d2, p2, e2, app2) = (dir.clone(), o.path.clone(), project.edit.clone(), app.clone());
+            let r = tauri::async_runtime::spawn_blocking(move || {
+                multitrack::render(&d2, &e2, &p2, |p| {
+                    let _ = app2.emit_to("studio", "video:composing", json!({ "progress": p }));
+                })
+            })
+            .await
+            .map_err(|e| e.to_string())?;
+            if let Err(e) = r {
+                let _ = app.emit("capture:error", loc(&app, &e));
+                return Err(e);
+            }
+        }
+    }
     let thumb = document::thumbnail_png(&Rgba { width: o.width, height: o.height, data: &o.first }, 320).ok();
     let id = {
         let mut g = st.library.lock();
@@ -1268,6 +1392,52 @@ fn unpack_pngs(body: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     Ok(out)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Pistas (VID-11): informação, pré-visualização e novo vídeo com outra edição
+// ---------------------------------------------------------------------------------------------
+
+/// Projeto multipista de um vídeo da biblioteca (`None` se não tiver pistas).
+#[tauri::command]
+fn mt_info(app: AppHandle, id: String) -> Result<Option<multitrack::Project>, String> {
+    let dir = multitrack::tracks_dir(&video_path(&app, &id)?);
+    Ok(multitrack::load(&dir).ok().map(|(p, _)| p))
+}
+
+/// Um fotograma composto com a edição dada (PNG), para pré-visualizar no painel.
+#[tauri::command]
+async fn mt_preview(app: AppHandle, id: String, edit: multitrack::Edit, ms: i64) -> Result<tauri::ipc::Response, String> {
+    let dir = multitrack::tracks_dir(&video_path(&app, &id)?);
+    let png = tauri::async_runtime::spawn_blocking(move || -> Result<Vec<u8>, String> {
+        let img = multitrack::preview(&dir, &edit, ms)?;
+        let mut out = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).map_err(|e| e.to_string())?;
+        Ok(out)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(png))
+}
+
+/// Compõe um vídeo novo das pistas com a edição dada (guardada como a última usada); devolve o id.
+#[tauri::command]
+async fn mt_render(app: AppHandle, id: String, edit: multitrack::Edit) -> Result<String, String> {
+    let src = video_path(&app, &id)?;
+    let dir = multitrack::tracks_dir(&src);
+    let (mut project, _) = multitrack::load(&dir).map_err(|e| loc(&app, &e))?;
+    project.edit = edit.clone().clamped();
+    multitrack::save_project(&dir, &project)?;
+    let dst = sibling(&src, "pistas");
+    let (d2, dst2, app2) = (dir.clone(), dst.clone(), app.clone());
+    let (w, h, dur) = tauri::async_runtime::spawn_blocking(move || {
+        multitrack::render(&d2, &project.edit, &dst2, |p| {
+            let _ = app2.emit_to("studio", "video:composing", json!({ "progress": p }));
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    index_new_video(&app, &dst, w, h, dur, &i18n::tr(&lang(&app), "Edição das pistas", "Track edit"))
+}
+
 /// Fotograma do instante indicado → captura nova (imagem editável).
 #[tauri::command]
 async fn video_frame(app: AppHandle, id: String, ms: i64) -> Result<String, String> {
@@ -1352,7 +1522,7 @@ fn selftest_video(app: &AppHandle) -> Value {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = dir.join("gravacao.mp4");
         let t = Instant::now();
-        let rec = recorder::Recording::start((pos.x + 10, pos.y + 10), region, recorder::Options { mic: false, system: false, cursor: true, highlight: true, clicks: true, denoise: false }, path.clone())?;
+        let rec = recorder::Recording::start((pos.x + 10, pos.y + 10), region, recorder::Options { mic: false, system: false, cursor: true, highlight: true, clicks: true, denoise: false, tracks: None }, path.clone())?;
         std::thread::sleep(Duration::from_millis(1000));
         // Fotograma a meio da gravação (VID-06).
         let snap = rec.snapshot().map(|(sw, sh, px)| sw * sh * 4 == px.len() as u32 && sw == size.width & !1);
@@ -1383,6 +1553,78 @@ fn selftest_video(app: &AppHandle) -> Value {
         Ok(json!({
             "duration_ms": dur / 10_000, "size": [w, h], "frames": o.frames, "cut_ms": cut_dur / 10_000, "snapshot": snap, "drawing_recorded": drawn,
             "gif_frames": gif_frames, "ms": capture::ms(t), "pass": pass,
+        }))
+    };
+    run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
+}
+
+/// Autoteste multipista (VID-11): grava a janela de ensaio da própria app com pistas (sem microfone,
+/// sistema nem câmara reais), junta uma pista de câmara sintética e compõe o vídeo final. Verifica os
+/// ficheiros das pistas, a duração composta (30 fps fixos) e a câmara no sítio pedido.
+fn selftest_multitrack(app: &AppHandle) -> Value {
+    if !cfg!(windows) {
+        return json!({ "skipped": "gravação de vídeo ainda não disponível neste sistema" });
+    }
+    let run = || -> Result<Value, String> {
+        let win = WebviewWindowBuilder::new(app, "mt-test", WebviewUrl::App("scrolltest.html?anim=1".into()))
+            .title("Recorte — ensaio multipista")
+            .inner_size(480.0, 320.0)
+            .position(80.0, 80.0)
+            .always_on_top(true)
+            .build()
+            .map_err(|e| e.to_string())?;
+        std::thread::sleep(Duration::from_millis(2000));
+        let (pos, size) = (win.inner_position().map_err(|e| e.to_string())?, win.inner_size().map_err(|e| e.to_string())?);
+        let m = xcap::Monitor::from_point(pos.x + 10, pos.y + 10).map_err(|e| e.to_string())?;
+        let (mx, my) = (m.x().unwrap_or(0), m.y().unwrap_or(0));
+        let region = recorder::Region { x: (pos.x - mx) as u32, y: (pos.y - my) as u32, w: size.width, h: size.height, screen_x: pos.x, screen_y: pos.y };
+        let root = state(app).data_dir.join("multipista-autoteste");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        let path = root.join("gravacao.mp4");
+        let dir = multitrack::tracks_dir(&path);
+        let t = Instant::now();
+        let opts = recorder::Options { mic: false, system: false, cursor: true, highlight: false, clicks: true, denoise: false, tracks: Some(dir.clone()) };
+        let rec = recorder::Recording::start((pos.x + 10, pos.y + 10), region, opts, path.clone())?;
+        std::thread::sleep(Duration::from_millis(2000));
+        let o = rec.finish(false)?.ok_or("cancelada")?;
+        let _ = win.close();
+        let files = ["ecra.mp4", "cursor.json", "projeto.json"].iter().all(|f| dir.join(f).is_file());
+        let (mut project, track) = multitrack::load(&dir)?;
+        // Câmara sintética (verde, 1 s), a começar aos 500 ms, no canto superior esquerdo.
+        let (cw, ch) = (160u32, 120u32);
+        let mut ce = mf::Encoder::new(&dir.join("camara.mp4"), cw, ch, 30, false)?;
+        let green: Vec<u8> = (0..cw * ch).flat_map(|_| [30u8, 200, 60, 255]).collect();
+        for k in 0..30 {
+            ce.write_video(&green, k * mf::SECOND / 30, mf::SECOND / 30)?;
+        }
+        ce.finish()?;
+        project.camera = Some(multitrack::Camera { file: "camara.mp4".into(), start_ms: 500 });
+        multitrack::save_project(&dir, &project)?;
+        let edit = multitrack::Edit { camera: [0.05, 0.05, 0.3], ..project.edit.clone() };
+        let out = root.join("composto.mp4");
+        let (w, h, dur) = multitrack::render(&dir, &edit, &out, |_| {})?;
+        let mut d = mf::Decoder::open(&out, false)?;
+        d.select(true, false)?;
+        let (mut frames, mut cam_px) = (0u32, None);
+        while let Some((ts, f)) = d.next_video()? {
+            frames += 1;
+            if cam_px.is_none() && ts >= mf::SECOND {
+                let (x, y) = ((w as f32 * 0.15) as u32, (h as f32 * 0.08) as u32);
+                let i = ((y * w + x) * 4) as usize;
+                cam_px = Some([f[i], f[i + 1], f[i + 2]]);
+            }
+        }
+        drop(d);
+        let _ = std::fs::remove_dir_all(&root);
+        let green_ok = cam_px.map(|c| c[1] > 150 && c[0] < 90 && c[2] < 110).unwrap_or(false);
+        let expect = project.duration_ms as f64 / 1000.0 * 30.0;
+        let pass = files && !project.mic && !project.system && !track.samples.is_empty() && o.tracks.is_some()
+            && (w, h) == (project.width, project.height) && (dur / 10_000 - project.duration_ms).abs() < 200
+            && (frames as f64 - expect).abs() <= 3.0 && green_ok;
+        Ok(json!({
+            "duration_ms": project.duration_ms, "size": [w, h], "cursor_samples": track.samples.len(), "cursor_shapes": track.shapes.len(),
+            "composed_ms": dur / 10_000, "composed_frames": frames, "camera_pixel": cam_px, "files": files, "ms": capture::ms(t), "pass": pass,
         }))
     };
     run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
@@ -2099,6 +2341,11 @@ fn library_trash(app: AppHandle, id: String) -> Result<(), String> {
     std::fs::create_dir_all(&bin).map_err(|e| e.to_string())?;
     let dest = bin.join(path.file_name().ok_or("nome inválido")?);
     std::fs::rename(&path, &dest).map_err(|e| e.to_string())?;
+    let tracks = multitrack::tracks_dir(&path);
+    if tracks.is_dir() {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let _ = std::fs::rename(&tracks, bin.join(format!("{stem}.pistas")));
+    }
     lib.remove(&id)?;
     drop(g);
     let _ = app.emit("library:changed", Value::Null);
@@ -2684,6 +2931,11 @@ fn hud_fit(app: AppHandle, width: f64) {
     }
 }
 
+/// Espera sem bloquear o executor assíncrono.
+async fn tokio_sleep(ms: u64) {
+    let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(Duration::from_millis(ms))).await;
+}
+
 /// Mostra o Estúdio (restaura-o se estiver minimizado) e põe-no em primeiro plano — botão da barra
 /// de captura. As páginas não têm permissão para mostrar ou focar outras janelas.
 #[tauri::command]
@@ -3051,13 +3303,14 @@ fn finish_selftest(app: &AppHandle) {
     report["library"] = json!({ "rcx_files": files, "indexed": indexed, "reopened_ok": reopened });
     report["scrolling"] = selftest_scroll(app);
     report["video"] = selftest_video(app);
+    report["multitrack"] = selftest_multitrack(app);
     report["hdr"] = selftest_hdr();
     report["steps"] = selftest_steps(app);
     report["menu"] = selftest_menu();
     report["thumbs"] = selftest_thumbs(app);
     report["printer"] = selftest_printer(app);
     report["panorama"] = selftest_panorama(app);
-    let m4_ok = ["menu", "panorama", "thumbs", "printer"].iter().all(|k| report[*k]["skipped"].is_string() || report[*k]["pass"].as_bool().unwrap_or(false));
+    let m4_ok = ["menu", "panorama", "thumbs", "printer", "multitrack"].iter().all(|k| report[*k]["skipped"].is_string() || report[*k]["pass"].as_bool().unwrap_or(false));
     let steps_ok = report["steps"]["skipped"].is_string() || report["steps"]["pass"].as_bool().unwrap_or(false);
     let video_ok = report["video"]["skipped"].is_string() || report["video"]["pass"].as_bool().unwrap_or(false);
     let hdr_ok = report["hdr"]["pass"].as_bool().unwrap_or(true);
@@ -3237,6 +3490,13 @@ pub fn run() {
             import_snagx,
             printer_status,
             printer_setup,
+            rec_cam_should_record,
+            rec_cam_begin,
+            rec_cam_chunk,
+            rec_cam_end,
+            mt_info,
+            mt_preview,
+            mt_render,
             show_studio,
             hud_fit,
             thumbs_status,

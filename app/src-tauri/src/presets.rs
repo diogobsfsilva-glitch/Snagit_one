@@ -88,6 +88,9 @@ pub struct Settings {
     pub video_clicks: bool,
     #[serde(default)]
     pub video_denoise: bool,
+    /// Gravação multipista (VID-11).
+    #[serde(default)]
+    pub video_multitrack: bool,
     /// Idioma da interface (NF-06): "auto" (o do sistema), "pt-PT" ou "en-US".
     #[serde(default = "auto_lang")]
     pub lang: String,
@@ -120,6 +123,7 @@ impl Default for Settings {
             video_highlight: false,
             video_clicks: true,
             video_denoise: false,
+            video_multitrack: false,
             lang: auto_lang(),
             destinations: Vec::new(),
         }

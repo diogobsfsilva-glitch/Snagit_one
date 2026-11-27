@@ -1,6 +1,8 @@
 // Vista de vídeo do Estúdio (VID-08): reproduzir, marcar uma seleção, manter/remover segmentos,
 // guardar fotograma, exportar GIF/MP4. As edições criam um vídeo novo; o original não muda.
-import { invoke, frameUrl } from './api.js';
+// Gravações multipista (VID-11): o painel «Pistas» ajusta o cursor, a câmara e o áudio e compõe
+// um vídeo novo a partir das pistas guardadas (as pistas ficam, para voltar a editar).
+import { invoke, frameUrl, listen } from './api.js';
 import { t } from './i18n.js';
 
 const fmt = (ms) => {
@@ -11,7 +13,10 @@ const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<
 
 export function createVideoView(root, { toast, openById }) {
   root.innerHTML = `
-    <div class="vid-stage"><video preload="auto" playsinline></video><p class="vid-empty hint">${t('video.empty')}</p></div>
+    <div class="vid-main">
+      <div class="vid-stage"><video preload="auto" playsinline></video><img class="vid-mt-prev" alt="" hidden><p class="vid-empty hint">${t('video.empty')}</p></div>
+      <aside class="vid-mt" hidden></aside>
+    </div>
     <div class="vid-bar">
       <button data-v="play" class="icon" title="${t('video.play.title')}" aria-label="${t('video.play')}">▶</button>
       <span class="vid-time">00:00.0 / 00:00.0</span>
@@ -36,6 +41,11 @@ export function createVideoView(root, { toast, openById }) {
   const $ = (s) => root.querySelector(s);
   const video = $('video'), pos = $('.vid-pos'), sel = $('.vid-sel');
   let item = null, dur = 0, a = null, b = null, busy = false;
+  const mt = createTracksPanel($('.vid-mt'), $('.vid-mt-prev'), {
+    toast, openById, now: () => Math.round(video.currentTime * 1000), pause: () => video.pause(),
+  });
+  video.addEventListener('play', () => mt.hidePreview());
+  video.addEventListener('seeked', () => mt.refresh());
 
   function syncSel() {
     const has = a !== null && b !== null && b > a;
@@ -127,9 +137,120 @@ export function createVideoView(root, { toast, openById }) {
       video.src = frameUrl('video/' + it.id, String(it.modifiedAt || ''));
       pos.max = String(Math.max(1, Math.round(dur)));
       syncSel(); syncTime();
+      mt.open(it);
       root.focus();
     },
-    close() { video.pause(); video.removeAttribute('src'); video.load(); item = null; },
+    close() { video.pause(); video.removeAttribute('src'); video.load(); item = null; mt.close(); },
+  };
+}
+
+/** Painel «Pistas»: controlos da edição multipista, pré-visualização e composição. */
+function createTracksPanel(el, prevImg, { toast, openById, now, pause }) {
+  let item = null, project = null, edit = null, timer = 0, seq = 0, busy = false, lastPct = -1;
+  const on = (k) => (edit[k] ? 'checked' : '');
+  const range = (k, min, max, step, dis = false) =>
+    `<input type="range" data-m="${k}" min="${min}" max="${max}" step="${step}" value="${edit[k]}" ${dis ? 'disabled' : ''}><output data-o="${k}"></output>`;
+  const pct = (v) => Math.round(v * 100) + ' %';
+  const OUT = { cursorScale: (v) => v.toFixed(1) + '×', smooth: pct, micVolume: pct, systemVolume: pct, camX: pct, camY: pct, camW: pct };
+
+  // Composição em curso (também a do fim da gravação): progresso no aviso, de 5 em 5 %.
+  listen('video:composing', ({ payload }) => {
+    const p = Math.round((payload?.progress || 0) * 100);
+    if (p < 100 && p > lastPct && p - lastPct < 5) return;
+    lastPct = p >= 100 ? -1 : p;
+    toast(t('video.mt.composing', { pct: p }));
+  }).catch(() => {});
+
+  function render() {
+    const cam = !!project.camera;
+    el.innerHTML = `<h3>${t('video.mt.title')}</h3>
+      <p class="hint">${t('video.mt.hint')}</p>
+      <fieldset><legend>${t('video.mt.cursor')}</legend>
+        <label class="chk"><input type="checkbox" data-m="cursorVisible" ${on('cursorVisible')}> ${t('video.mt.cursorVisible')}</label>
+        <label>${t('video.mt.cursorScale')}</label>${range('cursorScale', 0.5, 4, 0.1)}
+        <label title="${t('video.mt.smooth.title')}">${t('video.mt.smooth')}</label>${range('smooth', 0, 1, 0.05)}
+        <label title="${t('video.mt.offset.title')}">${t('video.mt.offset')}</label>
+        <span class="xy"><input type="number" data-m="dx" step="1" value="${edit.dx}" aria-label="x"><input type="number" data-m="dy" step="1" value="${edit.dy}" aria-label="y"></span>
+        <label class="chk"><input type="checkbox" data-m="hideIdle" ${on('hideIdle')}> ${t('video.mt.hideIdle')}</label>
+        <label class="chk"><input type="checkbox" data-m="highlight" ${on('highlight')}> ${t('video.mt.highlight')}</label>
+        <label class="chk"><input type="checkbox" data-m="clicks" ${on('clicks')}> ${t('video.mt.clicks')}</label>
+      </fieldset>
+      <fieldset><legend>${t('video.mt.audio')}</legend>
+        <label>${t('video.mt.mic')}${project.mic ? '' : ' — ' + t('video.mt.none')}</label>${range('micVolume', 0, 2, 0.05, !project.mic)}
+        <label>${t('video.mt.system')}${project.system ? '' : ' — ' + t('video.mt.none')}</label>${range('systemVolume', 0, 2, 0.05, !project.system)}
+      </fieldset>
+      <fieldset ${cam ? '' : 'disabled'}><legend>${t('video.mt.camera')}${cam ? '' : ' — ' + t('video.mt.none')}</legend>
+        <label class="chk"><input type="checkbox" data-m="cameraVisible" ${on('cameraVisible')}> ${t('video.mt.cameraVisible')}</label>
+        <label>${t('video.mt.camX')}</label><input type="range" data-c="0" min="0" max="1" step="0.01" value="${edit.camera[0]}"><output data-o="camX"></output>
+        <label>${t('video.mt.camY')}</label><input type="range" data-c="1" min="0" max="1" step="0.01" value="${edit.camera[1]}"><output data-o="camY"></output>
+        <label>${t('video.mt.camW')}</label><input type="range" data-c="2" min="0.08" max="1" step="0.01" value="${edit.camera[2]}"><output data-o="camW"></output>
+        <label>${t('video.mt.shape')}</label><select data-m="cameraShape">
+          <option value="rect" ${edit.cameraShape === 'rect' ? 'selected' : ''}>${t('video.mt.rect')}</option>
+          <option value="circle" ${edit.cameraShape === 'circle' ? 'selected' : ''}>${t('video.mt.circle')}</option></select>
+      </fieldset>
+      <footer>
+        <button data-mt="reset" title="${t('video.mt.reset.title')}">${t('video.mt.reset')}</button>
+        <button data-mt="render" class="primary" title="${t('video.mt.render.title')}">${t('video.mt.render')}</button>
+      </footer>`;
+    outputs();
+  }
+  function outputs() {
+    const vals = { ...edit, camX: edit.camera[0], camY: edit.camera[1], camW: edit.camera[2] };
+    el.querySelectorAll('output[data-o]').forEach((o) => { const k = o.dataset.o; o.textContent = (OUT[k] || String)(Number(vals[k])); });
+  }
+  el.addEventListener('input', (e) => {
+    const x = e.target;
+    if (x.dataset.m) {
+      const k = x.dataset.m;
+      edit[k] = x.type === 'checkbox' ? x.checked : x.type === 'range' || x.type === 'number' ? Number(x.value) || 0 : x.value;
+    } else if (x.dataset.c) {
+      edit.camera = edit.camera.map((v, i) => (i === Number(x.dataset.c) ? Number(x.value) : v));
+    } else return;
+    outputs();
+    pause();
+    refresh();
+  });
+  el.addEventListener('click', async (e) => {
+    const b = e.target.closest('[data-mt]'); if (!b || !item || busy) return;
+    if (b.dataset.mt === 'reset') { edit = structuredClone(project.edit); render(); refresh(); return; }
+    busy = true; b.disabled = true;
+    try {
+      const id = await invoke('mt_render', { id: item.id, edit });
+      project.edit = structuredClone(edit);
+      toast(t('video.mt.done'));
+      openById(id);
+    } catch (x) { toast(String(x), 'err'); } finally { busy = false; b.disabled = false; }
+  });
+
+  // Pré-visualização: um fotograma composto com a edição atual, por cima do vídeo (até carregar em ▶).
+  function refresh() {
+    if (!item || !project || el.hidden) return;
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      const my = ++seq, ms = now();
+      try {
+        const png = await invoke('mt_preview', { id: item.id, edit, ms });
+        if (my !== seq) return;
+        const url = URL.createObjectURL(new Blob([png], { type: 'image/png' }));
+        if (prevImg.src.startsWith('blob:')) URL.revokeObjectURL(prevImg.src);
+        prevImg.src = url; prevImg.hidden = false;
+      } catch (x) { if (my === seq) toast(String(x), 'err'); }
+    }, 160);
+  }
+
+  return {
+    async open(it) {
+      item = it; project = null; prevImg.hidden = true;
+      el.hidden = true;
+      const p = await invoke('mt_info', { id: it.id }).catch(() => null);
+      if (!p || item !== it) return;
+      project = p; edit = structuredClone(p.edit);
+      el.hidden = false;
+      render();
+    },
+    close() { item = project = null; el.hidden = true; prevImg.hidden = true; seq++; },
+    hidePreview() { prevImg.hidden = true; seq++; },
+    refresh() { if (!prevImg.hidden) refresh(); },
   };
 }
 

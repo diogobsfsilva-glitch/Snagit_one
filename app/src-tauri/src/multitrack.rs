@@ -56,7 +56,7 @@ pub struct Camera {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Edit {
     pub cursor_visible: bool,
     /// 0,5–4 × o tamanho original.
@@ -423,6 +423,8 @@ pub fn preview(dir: &Path, edit: &Edit, t_ms: i64) -> Result<image::RgbaImage, S
     let e = edit.clone().clamped();
     let mut dec = crate::mf::Decoder::open(&dir.join("ecra.mp4"), false)?;
     dec.select(true, false)?;
+    // Saltar para o fotograma-chave anterior ao instante (evita ler o vídeo desde o início).
+    let _ = dec.seek(t_ms * MS);
     let mut frame: Option<Vec<u8>> = None;
     while let Some((ts, f)) = dec.next_video()? {
         if frame.is_some() && ts > t_ms * MS {
@@ -436,6 +438,7 @@ pub fn preview(dir: &Path, edit: &Edit, t_ms: i64) -> Result<image::RgbaImage, S
         if let Ok(mut cd) = crate::mf::Decoder::open(&dir.join(&cam.file), false) {
             let _ = cd.select(true, false);
             let target = (t_ms - cam.start_ms).max(0) * MS;
+            let _ = cd.seek(target);
             let mut last = None;
             while let Ok(Some((ts, f))) = cd.next_video() {
                 if last.is_some() && ts > target {
@@ -451,7 +454,6 @@ pub fn preview(dir: &Path, edit: &Edit, t_ms: i64) -> Result<image::RgbaImage, S
     let smoothed = smooth(&track.samples, e.smooth);
     let mut shapes = Shapes::load(dir, &track);
     draw_cursor_layer(&mut frame, w, h, &track, &smoothed, &mut shapes, &e, t_ms);
-    let _ = p;
     image::RgbaImage::from_raw(w, h, frame).ok_or_else(|| "fotograma inválido".into())
 }
 
@@ -637,6 +639,28 @@ mod tests {
     }
 
     /// Pistas sintéticas → composição real: o cursor aparece onde a pista manda (e onde a edição o
+    /// A janela da câmara grava com o MediaRecorder do WebView2 (MP4 fragmentado, H.264): o Media Foundation
+    /// tem de o ler. A amostra foi gravada pelo Chromium: fundo azul com um quadrado amarelo a mexer.
+    #[cfg(windows)]
+    #[test]
+    fn le_mp4_fragmentado_do_mediarecorder() {
+        let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests-data/camara-mediarecorder.mp4");
+        let mut d = crate::mf::Decoder::open(&f, false).unwrap();
+        assert_eq!((d.width, d.height), (320, 240));
+        let mut n = 0;
+        let mut first = None;
+        while let Some((_, fr)) = d.next_video().unwrap() {
+            if first.is_none() {
+                first = Some(fr);
+            }
+            n += 1;
+        }
+        assert!(n >= 10, "fotogramas: {n}");
+        let fr = first.unwrap();
+        let [r, g, b] = [fr[0] as i32, fr[1] as i32, fr[2] as i32];
+        assert!(b > r + 60 && b > g + 30, "canto azul: {r},{g},{b}");
+    }
+
     /// desloca), a câmara no canto e o áudio com o volume pedido.
     #[cfg(windows)]
     #[test]
