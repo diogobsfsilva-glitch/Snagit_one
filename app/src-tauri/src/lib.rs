@@ -415,7 +415,7 @@ fn deliver(app: &AppHandle, session: &Session, crop: &capture::Frame, cursor_obj
 
     let path = new_library_path(&st.settings.lock().library_dir);
     queue_write(app, WriteJob::Save { path: path.clone(), doc: Box::new(doc.clone()) });
-    if cfg!(windows) && st.settings.lock().auto_ocr && !st.selftest {
+    if cfg!(any(windows, target_os = "macos")) && st.settings.lock().auto_ocr && !st.selftest {
         let (app2, path2, w, h, rgba) = (app.clone(), path.clone(), crop.width, crop.height, crop.rgba.to_vec());
         std::thread::spawn(move || match ocr::recognize(w, h, &rgba) {
             Ok(text) if !text.trim().is_empty() => queue_write(&app2, WriteJob::SetOcr { path: path2, text }),

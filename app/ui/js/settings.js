@@ -69,7 +69,7 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
         <small data-archive-msg class="hint"></small>
         <label>${t('settings.trayMax')}</label><input data-s="trayMaxItems" type="number" min="5" max="100" value="${settings.trayMaxItems}">
         <label class="check"><input data-s="showCaptureBar" type="checkbox" ${settings.showCaptureBar ? 'checked' : ''}> ${t('settings.showCaptureBar')}</label>
-        <label class="check"><input data-s="autoOcr" type="checkbox" ${settings.autoOcr ? 'checked' : ''} ${info.platform === 'windows' ? '' : 'disabled'}> ${t('settings.autoOcr')} <small>${t('settings.autoOcr.detail', { engine: info.platform === 'windows' ? t('settings.autoOcr.windows') : t('settings.autoOcr.unavailable') })}</small></label>
+        <label class="check"><input data-s="autoOcr" type="checkbox" ${settings.autoOcr ? 'checked' : ''} ${['windows', 'macos'].includes(info.platform) ? '' : 'disabled'}> ${t('settings.autoOcr')} <small>${t('settings.autoOcr.detail', { engine: t({ windows: 'settings.autoOcr.windows', macos: 'settings.autoOcr.macos' }[info.platform] || 'settings.autoOcr.unavailable') })}</small></label>
         <label>${t('settings.programs')} <small>${t('settings.programs.detail')}</small></label>
         <textarea data-s="programs" rows="3" placeholder="${isMac ? t('settings.programs.placeholderMac') : 'Paint = mspaint.exe'}">${esc((settings.programs || []).map((p) => `${p.name} = ${p.path}`).join('\n'))}</textarea>
         <h3>${t('settings.metadata')}</h3>

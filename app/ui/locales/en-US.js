@@ -270,6 +270,7 @@ export default {
   'settings.autoOcr': 'Recognize text in captures for search',
   'settings.autoOcr.detail': '(on device; {engine})',
   'settings.autoOcr.windows': 'Windows engine',
+  'settings.autoOcr.macos': 'macOS Vision',
   'settings.autoOcr.unavailable': 'not yet available on this system',
   'settings.programs': 'Programs for “Open with”',
   'settings.programs.detail': '(one per line: Name = program path)',

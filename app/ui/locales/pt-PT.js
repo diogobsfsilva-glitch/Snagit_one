@@ -272,6 +272,7 @@ export default {
   'settings.autoOcr': 'Reconhecer o texto das capturas para a pesquisa',
   'settings.autoOcr.detail': '(no dispositivo; {engine})',
   'settings.autoOcr.windows': 'motor do Windows',
+  'settings.autoOcr.macos': 'Vision do macOS',
   'settings.autoOcr.unavailable': 'ainda não disponível neste sistema',
   'settings.programs': 'Programas para «Abrir com»',
   'settings.programs.detail': '(um por linha: Nome = caminho do programa)',

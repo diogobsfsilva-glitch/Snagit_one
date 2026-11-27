@@ -2,7 +2,8 @@
 //!
 //! Windows: motores do próprio sistema, `Windows.Media.Ocr` (línguas do perfil) e
 //! `Windows.Media.FaceAnalysis` — sem modelos descarregados e sem envio de dados para fora.
-//! macOS: previsto com o Vision no M6-B; por agora devolve «indisponível».
+//! macOS: o Vision (`VNRecognizeTextRequest`, com deteção da língua, e `VNDetectFaceRectanglesRequest`),
+//! também local.
 
 use serde::Serialize;
 
@@ -171,7 +172,89 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::{union, Line, Rect, Word};
+    use objc2::rc::Retained;
+    use objc2::{msg_send, AnyThread};
+    use objc2_core_foundation::CGRect;
+    use objc2_foundation::{NSArray, NSDictionary, NSError, NSRange};
+    use objc2_vision::{
+        VNDetectFaceRectanglesRequest, VNImageRequestHandler, VNRecognizeTextRequest, VNRecognizedText, VNRectangleObservation,
+        VNRequest, VNRequestTextRecognitionLevel,
+    };
+
+    fn e(err: Retained<NSError>) -> String {
+        format!("OCR: {}", err.localizedDescription())
+    }
+
+    fn run(width: u32, height: u32, rgba: &[u8], request: &VNRequest) -> Result<(), String> {
+        let img = crate::sck::cg_image(width, height, rgba)?;
+        let handler = unsafe { VNImageRequestHandler::initWithCGImage_options(VNImageRequestHandler::alloc(), &img, &NSDictionary::new()) };
+        handler.performRequests_error(&NSArray::from_slice(&[request])).map_err(e)
+    }
+
+    /// Caixa normalizada do Vision (origem em baixo, à esquerda) → píxeis da imagem (origem em cima).
+    pub(super) fn to_px(b: CGRect, w: f64, h: f64) -> Rect {
+        [b.origin.x * w, (1.0 - b.origin.y - b.size.height) * h, b.size.width * w, b.size.height * h]
+    }
+
+    /// Palavras (separadas por espaços) com o intervalo em UTF-16, como o `NSString` conta.
+    pub(super) fn word_ranges(text: &str) -> Vec<(&str, NSRange)> {
+        let mut out = Vec::new();
+        let mut pos = 0usize;
+        for (i, part) in text.split(' ').enumerate() {
+            if i > 0 {
+                pos += 1;
+            }
+            let len = part.encode_utf16().count();
+            if len > 0 {
+                out.push((part, NSRange::new(pos, len)));
+            }
+            pos += len;
+        }
+        out
+    }
+
+    fn word_box(t: &VNRecognizedText, r: NSRange) -> Option<CGRect> {
+        // `boundingBoxForRange:error:` não vem nos bindings gerados.
+        let err: *mut *mut NSError = std::ptr::null_mut();
+        let obs: Option<Retained<VNRectangleObservation>> = unsafe { msg_send![t, boundingBoxForRange: r, error: err] };
+        obs.map(|o| unsafe { o.boundingBox() })
+    }
+
+    pub fn layout(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<Line>, String> {
+        let req = VNRecognizeTextRequest::new();
+        req.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
+        req.setUsesLanguageCorrection(true);
+        req.setAutomaticallyDetectsLanguage(true);
+        run(width, height, rgba, &req)?;
+        let (w, h) = (width as f64, height as f64);
+        let mut lines = Vec::new();
+        for obs in req.results().map(|r| r.to_vec()).unwrap_or_default() {
+            let Some(best) = obs.topCandidates(1).firstObject() else { continue };
+            let text = best.string().to_string();
+            let words: Vec<Word> = word_ranges(&text)
+                .into_iter()
+                .filter_map(|(t, r)| Some(Word { text: t.to_string(), rect: to_px(word_box(&best, r)?, w, h) }))
+                .collect();
+            let rect = union(words.iter().map(|w| w.rect)).unwrap_or_else(|| to_px(unsafe { obs.boundingBox() }, w, h));
+            lines.push(Line { text, rect, words });
+        }
+        // O Vision não garante a ordem de leitura: de cima para baixo, depois da esquerda para a direita.
+        lines.sort_by(|a, b| (a.rect[1] + a.rect[3] / 2.0).total_cmp(&(b.rect[1] + b.rect[3] / 2.0)).then(a.rect[0].total_cmp(&b.rect[0])));
+        Ok(lines)
+    }
+
+    pub fn faces(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<Rect>, String> {
+        let req = unsafe { VNDetectFaceRectanglesRequest::new() };
+        run(width, height, rgba, &req)?;
+        let found = unsafe { req.results() }.map(|r| r.to_vec()).unwrap_or_default();
+        Ok(found.iter().map(|f| to_px(unsafe { f.boundingBox() }, width as f64, height as f64)).collect())
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 mod imp {
     use super::{Line, Rect};
     pub fn layout(_w: u32, _h: u32, _rgba: &[u8]) -> Result<Vec<Line>, String> {
@@ -212,6 +295,18 @@ mod tests {
     fn aumenta_so_imagens_pequenas() {
         assert_eq!(upscale_factor(800, 600, 10000), 2);
         assert_eq!(upscale_factor(3000, 1200, 10000), 1);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn vision_caixas_e_palavras() {
+        use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+        // Caixa no topo à esquerda (origem do Vision em baixo) numa imagem 200×100.
+        let r = imp::to_px(CGRect::new(CGPoint::new(0.1, 0.8), CGSize::new(0.5, 0.2)), 200.0, 100.0);
+        assert_eq!(r.map(|v| v.round()), [20.0, 0.0, 100.0, 20.0]);
+        // Intervalos em UTF-16: «€» conta 1, espaços duplos não criam palavras vazias.
+        let w: Vec<_> = imp::word_ranges("IBAN  12€ ok").into_iter().map(|(t, r)| (t, r.location, r.length)).collect();
+        assert_eq!(w, [("IBAN", 0, 4), ("12€", 6, 3), ("ok", 10, 2)]);
     }
 
     #[test]

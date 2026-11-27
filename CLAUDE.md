@@ -50,7 +50,7 @@ OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
 - ~~Captura com ScreenCaptureKit e cursor~~ (feitos: `src/sck.rs`, `src/cursor.rs`; sRGB, mínimo macOS 14;
   ver `docs/08` §9). O cursor usa o `NSCursor.currentSystemCursor`, obsoleto; se passar a devolver
   `nil`, recorre à seta (alternativa: duas capturas SCK, com e sem `showsCursor`).
-- **OCR** com o Vision.
+- ~~OCR com o Vision~~ (feito, também os rostos; `src/ocr.rs`).
 - **Rolagem** pela Acessibilidade (AX).
 - **Vídeo** com o AVFoundation. Hoje `src/mf.rs` (Media Foundation) é só Windows, e a gravação
   (`recorder.rs`), a edição de vídeo (`videoedit.rs`) e a multipista (`multitrack.rs`) dependem dele.

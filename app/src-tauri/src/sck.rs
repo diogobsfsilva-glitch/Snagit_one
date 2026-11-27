@@ -77,6 +77,17 @@ pub(crate) fn draw_srgb(img: &CGImage, w: usize, h: usize) -> Result<Vec<u8>, St
     Ok(buf)
 }
 
+/// RGBA (8 bits, alfa ignorado) → `CGImage` sRGB, para o Vision.
+pub(crate) fn cg_image(w: u32, h: u32, rgba: &[u8]) -> Result<CFRetained<CGImage>, String> {
+    let (w, h) = (w as usize, h as usize);
+    let mut buf = rgba.to_vec();
+    let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB })).ok_or("espaço de cor sRGB")?;
+    let ctx = unsafe { CGBitmapContextCreate(buf.as_mut_ptr().cast(), w, h, 8, w * 4, Some(&space), CGImageAlphaInfo::NoneSkipLast.0) }
+        .ok_or("CGBitmapContextCreate")?;
+    // Copia os píxeis: a imagem não depende de `buf` depois de o contexto ser libertado.
+    objc2_core_graphics::CGBitmapContextCreateImage(Some(&ctx)).ok_or_else(|| "CGBitmapContextCreateImage".into())
+}
+
 /// A captura do ecrã é opaca: o alfa pré-multiplicado não altera as cores.
 fn to_srgb_rgba(img: &CGImage) -> Result<image::RgbaImage, String> {
     let (w, h) = (CGImage::width(Some(img)), CGImage::height(Some(img)));
