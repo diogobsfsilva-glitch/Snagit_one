@@ -18,6 +18,12 @@ pub enum Mode {
     Video,
     /// Modo passos: cada clique gera um passo (STP-01).
     Steps,
+    /// Menu aberto e submenus, com transparência à volta (CAP-06).
+    Menu,
+    /// Várias áreas numa só captura (CAP-12).
+    Multi,
+    /// Panorâmica manual: o utilizador desloca o conteúdo (SCR-03).
+    Panorama,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -106,6 +112,9 @@ impl Default for Settings {
     }
 }
 
+/// Modos acrescentados na v2: entram nas listas de predefinições gravadas antes deles.
+const NEWER_MODES: [Mode; 4] = [Mode::Steps, Mode::Menu, Mode::Multi, Mode::Panorama];
+
 pub fn default_presets() -> Vec<Preset> {
     let p = |id: &str, name: &str, mode, hotkey: Option<&str>, copy, open| Preset {
         id: id.into(),
@@ -126,6 +135,9 @@ pub fn default_presets() -> Vec<Preset> {
         p("rolagem", "Rolagem (página longa)", Mode::Scrolling, Some("CommandOrControl+Shift+7"), false, true),
         p("video", "Vídeo (região)", Mode::Video, Some("CommandOrControl+Shift+6"), false, true),
         p("passos", "Passos (guia)", Mode::Steps, None, false, true),
+        Preset { delay_sec: 3, ..p("menu", "Menu em cascata (3 s)", Mode::Menu, None, false, true) },
+        p("areas", "Várias áreas", Mode::Multi, None, false, true),
+        p("panoramica", "Panorâmica manual", Mode::Panorama, None, false, true),
         p("todos", "Todos os ecrãs", Mode::AllScreens, None, false, true),
     ]
 }
@@ -163,7 +175,14 @@ impl Store {
     }
 
     pub fn presets(&self) -> Vec<Preset> {
-        self.read::<Vec<Preset>>("presets.json").filter(|v| !v.is_empty()).unwrap_or_else(default_presets)
+        let Some(mut list) = self.read::<Vec<Preset>>("presets.json").filter(|v| !v.is_empty()) else { return default_presets() };
+        // Modos que chegaram depois de a lista ter sido gravada aparecem uma vez, no fim.
+        for p in default_presets() {
+            if NEWER_MODES.contains(&p.mode) && !list.iter().any(|q| q.mode == p.mode || q.id == p.id) {
+                list.push(p);
+            }
+        }
+        list
     }
 
     pub fn save_presets(&self, presets: &[Preset]) -> Result<(), String> {

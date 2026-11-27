@@ -32,6 +32,8 @@ pub fn tr(lang: &str, pt: &str, en: &str) -> String {
 
 /// Mensagens conhecidas (início em pt-PT → texto em en-US).
 const MESSAGES: &[(&str, &str)] = &[
+    ("Não foi encontrado nenhum menu aberto", "No open menu was found. Open the menu during the countdown, then wait."),
+    ("A panorâmica ficou grande demais", "The panorama got too large: it was saved up to this point."),
     ("A área de transferência não tem nenhuma imagem", "The clipboard doesn't contain an image."),
     ("Nenhuma língua de reconhecimento de texto", "No text recognition language is installed in Windows (Settings → Time & language → Language)."),
     ("O reconhecimento de texto ainda não está disponível", "Text recognition isn't available on this system yet."),

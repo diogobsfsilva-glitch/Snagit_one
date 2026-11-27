@@ -14,7 +14,9 @@
     "rec-frame",
     "video-test",
     "steps-hud",
-    "steps-test"
+    "steps-test",
+    "pan-hud",
+    "pan-test"
   ],
   "permissions": [
     "core:default",

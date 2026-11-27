@@ -10,6 +10,8 @@ mod cursor;
 mod ocr;
 mod share;
 mod stitch;
+mod menus;
+mod pan;
 mod scroll;
 mod scrollcap;
 mod mf;
@@ -232,6 +234,15 @@ fn run_capture(app: &AppHandle, preset: Preset) -> Result<(), String> {
         selftest: st.selftest,
     };
     let (w, h) = (frozen.frame.width as i32, frozen.frame.height as i32);
+    if mode == Mode::Menu {
+        let rects = menu_rects(&frozen, &menus::find(false));
+        if rects.is_empty() {
+            return Err("Não foi encontrado nenhum menu aberto. Abra o menu durante a contagem decrescente e espere.".into());
+        }
+        let session = Session { frozen, preset, cursor: None, source, started, url_rx: None };
+        let img = pan::compose_areas(&frame_img(&session.frozen.frame), &rects)?;
+        return deliver(app, &session, &img_frame(img), None, started);
+    }
     let direct = matches!(mode, Mode::Fullscreen | Mode::AllScreens);
     if !direct {
         let overlay = app.get_webview_window("overlay").ok_or("janela overlay em falta")?;
@@ -314,6 +325,16 @@ fn finish_selection_inner(app: &AppHandle, x: i32, y: i32, w: i32, h: i32) -> Re
     if session.preset.mode == Mode::Video {
         return prepare_video(app, session, x, y, w, h);
     }
+    if session.preset.mode == Mode::Panorama {
+        let app2 = app.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = run_panorama(&app2, session, x, y, w, h) {
+                state(&app2).busy.store(false, Ordering::SeqCst);
+                let _ = app2.emit("capture:error", loc(&app2, &e));
+            }
+        });
+        return Ok(());
+    }
     if session.preset.mode == Mode::Scrolling {
         let app2 = app.clone();
         std::thread::spawn(move || {
@@ -389,6 +410,244 @@ fn deliver(app: &AppHandle, session: &Session, crop: &capture::Frame, cursor_obj
         let _ = app.emit("capture:done", json!({ "path": path, "copied": session.preset.copy_to_clipboard }));
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Menus, várias áreas e panorâmica manual (CAP-06, CAP-12, SCR-03)
+// ---------------------------------------------------------------------------------------------
+
+fn frame_img(f: &capture::Frame) -> pan::Img {
+    pan::Img { width: f.width, height: f.height, rgba: f.rgba.to_vec() }
+}
+
+fn img_frame(i: pan::Img) -> capture::Frame {
+    capture::Frame { width: i.width, height: i.height, rgba: std::sync::Arc::new(i.rgba) }
+}
+
+/// Retângulos de menus (píxeis físicos do ecrã) → píxeis da imagem do monitor congelado.
+fn menu_rects(f: &Frozen, rs: &[menus::Rect]) -> Vec<(i32, i32, i32, i32)> {
+    let phys = if cfg!(target_os = "macos") { f.scale } else { 1.0 };
+    let conv = |v: i32, m: i32| (((v as f64 / phys) - m as f64) * f.scale).round() as i32;
+    let len = |v: i32| (v as f64 / phys * f.scale).round() as i32;
+    rs.iter()
+        .map(|r| (conv(r.x, f.mon_x), conv(r.y, f.mon_y), len(r.w), len(r.h)))
+        .filter(|&(x, y, w, h)| x + w > 0 && y + h > 0 && x < f.frame.width as i32 && y < f.frame.height as i32)
+        .collect()
+}
+
+/// Várias áreas (CAP-12): a camada de seleção envia os retângulos escolhidos, em píxeis da imagem.
+#[tauri::command]
+async fn finish_areas(app: AppHandle, rects: Vec<[i32; 4]>) -> Result<(), String> {
+    let st = state(&app);
+    let session = st.session.lock().take().ok_or("não há captura em curso")?;
+    hide_overlay(&app);
+    let t = Instant::now();
+    let rs: Vec<_> = rects.iter().take(50).map(|r| (r[0], r[1], r[2], r[3])).collect();
+    let r = pan::compose_areas(&frame_img(&session.frozen.frame), &rs).and_then(|img| deliver(&app, &session, &img_frame(img), None, t));
+    if r.is_err() {
+        st.busy.store(false, Ordering::SeqCst);
+    }
+    r
+}
+
+/// PNG em `data:` (pré-visualização do HUD da panorâmica).
+fn png_data_url(img: &image::RgbaImage) -> String {
+    let mut png = Vec::new();
+    let _ = img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png);
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::from("data:image/png;base64,");
+    for c in png.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for k in 0..4 {
+            out.push(if k <= c.len() { T[(n >> (18 - 6 * k) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PanProgress {
+    frames: u32,
+    width: u32,
+    height: u32,
+    warn: Option<&'static str>,
+    preview: Option<String>,
+}
+
+/// Ciclo da panorâmica: captura a região ~7 vezes por segundo e junta o que se deslocou.
+/// `scroll` (autoteste) é chamado depois de cada fotograma; `None` = o utilizador desloca à mão.
+fn pan_loop(monitor: &xcap::Monitor, r: (u32, u32, u32, u32), stop: &AtomicU8, mut scroll: Option<&mut dyn FnMut(u32) -> bool>, mut on: impl FnMut(PanProgress)) -> Result<Option<pan::Img>, String> {
+    let grab = || -> Result<pan::Img, String> {
+        let im = monitor.capture_region(r.0, r.1, r.2, r.3).map_err(|e| format!("capture_region: {e}"))?;
+        Ok(pan::Img { width: im.width(), height: im.height(), rgba: im.into_raw() })
+    };
+    let mut canvas = pan::Canvas::new(grab()?);
+    let t = Instant::now();
+    let mut last_preview = Instant::now() - Duration::from_secs(1);
+    let mut tick = 0u32;
+    on(PanProgress { frames: 1, width: r.2, height: r.3, warn: None, preview: Some(png_data_url(&canvas.preview(320, 220))) });
+    while stop.load(Ordering::SeqCst) == scrollcap::RUNNING && t.elapsed() < Duration::from_secs(600) {
+        if let Some(f) = scroll.as_mut() {
+            if !f(tick) {
+                break;
+            }
+        }
+        tick += 1;
+        std::thread::sleep(Duration::from_millis(140));
+        let step = canvas.push(grab()?);
+        let warn = match step {
+            pan::Step::Lost => Some("pan.lost"),
+            pan::Step::Full => {
+                stop.store(scrollcap::STOP, Ordering::SeqCst);
+                Some("pan.full")
+            }
+            _ => None,
+        };
+        let changed = step == pan::Step::Added;
+        if changed || warn.is_some() {
+            let preview = (changed && last_preview.elapsed() > Duration::from_millis(450)).then(|| {
+                last_preview = Instant::now();
+                png_data_url(&canvas.preview(320, 220))
+            });
+            let (w, h) = canvas.size();
+            on(PanProgress { frames: canvas.frames, width: w, height: h, warn, preview });
+        }
+    }
+    if stop.load(Ordering::SeqCst) == scrollcap::CANCEL {
+        return Ok(None);
+    }
+    Ok(Some(canvas.finish()))
+}
+
+fn run_panorama(app: &AppHandle, session: Session, x: i32, y: i32, w: i32, h: i32) -> Result<(), String> {
+    let st = state(app);
+    let f = &session.frozen;
+    let k = f.scale.max(0.1);
+    let u = |v: i32| (v as f64 / k).round() as i32;
+    let (ux, uy, uw, uh) = (u(x).max(0), u(y).max(0), u(w).max(8), u(h).max(8));
+    let monitor = xcap::Monitor::from_point(f.mon_x + ux + uw / 2, f.mon_y + uy + uh / 2).map_err(|e| e.to_string())?;
+    st.scroll_stop.store(scrollcap::RUNNING, Ordering::SeqCst);
+    st.scrolling.store(true, Ordering::SeqCst);
+    let _ = app.global_shortcut().register(escape_shortcut());
+    show_pan_hud(app, f);
+    std::thread::sleep(Duration::from_millis(250));
+    let t = Instant::now();
+    let app2 = app.clone();
+    let result = pan_loop(&monitor, (ux as u32, uy as u32, uw as u32, uh as u32), &st.scroll_stop, None, move |p| {
+        let _ = app2.emit_to("pan-hud", "pan:progress", p);
+    });
+    let _ = app.global_shortcut().unregister(escape_shortcut());
+    st.scrolling.store(false, Ordering::SeqCst);
+    if let Some(hud) = app.get_webview_window("pan-hud") {
+        let _ = hud.close();
+    }
+    match result? {
+        None => {
+            st.busy.store(false, Ordering::SeqCst);
+            let _ = app.emit("capture:cancelled", Value::Null);
+            Ok(())
+        }
+        Some(img) => deliver(app, &session, &img_frame(img), None, t),
+    }
+}
+
+/// HUD da panorâmica: pré-visualização ao vivo, Parar e Cancelar; fora das capturas.
+fn show_pan_hud(app: &AppHandle, f: &Frozen) {
+    if let Some(old) = app.get_webview_window("pan-hud") {
+        let _ = old.close();
+    }
+    let (w, h) = (360.0, 330.0);
+    let div = if cfg!(target_os = "macos") { 1.0 } else { app.get_webview_window("studio").and_then(|s| s.scale_factor().ok()).unwrap_or(1.0) };
+    let lx = (f.mon_x as f64 + f.mon_w as f64) / div - w - 16.0;
+    let ly = f.mon_y as f64 / div + 16.0;
+    let built = WebviewWindowBuilder::new(app, "pan-hud", WebviewUrl::App("pan.html".into()))
+        .title("Recorte — panorâmica")
+        .inner_size(w, h)
+        .position(lx, ly)
+        .decorations(false)
+        .resizable(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .focused(false)
+        .content_protected(true)
+        .build();
+    if let Err(e) = built {
+        eprintln!("[recorte] HUD da panorâmica: {e}");
+    }
+}
+
+/// Autoteste da panorâmica (Windows): uma janela própria com uma página longa, deslocada pelo próprio
+/// JavaScript da página (nada de rodas nem cliques); o resultado tem de crescer o que a página rolou.
+fn selftest_panorama(app: &AppHandle) -> Value {
+    if !cfg!(windows) {
+        return json!({ "skipped": "ensaiado só no Windows" });
+    }
+    let run = || -> Result<Value, String> {
+        let win = WebviewWindowBuilder::new(app, "pan-test", WebviewUrl::App("scrolltest.html".into()))
+            .title("Recorte — ensaio de panorâmica")
+            .inner_size(560.0, 420.0)
+            .position(90.0, 90.0)
+            .always_on_top(true)
+            .build()
+            .map_err(|e| e.to_string())?;
+        std::thread::sleep(Duration::from_millis(2200));
+        let (pos, size) = (win.inner_position().map_err(|e| e.to_string())?, win.inner_size().map_err(|e| e.to_string())?);
+        let scale = win.scale_factor().unwrap_or(1.0);
+        let center = (pos.x + size.width as i32 / 2, pos.y + size.height as i32 / 2);
+        if !scroll::owned_by_us(center.0, center.1) {
+            let _ = win.close();
+            return Err("a janela de ensaio está tapada por outra janela".into());
+        }
+        let m = xcap::Monitor::from_point(center.0, center.1).map_err(|e| e.to_string())?;
+        let (mx, my) = (m.x().unwrap_or(0), m.y().unwrap_or(0));
+        // Sem a barra de deslocamento à direita (muda a cada fotograma).
+        let region = ((pos.x - mx).max(0) as u32, (pos.y - my).max(0) as u32, size.width - (24.0 * scale) as u32, size.height);
+        let stop = AtomicU8::new(scrollcap::RUNNING);
+        const STEPS: u32 = 5;
+        const BY: u32 = 110; // píxeis CSS por passo
+        let w2 = win.clone();
+        let mut scroller = move |tick: u32| -> bool {
+            if tick >= STEPS {
+                return false;
+            }
+            let _ = w2.eval(format!("window.scrollBy(0, {BY})"));
+            true
+        };
+        let mut frames = 0;
+        let img = pan_loop(&m, region, &stop, Some(&mut scroller), |p| frames = p.frames)?.ok_or("cancelada")?;
+        let _ = win.close();
+        let expected = size.height as f64 + STEPS as f64 * BY as f64 * scale;
+        let ok = (img.height as f64 - expected).abs() <= 4.0 * scale && img.width == region.2;
+        Ok(json!({ "frames": frames, "size": [img.width, img.height], "expectedHeight": expected.round(), "pass": ok }))
+    };
+    run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
+}
+
+/// Autoteste dos menus (Windows): abre um menu de contexto clássico numa janela própria, procura-o e
+/// compõe a captura com transparência à volta.
+fn selftest_menu() -> Value {
+    if !cfg!(windows) {
+        return json!({ "skipped": "ensaiado só no Windows" });
+    }
+    let run = || -> Result<Value, String> {
+        let close = menus::open_test_menu()?;
+        std::thread::sleep(Duration::from_millis(700));
+        let found = menus::find(true);
+        close();
+        let menu = found.iter().find(|r| (60..700).contains(&r.w) && (30..600).contains(&r.h)).copied();
+        let Some(r) = menu else { return Ok(json!({ "found": found.len(), "pass": false })) };
+        // Captura do monitor e composição (o menu já fechou: só se mede a forma do resultado).
+        let m = xcap::Monitor::from_point(r.x + 1, r.y + 1).map_err(|e| e.to_string())?;
+        let shot = m.capture_image().map_err(|e| e.to_string())?;
+        let (mx, my) = (m.x().unwrap_or(0), m.y().unwrap_or(0));
+        let src = pan::Img { width: shot.width(), height: shot.height(), rgba: shot.into_raw() };
+        let out = pan::compose_areas(&src, &[(r.x - mx, r.y - my, r.w, r.h), (r.x - mx + r.w + 40, r.y - my, 20, 20)])?;
+        // Entre o menu e a segunda área (na última linha) tem de ficar transparente.
+        let corner_transparent = out.rgba[((out.width * (out.height - 1) + r.w as u32 + 20) * 4 + 3) as usize] == 0;
+        Ok(json!({ "found": found.len(), "menu": [r.x, r.y, r.w, r.h], "composed": [out.width, out.height], "pass": corner_transparent }))
+    };
+    run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2322,6 +2581,9 @@ fn finish_selftest(app: &AppHandle) {
     report["video"] = selftest_video(app);
     report["hdr"] = selftest_hdr();
     report["steps"] = selftest_steps(app);
+    report["menu"] = selftest_menu();
+    report["panorama"] = selftest_panorama(app);
+    let m4_ok = ["menu", "panorama"].iter().all(|k| report[*k]["skipped"].is_string() || report[*k]["pass"].as_bool().unwrap_or(false));
     let steps_ok = report["steps"]["skipped"].is_string() || report["steps"]["pass"].as_bool().unwrap_or(false);
     let video_ok = report["video"]["skipped"].is_string() || report["video"]["pass"].as_bool().unwrap_or(false);
     let hdr_ok = report["hdr"]["pass"].as_bool().unwrap_or(true);
@@ -2338,7 +2600,8 @@ fn finish_selftest(app: &AppHandle) {
         && video_ok
         && hdr_ok
         && redact_ok
-        && steps_ok;
+        && steps_ok
+        && m4_ok;
     report["pass"] = json!(pass);
     let out = std::env::temp_dir().join("recorte-selftest.json");
     let text = serde_json::to_string_pretty(&report).unwrap_or_default();
@@ -2465,6 +2728,7 @@ pub fn run() {
             library_restore,
             scroll_stop,
             steps_stop,
+            finish_areas,
             steps_count,
             doc_pages,
             export_pages,

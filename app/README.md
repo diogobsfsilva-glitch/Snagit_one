@@ -13,6 +13,7 @@ Captura, anotação e partilha de ecrã para **Windows e macOS** (Rust + Tauri 2
 | Região → só para a área de transferência | `Ctrl+Shift+8` | `⌘⇧8` |
 | Todos os ecrãs · Nova a partir da área de transferência | menu Capturar / bandeja | menu Capturar / barra de menus |
 | Passos (guia): cada clique noutra janela gera um passo | menu Capturar | — (M6-B) |
+| Menu em cascata (3 s) · Várias áreas · Panorâmica manual · Imagem da webcam | menu Capturar | só a webcam (por ensaiar) |
 
 Os atalhos e os presets editam-se em **Estúdio → ⚙ Definições**. Durante a seleção: arrastar = região,
 clique = janela sob o cursor, Ctrl/⌘ = 16:9 e Shift = 4:3 durante o arrasto, setas = 1 px (Shift = 10),
@@ -86,5 +87,7 @@ app/
     ├── presets.rs            presets e definições (JSON)
     ├── export.rs             PNG/JPEG/WebP/BMP/TIFF/GIF/PDF (uma ou várias páginas, pesquisável)
     ├── steps.rs              modo passos: gancho de rato e janela sob o clique
-    └── slides.rs             vídeo a partir de imagens: linha temporal, transições, codificação
+    ├── slides.rs             vídeo a partir de imagens: linha temporal, transições, codificação
+    ├── pan.rs                panorâmica manual (deslocamento nos dois eixos) e várias áreas
+    └── menus.rs              menus abertos no ecrã (menu em cascata)
 ```
