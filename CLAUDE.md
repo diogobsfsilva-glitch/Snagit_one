@@ -51,7 +51,7 @@ OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
   ver `docs/08` §9). O cursor usa o `NSCursor.currentSystemCursor`, obsoleto; se passar a devolver
   `nil`, recorre à seta (alternativa: duas capturas SCK, com e sem `showsCursor`).
 - ~~OCR com o Vision~~ (feito, também os rostos; `src/ocr.rs`).
-- **Rolagem** pela Acessibilidade (AX).
+- ~~Rolagem pela Acessibilidade~~ (feita: `src/scroll.rs`, AX e, em recurso, a roda em píxeis).
 - **Vídeo** com o AVFoundation. Hoje `src/mf.rs` (Media Foundation) é só Windows, e a gravação
   (`recorder.rs`), a edição de vídeo (`videoedit.rs`) e a multipista (`multitrack.rs`) dependem dele.
   Precisa de um equivalente com a mesma API (`Encoder`, `Decoder`).

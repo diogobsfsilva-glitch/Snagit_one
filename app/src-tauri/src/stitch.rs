@@ -96,8 +96,16 @@ fn hashes(s: &Shot, skip: u32) -> Vec<Option<u64>> {
 }
 
 /// Colunas ignoradas à direita: a barra de deslocamento muda de fotograma para fotograma.
+/// No macOS a barra é sobreposta, aparece e desvanece-se ao rolar, e a 2× ocupa ~32 px.
+/// ponytail: largura fixa, não segue a escala do ecrã; passar a escala se aparecerem ecrãs a 3×.
 fn right_skip(width: u32) -> u32 {
-    if width >= 200 { 24 } else { 0 }
+    if width < 200 {
+        0
+    } else if cfg!(target_os = "macos") {
+        48
+    } else {
+        24
+    }
 }
 
 impl Stitcher {
@@ -365,11 +373,12 @@ mod tests {
         assert_eq!(s.push(with_scrollbar(view(&p, w, vh, 120, 0, 0), 30)), Step::Added { dy: 120, height: 420 });
         assert_eq!(s.push(with_scrollbar(view(&p, w, vh, 240, 0, 0), 60)), Step::Added { dy: 120, height: 540 });
         let out = s.finish().unwrap();
-        assert_eq!((out.width, out.height), (w - 24, 540));
+        let k = right_skip(w);
+        assert_eq!((out.width, out.height), (w - k, 540));
         // O conteúdo (sem a faixa direita) corresponde à página.
-        let row = |img: &[u8], wi: u32, y: u32| img[(y * wi * 4) as usize..((y * wi + w - 24) * 4) as usize].to_vec();
+        let row = |img: &[u8], wi: u32, y: u32| img[(y * wi * 4) as usize..((y * wi + w - k) * 4) as usize].to_vec();
         for y in [0, 299, 300, 539] {
-            assert_eq!(row(&out.rgba, w - 24, y), row(&p, w, y));
+            assert_eq!(row(&out.rgba, w - k, y), row(&p, w, y));
         }
     }
 

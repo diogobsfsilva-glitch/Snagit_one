@@ -97,6 +97,21 @@ fn to_srgb_rgba(img: &CGImage) -> Result<image::RgbaImage, String> {
 /// Captura o ecrã `display_id` (o `CGDirectDisplayID`, igual a `xcap::Monitor::id()`) em píxeis físicos.
 /// Devolve a imagem em sRGB e os números das janelas normais no ecrã (camada 0).
 pub fn capture_display(display_id: u32) -> Result<(image::RgbaImage, Vec<u32>), String> {
+    capture(display_id, None)
+}
+
+/// Captura só um retângulo do ecrã (em pontos, relativo ao canto do ecrã), p. ex. na rolagem.
+pub fn capture_rect(display_id: u32, x: f64, y: f64, w: f64, h: f64) -> Result<image::RgbaImage, String> {
+    capture(display_id, Some(CGRect::new(CGPoint::new(x, y), CGSize::new(w, h)))).map(|(img, _)| img)
+}
+
+/// Números das janelas normais no ecrã (camada 0).
+pub fn normal_window_ids() -> Result<Vec<u32>, String> {
+    let content = shareable_content()?;
+    Ok(unsafe { content.windows() }.iter().filter(|w| unsafe { w.windowLayer() } == 0).map(|w| unsafe { w.windowID() }).collect())
+}
+
+fn capture(display_id: u32, source: Option<CGRect>) -> Result<(image::RgbaImage, Vec<u32>), String> {
     let content = shareable_content()?;
     let display = unsafe { content.displays() }
         .iter()
@@ -111,9 +126,12 @@ pub fn capture_display(display_id: u32) -> Result<(image::RgbaImage, Vec<u32>), 
     let filter = unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display, &excluded) };
 
     let scale = unsafe { filter.pointPixelScale() } as f64;
-    let rect = unsafe { filter.contentRect() };
+    let rect = source.unwrap_or(unsafe { filter.contentRect() });
     let config = unsafe { SCStreamConfiguration::new() };
     unsafe {
+        if source.is_some() {
+            config.setSourceRect(rect);
+        }
         config.setWidth((rect.size.width * scale).round() as usize);
         config.setHeight((rect.size.height * scale).round() as usize);
         config.setShowsCursor(false); // o cursor é capturado à parte (CAP-04)

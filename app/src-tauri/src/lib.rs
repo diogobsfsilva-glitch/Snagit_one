@@ -757,10 +757,10 @@ fn scroll_stop(app: AppHandle, cancel: bool) {
     state(&app).scroll_stop.store(if cancel { scrollcap::CANCEL } else { scrollcap::STOP }, Ordering::SeqCst);
 }
 
-/// Autoteste da rolagem (Windows): uma janela própria com uma página longa, sempre por cima; a captura
+/// Autoteste da rolagem: uma janela própria com uma página longa, sempre por cima; a captura
 /// só rola enquanto essa janela for a que está visível no ponto (nunca mexe noutras aplicações).
 fn selftest_scroll(app: &AppHandle) -> Value {
-    if !cfg!(windows) {
+    if !cfg!(any(windows, target_os = "macos")) {
         return json!({ "skipped": "rolagem automática ainda não disponível neste sistema" });
     }
     let run = || -> Result<Value, String> {
@@ -785,9 +785,13 @@ fn selftest_scroll(app: &AppHandle) -> Value {
         #[cfg(not(windows))]
         let ui_scan: Option<uia::Scan> = None;
         let ui = ui_scan.map(|s| json!({ "elements": s.elements.len(), "truncated": s.truncated, "ms": (s.ms * 10.0).round() / 10.0 }));
-        let m = xcap::Monitor::from_point(center.0, center.1).map_err(|e| e.to_string())?;
+        // A região vai nas unidades do xcap: píxeis físicos no Windows, pontos no macOS.
+        let k = if cfg!(target_os = "macos") { scale } else { 1.0 };
+        let u = |v: i32| (v as f64 / k).round() as i32;
+        let m = xcap::Monitor::from_point(u(center.0), u(center.1)).map_err(|e| e.to_string())?;
         let (mx, my) = (m.x().unwrap_or(0), m.y().unwrap_or(0));
-        let region = scrollcap::Region { x: (pos.x - mx).max(0) as u32, y: (pos.y - my).max(0) as u32, w: size.width, h: size.height, center };
+        let (rw, rh) = (u(size.width as i32) as u32, u(size.height as i32) as u32);
+        let region = scrollcap::Region { x: (u(pos.x) - mx).max(0) as u32, y: (u(pos.y) - my).max(0) as u32, w: rw, h: rh, center };
         let stop = AtomicU8::new(scrollcap::RUNNING);
         let t = Instant::now();
         let mut last = None;
@@ -809,7 +813,7 @@ fn selftest_scroll(app: &AppHandle) -> Value {
             }
         }
         // RED-01 de ponta a ponta: OCR real da imagem juntada e deteção dos dados fictícios da página.
-        let redaction = if cfg!(windows) {
+        let redaction = if cfg!(any(windows, target_os = "macos")) {
             match ocr::layout(shot.width, shot.height, &shot.rgba) {
                 Ok(lines) => {
                     let mut cats: Vec<&str> = redact::detect(&lines).iter().map(|d| d.category).collect();

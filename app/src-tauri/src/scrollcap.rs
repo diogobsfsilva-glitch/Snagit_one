@@ -38,6 +38,11 @@ pub struct Region {
 }
 
 fn grab(m: &Monitor, r: &Region) -> Result<Shot, String> {
+    // ponytail: no macOS cada fotograma pede de novo a lista de janelas ao ScreenCaptureKit (~20 ms);
+    // guardar o filtro entre fotogramas se a rolagem ficar lenta.
+    #[cfg(target_os = "macos")]
+    let img = crate::sck::capture_rect(m.id().map_err(|e| e.to_string())?, r.x as f64, r.y as f64, r.w as f64, r.h as f64)?;
+    #[cfg(not(target_os = "macos"))]
     let img = m.capture_region(r.x, r.y, r.w, r.h).map_err(|e| format!("capture_region: {e}"))?;
     Ok(Shot { width: img.width(), height: img.height(), rgba: img.into_raw() })
 }
@@ -70,6 +75,7 @@ pub fn run(
     let mut scroller = Scroller::new(region.center.0, region.center.1)?;
     let method = match scroller.method() {
         Method::Uia => "uia",
+        Method::Ax => "ax",
         Method::Wheel => "roda",
     };
     let mut st = Stitcher::new(grab_stable(monitor, region)?, tmp)?;
