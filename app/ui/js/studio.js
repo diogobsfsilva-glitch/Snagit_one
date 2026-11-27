@@ -9,12 +9,12 @@ import { createTemplates } from './templates.js';
 import { createSlides } from './slides.js';
 import { createWebcam } from './webcam.js';
 import { createVideoView } from './video.js';
-import { t, applyI18n } from './i18n.js';
+import { t, lang, applyI18n } from './i18n.js';
 import { themeName } from './model.js';
 
 applyI18n();
 const $ = (s) => document.querySelector(s);
-const FORMATS = [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP'], ['pdf', 'PDF'], ['pdfs', t('studio.export.searchablePdf')], ['html', t('studio.export.htmlDoc')], ['svg', 'SVG'], ['tiff', 'TIFF'], ['bmp', 'BMP'], ['gif', 'GIF']];
+const FORMATS = [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP'], ['pdf', 'PDF'], ['pdfs', t('studio.export.searchablePdf')], ['html', t('studio.export.htmlDoc')], ['heif', 'HEIF'], ['svg', 'SVG'], ['tiff', 'TIFF'], ['bmp', 'BMP'], ['gif', 'GIF']];
 
 let view = 'library', currentPath = null, settings = null;
 
@@ -102,7 +102,7 @@ async function loadPresets() {
   // O modo passos (STP-01) aparece sempre, mesmo numa lista de predefinições gravada antes dele.
   const steps = presets.some((p) => p.mode === 'steps') ? '' : `<button data-preset="passos"><span>${t('studio.menu.steps')}</span><kbd></kbd></button>`;
   $('#capture-menu').innerHTML = presets.map((p) => `<button data-preset="${p.id}"><span>${p.name}</span><kbd>${hotkeyLabel(p.hotkey)}</kbd></button>`).join('') + steps
-    + `<hr><button data-webcam>${t('studio.menu.webcam')}</button><button data-clipboard>${t('studio.menu.fromClipboard')}</button><button data-open-settings>${t('studio.menu.managePresets')}</button>`;
+    + `<hr><button data-webcam>${t('studio.menu.webcam')}</button><button data-clipboard>${t('studio.menu.fromClipboard')}</button><button data-import-doc>${t('studio.menu.importDoc')}</button><button data-open-settings>${t('studio.menu.managePresets')}</button>`;
 }
 $('#capture-btn').addEventListener('click', () => invoke('start_capture', { presetId: 'regiao' }));
 $('#capture-more').addEventListener('click', (e) => { e.stopPropagation(); $('#capture-menu').classList.toggle('open'); });
@@ -112,6 +112,7 @@ $('#capture-menu').addEventListener('click', (e) => {
   if (b.dataset.preset) invoke('start_capture', { presetId: b.dataset.preset });
   if (b.dataset.openSettings !== undefined) settingsDialog.open();
   if (b.dataset.webcam !== undefined) webcam.open();
+  if (b.dataset.importDoc !== undefined) importDoc();
   if (b.dataset.clipboard !== undefined) invoke('import_clipboard').catch((err) => toast(String(err), 'err'));
 });
 document.addEventListener('click', () => { ['#capture-menu', '#export-menu', '#share-menu'].forEach((m) => $(m).classList.remove('open')); });
@@ -177,8 +178,10 @@ $('#share-btn').addEventListener('click', (e) => {
     <button data-share="openwith">${t('studio.share.openWith')}</button>
     ${progs.map((p, i) => `<button data-share="prog" data-i="${i}">${t('studio.share.openIn', { name: escHtml(p.name) })}</button>`).join('')}
     <button data-share="email">${t('studio.share.email')}</button>
+    ${(settings?.destinations || []).map((d) => `<button data-share="upload" data-dest="${escHtml(d.id)}">${t('studio.share.upload', { name: escHtml(d.name) })}</button>`).join('')}
     <hr><button data-share="reveal">${t('common.reveal')}</button>
-    <button data-share="ocr">${t('studio.share.copyText')}</button>`;
+    <button data-share="ocr">${t('studio.share.copyText')}</button>
+    <hr><button data-share="history">${t('studio.share.history')}</button>`;
   $('#share-menu').classList.toggle('open');
 });
 $('#share-menu').addEventListener('click', async (e) => {
@@ -193,12 +196,48 @@ $('#share-menu').addEventListener('click', async (e) => {
       return toast(t(r === 'cancelled' ? 'studio.share.email.cancelled' : 'studio.share.email.opened'));
     }
     if (kind === 'ocr') return showText();
+    if (kind === 'history') return showHistory();
+    if (kind === 'upload') {
+      toast(t('studio.upload.busy'));
+      const blob = await editor.renderBlob();
+      const r = await invokeRaw('share_upload', new Uint8Array(await blob.arrayBuffer()), { 'x-dest': encodeURIComponent(b.dataset.dest), 'x-name': encodeURIComponent(editor.name || 'recorte'), 'x-format': 'png' });
+      if (/^https?:/.test(r)) { await navigator.clipboard?.writeText(r).catch(() => {}); return toast(t('studio.upload.doneLink', { link: r })); }
+      return toast(t('studio.upload.done', { target: r }));
+    }
     if (kind === 'print') return printImage();
     const blob = await editor.renderBlob();
     const program = kind === 'prog' ? settings.programs[+b.dataset.i].path : '';
     await invokeRaw('share_open_with', new Uint8Array(await blob.arrayBuffer()), { 'x-name': encodeURIComponent(editor.name || 'recorte'), 'x-program': encodeURIComponent(program) });
   } catch (x) { toast(t('studio.share.error', { error: x }), 'err'); }
 });
+// ---------- histórico de partilhas (OUT-08) ----------
+async function showHistory() {
+  const d = $('#history');
+  const kinds = { email: t('studio.history.kind.email'), open: t('studio.history.kind.open'), ftp: 'FTP', sftp: 'SFTP' };
+  const draw = async () => {
+    const list = await invoke('share_history', { limit: 500 });
+    d.innerHTML = `<form method="dialog" class="combine"><header><h2>${t('studio.history.title')}</h2></header>
+      <div class="history-wrap">${list.length ? `<table class="history"><thead><tr><th>${t('studio.history.when')}</th><th>${t('studio.history.what')}</th><th>${t('studio.history.how')}</th><th>${t('studio.history.where')}</th></tr></thead><tbody>
+        ${list.map((e) => `<tr><td>${escHtml(new Date(e.when).toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' }))}</td><td>${escHtml(e.what)}</td><td>${escHtml(kinds[e.kind] || e.kind.toUpperCase())}</td>
+          <td class="target">${e.link ? `<a href="#" data-copy="${escHtml(e.link)}">${escHtml(e.link)}</a>` : escHtml(e.target)}</td></tr>`).join('')}</tbody></table>` : `<p class="hint">${t('studio.history.empty')}</p>`}</div>
+      <footer><button type="button" data-hclear ${list.length ? '' : 'disabled'}>${t('studio.history.clear')}</button><span class="grow"></span><button value="close">${t('common.close')}</button></footer></form>`;
+  };
+  await draw();
+  d.onclick = async (e) => {
+    const a = e.target.closest('[data-copy]');
+    if (a) { e.preventDefault(); await navigator.clipboard?.writeText(a.dataset.copy).catch(() => {}); return toast(t('studio.history.copied')); }
+    if (e.target.closest('[data-hclear]') && await ask(t('studio.history.clearTitle'), t('studio.history.clearDetail'))) { await invoke('share_history_clear'); draw(); }
+  };
+  if (!d.open) d.showModal();
+}
+// ---------- importar documento .snagx (OUT-10) ----------
+async function importDoc() {
+  try {
+    const r = await invoke('import_snagx');
+    if (!r) return;
+    toast(r.skipped ? t('studio.import.doneSkipped', { pages: r.pages, n: r.skipped }) : t('studio.import.done', { pages: r.pages }));
+  } catch (x) { toast(t('studio.import.error', { error: x }), 'err'); }
+}
 async function printImage() {
   if (!editor.page) return;
   try {

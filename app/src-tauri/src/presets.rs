@@ -91,6 +91,9 @@ pub struct Settings {
     /// Idioma da interface (NF-06): "auto" (o do sistema), "pt-PT" ou "en-US".
     #[serde(default = "auto_lang")]
     pub lang: String,
+    /// Destinos de envio (OUT-06); as palavras-passe ficam no cofre do sistema.
+    #[serde(default)]
+    pub destinations: Vec<crate::upload::Destination>,
 }
 
 fn auto_lang() -> String {
@@ -118,6 +121,7 @@ impl Default for Settings {
             video_clicks: true,
             video_denoise: false,
             lang: auto_lang(),
+            destinations: Vec::new(),
         }
     }
 }

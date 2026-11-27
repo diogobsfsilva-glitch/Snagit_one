@@ -16,6 +16,8 @@ pub enum Format {
     Pdf,
     /// SVG (OUT-01): o documento vetorial é gerado pelo Estúdio; aqui só se valida e grava.
     Svg,
+    /// HEIF/HEIC (OUT-12): pelo codificador do sistema (Windows: extensões HEIF e HEVC; macOS: M6-B).
+    Heif,
 }
 
 impl Format {
@@ -29,6 +31,7 @@ impl Format {
             Format::Gif => "gif",
             Format::Pdf => "pdf",
             Format::Svg => "svg",
+            Format::Heif => "heic",
         }
     }
     /// Nome do formato no idioma da interface (filtro do diálogo de gravação).
@@ -39,6 +42,7 @@ impl Format {
         match self {
             Format::Pdf => "PDF document".into(),
             Format::Svg => "SVG image".into(),
+            Format::Heif => "HEIF image".into(),
             f => format!("{} image", f.extension().to_uppercase()),
         }
     }
@@ -47,6 +51,7 @@ impl Format {
             Format::Png => "Imagem PNG",
             Format::Jpg => "Imagem JPEG",
             Format::Webp => "Imagem WebP",
+            Format::Heif => "Imagem HEIF",
             Format::Bmp => "Imagem BMP",
             Format::Tiff => "Imagem TIFF",
             Format::Gif => "Imagem GIF",
@@ -67,9 +72,12 @@ pub fn convert(png: &[u8], format: Format, quality: u8) -> Result<Vec<u8>, Strin
         return if head.contains("<svg") { Ok(png.to_vec()) } else { Err("conteúdo SVG inválido".into()) };
     }
     let img = image::load_from_memory_with_format(png, ImageFormat::Png).map_err(|e| e.to_string())?.to_rgba8();
+    if format == Format::Heif {
+        return heif(&img, quality);
+    }
     let mut out = std::io::Cursor::new(Vec::new());
     match format {
-        Format::Png | Format::Svg => unreachable!(),
+        Format::Png | Format::Svg | Format::Heif => unreachable!(),
         Format::Jpg => {
             let rgb = flatten(&img);
             image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100))
@@ -122,6 +130,65 @@ pub fn pdf_searchable(png: &[u8], quality: u8, words: &[(String, [f64; 4])]) -> 
     let img = image::load_from_memory_with_format(png, ImageFormat::Png).map_err(|e| e.to_string())?.to_rgba8();
     let layer = text_layer(img.height(), words);
     pdf_pages(&[(img, layer)], quality)
+}
+
+/// Mensagem quando o sistema não tem codificador de HEIF.
+pub const HEIF_MISSING: &str = "Este Windows não tem codificador de HEIF: instale as extensões «HEIF Image Extensions» e «HEVC Video Extensions» da Microsoft Store.";
+
+/// HEIF/HEIC pelo Windows Imaging Component (OUT-12). Só existe se as extensões HEIF e HEVC estiverem
+/// instaladas; sem elas devolve `HEIF_MISSING`.
+#[cfg(windows)]
+pub fn heif(img: &RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
+    use windows::core::Interface;
+    use windows::Win32::Graphics::Imaging::*;
+    use windows::Win32::System::Com::StructuredStorage::{CreateStreamOnHGlobal, GetHGlobalFromStream, PROPBAG2};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, STATSTG, STATFLAG_NONAME};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    use windows::Win32::System::Variant::VARIANT;
+    let err = |e: windows::core::Error| format!("HEIF: {}", e.message());
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).map_err(err)?;
+        let encoder = factory.CreateEncoder(&GUID_ContainerFormatHeif, std::ptr::null()).map_err(|_| HEIF_MISSING.to_string())?;
+        let stream = CreateStreamOnHGlobal(Default::default(), true).map_err(err)?;
+        encoder.Initialize(&stream, WICBitmapEncoderNoCache).map_err(err)?;
+        let mut frame = None;
+        let mut props = None;
+        encoder.CreateNewFrame(&mut frame, &mut props).map_err(err)?;
+        let frame = frame.ok_or("HEIF: sem fotograma")?;
+        // Qualidade 0–1 (propriedade padrão dos codificadores com perdas).
+        if let Some(bag) = props.as_ref() {
+            let name: Vec<u16> = "ImageQuality\0".encode_utf16().collect();
+            let opt = PROPBAG2 { pstrName: windows::core::PWSTR(name.as_ptr() as *mut _), ..Default::default() };
+            let v = VARIANT::from(quality.clamp(1, 100) as f32 / 100.0);
+            let _ = bag.Write(1, &opt, &v);
+        }
+        frame.Initialize(props.as_ref()).map_err(err)?;
+        frame.SetSize(img.width(), img.height()).map_err(err)?;
+        let mut bgra = img.as_raw().clone();
+        for p in bgra.chunks_exact_mut(4) {
+            p.swap(0, 2);
+        }
+        let bmp = factory.CreateBitmapFromMemory(img.width(), img.height(), &GUID_WICPixelFormat32bppBGRA, img.width() * 4, &bgra).map_err(err)?;
+        frame.WriteSource(&bmp.cast::<IWICBitmapSource>().map_err(err)?, std::ptr::null()).map_err(err)?;
+        frame.Commit().map_err(err)?;
+        encoder.Commit().map_err(err)?;
+        let mut st = STATSTG::default();
+        stream.Stat(&mut st, STATFLAG_NONAME).map_err(err)?;
+        let hg = GetHGlobalFromStream(&stream).map_err(err)?;
+        let p = GlobalLock(hg) as *const u8;
+        if p.is_null() {
+            return Err("HEIF: memória".into());
+        }
+        let out = std::slice::from_raw_parts(p, st.cbSize as usize).to_vec();
+        let _ = GlobalUnlock(hg);
+        Ok(out)
+    }
+}
+
+#[cfg(not(windows))]
+pub fn heif(_img: &RgbaImage, _quality: u8) -> Result<Vec<u8>, String> {
+    Err("A exportação em HEIF ainda não está disponível neste sistema.".into())
 }
 
 fn pdf_with_jpeg(img: &RgbaImage, quality: u8) -> Result<Vec<u8>, String> {
@@ -200,6 +267,25 @@ pub fn pdf_pages(pages: &[(RgbaImage, Vec<u8>)], quality: u8) -> Result<Vec<u8>,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// HEIF: com o codec do sistema, sai um contentor ISO-BMFF («ftyp» + marca heic/mif1); sem ele,
+    /// a mensagem que explica o que instalar.
+    #[test]
+    fn heif_ou_mensagem_clara() {
+        let img = RgbaImage::from_fn(64, 48, |x, y| image::Rgba([(x * 4) as u8, (y * 5) as u8, 128, 255]));
+        match heif(&img, 80) {
+            Ok(b) => {
+                assert!(b.len() > 32 && &b[4..8] == b"ftyp", "não é ISO-BMFF");
+                let brand = String::from_utf8_lossy(&b[8..12]).to_string();
+                assert!(["heic", "mif1", "heix", "msf1"].contains(&brand.as_str()), "marca {brand}");
+                eprintln!("HEIF: codec presente, {} bytes", b.len());
+            }
+            Err(e) => {
+                assert!(e == HEIF_MISSING || e.starts_with("A exportação em HEIF"), "{e}");
+                eprintln!("HEIF: codec ausente neste sistema");
+            }
+        }
+    }
 
     #[test]
     fn pdf_pesquisavel() {

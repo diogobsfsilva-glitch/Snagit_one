@@ -23,16 +23,39 @@ mod imp {
         format!("Media Foundation: {}", err.message())
     }
 
-    /// Prepara a COM nesta thread e liga a Media Foundation **uma vez por processo**, sem a desligar.
-    /// Ligar e desligar por objeto (MFStartup/MFShutdown contados) tinha uma corrida: quando a contagem
-    /// chegava a zero numa thread, o encerramento global apanhava a meio o objeto que outra thread
-    /// estava a criar («Shutdown() has been called»). O sistema liberta tudo quando o processo termina.
-    fn startup() -> Result<(), String> {
-        static MF: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
+    /// Contagem dos objetos que usam a Media Foundation. Ligar (1.º objeto) e desligar (último) passam
+    /// pelo mesmo cadeado: um arranque nunca apanha um encerramento a meio (a corrida que dava
+    /// «Shutdown() has been called» com vídeos em paralelo), e a plataforma fica desligada quando não há
+    /// objetos (sem isso, a saída do processo podia ficar presa nas rotinas de encerramento dela).
+    static MF_REFS: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+
+    /// Mantém a Media Foundation ligada enquanto existir. Tem de ser o ÚLTIMO campo das estruturas,
+    /// para ser largado depois dos objetos COM que dependem dela.
+    pub(super) struct MfGuard;
+
+    impl Drop for MfGuard {
+        fn drop(&mut self) {
+            let mut n = MF_REFS.lock().unwrap_or_else(|p| p.into_inner());
+            *n -= 1;
+            if *n == 0 {
+                unsafe {
+                    let _ = MFShutdown();
+                }
+            }
+        }
+    }
+
+    /// Prepara a COM nesta thread e liga a Media Foundation (contada; ver `MfGuard`).
+    fn startup() -> Result<MfGuard, String> {
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
-        MF.get_or_init(|| unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL).map_err(e) }).clone()
+        let mut n = MF_REFS.lock().unwrap_or_else(|p| p.into_inner());
+        if *n == 0 {
+            unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL) }.map_err(e)?;
+        }
+        *n += 1;
+        Ok(MfGuard)
     }
 
     fn pack(a: u32, b: u32) -> u64 {
@@ -89,6 +112,7 @@ mod imp {
         pub width: u32,
         pub height: u32,
         bgra: Vec<u8>,
+        _mf: MfGuard,
     }
 
     impl Encoder {
@@ -97,7 +121,7 @@ mod imp {
             if width < 2 || height < 2 || width % 2 != 0 || height % 2 != 0 {
                 return Err("dimensões de vídeo inválidas (têm de ser pares)".into());
             }
-            startup()?;
+            let mf = startup()?;
             unsafe {
                 let mut attrs = None;
                 MFCreateAttributes(&mut attrs, 2).map_err(e)?;
@@ -124,7 +148,7 @@ mod imp {
                     None // sem fontes de áudio não há pista (VID-01)
                 };
                 w.BeginWriting().map_err(e)?;
-                Ok(Encoder { w, video, audio, width, height, bgra: Vec::new() })
+                Ok(Encoder { w, video, audio, width, height, bgra: Vec::new(), _mf: mf })
             }
         }
 
@@ -174,6 +198,7 @@ mod imp {
         stride: i32,
         pub duration: i64,
         pub has_audio: bool,
+        _mf: MfGuard,
     }
 
     const VIDEO: u32 = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
@@ -181,7 +206,7 @@ mod imp {
 
     impl Decoder {
         pub fn open(path: &Path, want_audio: bool) -> Result<Self, String> {
-            startup()?;
+            let mf = startup()?;
             unsafe {
                 let mut attrs = None;
                 MFCreateAttributes(&mut attrs, 1).map_err(e)?;
@@ -228,7 +253,7 @@ mod imp {
                 }
                 let pv = r.GetPresentationAttribute(MF_SOURCE_READER_MEDIASOURCE.0 as u32, &MF_PD_DURATION).map_err(e)?;
                 let duration = pv.Anonymous.Anonymous.Anonymous.uhVal as i64;
-                Ok(Decoder { r, width, height, out_w, out_h, stride, duration, has_audio })
+                Ok(Decoder { r, width, height, out_w, out_h, stride, duration, has_audio, _mf: mf })
             }
         }
 

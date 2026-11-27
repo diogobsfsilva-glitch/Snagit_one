@@ -14,7 +14,7 @@ instalada no PC (versão 27.0.1.13273, Windows x64), e o código da app nova —
 | [docs/06-mvp.md](docs/06-mvp.md) | **MVP** em [`app/`](app/): cobertura dos requisitos, medições, verificação e próximos passos |
 | [docs/07-assinatura.md](docs/07-assinatura.md) | Assinatura (Windows) e notarização (macOS) no CI: segredos necessários |
 | [docs/08-v1.md](docs/08-v1.md) | **v1** por marcos: M1 (editor completo e partilha local), M2 (OCR), M3 (combinar capturas), M4 (captura com rolagem) e M5 (vídeo) e M6-A (inglês, tutorial, controlos e URL na seleção, HDR, e-mail, SVG) feitos; M6-B (paridade macOS) por fazer |
-| [docs/09-v2.md](docs/09-v2.md) | **v2** por marcos: M1 (edição avançada e lote), M2 (privacidade e texto), M3 (passos, várias páginas, modelos e vídeo de imagens), M4 (menus, várias áreas, webcam e panorâmica manual), M5 (vídeo avançado, sem IA; fundo da webcam adiado) e M6 (simplificar, remover fundo e ícones) feitos; M7 por fazer |
+| [docs/09-v2.md](docs/09-v2.md) | **v2** por marcos: M1 (edição avançada e lote), M2 (privacidade e texto), M3 (passos, várias páginas, modelos e vídeo de imagens), M4 (menus, várias áreas, webcam e panorâmica manual), M5 (vídeo avançado, sem IA; fundo da webcam adiado), M6 (simplificar, remover fundo e ícones) e M7 (FTP/SFTP, histórico, impressora virtual, importar .snagx, HEIF e miniaturas no Explorador; nuvem e pesquisa adiadas) feitos |
 | [docs/evidence-index.json](docs/evidence-index.json) | Índice das evidências REA (ID, operação, artefacto, SHA-256) |
 
 ## Metodologia
