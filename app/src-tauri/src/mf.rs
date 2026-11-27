@@ -23,12 +23,16 @@ mod imp {
         format!("Media Foundation: {}", err.message())
     }
 
-    /// Inicia a Media Foundation nesta thread (contada por referência; ver `Drop`).
+    /// Prepara a COM nesta thread e liga a Media Foundation **uma vez por processo**, sem a desligar.
+    /// Ligar e desligar por objeto (MFStartup/MFShutdown contados) tinha uma corrida: quando a contagem
+    /// chegava a zero numa thread, o encerramento global apanhava a meio o objeto que outra thread
+    /// estava a criar («Shutdown() has been called»). O sistema liberta tudo quando o processo termina.
     fn startup() -> Result<(), String> {
+        static MF: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
         unsafe {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-            MFStartup(MF_VERSION, MFSTARTUP_FULL).map_err(e)
         }
+        MF.get_or_init(|| unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL).map_err(e) }).clone()
     }
 
     fn pack(a: u32, b: u32) -> u64 {
@@ -159,13 +163,6 @@ mod imp {
         }
     }
 
-    impl Drop for Encoder {
-        fn drop(&mut self) {
-            unsafe {
-                let _ = MFShutdown();
-            }
-        }
-    }
 
     pub struct Decoder {
         r: IMFSourceReader,
@@ -331,13 +328,6 @@ mod imp {
         }
     }
 
-    impl Drop for Decoder {
-        fn drop(&mut self) {
-            unsafe {
-                let _ = MFShutdown();
-            }
-        }
-    }
 
     #[allow(dead_code)]
     fn _vt_check() -> u16 {
