@@ -145,6 +145,57 @@ pub fn register(_dll: &Path) -> Result<(), String> {
 #[cfg(not(windows))]
 pub fn unregister() {}
 
+/// HBITMAP → RGBA (para os autotestes).
+#[cfg(windows)]
+fn bitmap_rgba(hbmp: windows::Win32::Graphics::Gdi::HBITMAP) -> Result<(u32, u32, Vec<u8>), String> {
+    use windows::Win32::Graphics::Gdi::*;
+    unsafe {
+        let mut bm = BITMAP::default();
+        GetObjectW(hbmp.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut bm as *mut _ as *mut _));
+        let (w, h) = (bm.bmWidth.max(1) as u32, bm.bmHeight.max(1) as u32);
+        let mut bmi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w as i32, biHeight: -(h as i32), biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() },
+            ..Default::default()
+        };
+        let mut px = vec![0u8; (w * h * 4) as usize];
+        let dc = CreateCompatibleDC(None);
+        let lines = GetDIBits(dc, hbmp, 0, h, Some(px.as_mut_ptr() as *mut _), &mut bmi, DIB_RGB_COLORS);
+        let _ = DeleteDC(dc);
+        let _ = DeleteObject(hbmp.into());
+        if lines == 0 {
+            return Err("GetDIBits".into());
+        }
+        for p in px.chunks_exact_mut(4) {
+            p.swap(0, 2);
+        }
+        Ok((w, h, px))
+    }
+}
+
+/// Miniatura pedida **diretamente** ao handler registado (COM pelo CLSID, como o Explorador o cria), sem
+/// passar pela cache de miniaturas da shell — que pode não existir numa sessão sem Explorador (ex.: CI).
+#[cfg(windows)]
+pub fn direct_thumbnail(file: &Path, size: u32) -> Result<(u32, u32, Vec<u8>), String> {
+    use windows::core::{GUID, HSTRING};
+    use windows::Win32::Graphics::Gdi::HBITMAP;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READ};
+    use windows::Win32::UI::Shell::PropertiesSystem::IInitializeWithStream;
+    use windows::Win32::UI::Shell::{IThumbnailProvider, SHCreateStreamOnFileEx, WTS_ALPHATYPE};
+    let e = |x: windows::core::Error| x.message();
+    let clsid = GUID::from_u128(0x73D31E7A_29F0_4B78_8F26_65E2B8D9213C);
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let init: IInitializeWithStream = CoCreateInstance(&clsid, None, CLSCTX_INPROC_SERVER).map_err(e)?;
+        let stream = SHCreateStreamOnFileEx(&HSTRING::from(file.as_os_str()), STGM_READ.0, 0, false, None).map_err(e)?;
+        init.Initialize(&stream, STGM_READ.0).map_err(e)?;
+        let prov: IThumbnailProvider = windows::core::Interface::cast(&init).map_err(e)?;
+        let mut hbmp = HBITMAP::default();
+        let mut alpha = WTS_ALPHATYPE::default();
+        prov.GetThumbnail(size, &mut hbmp, &mut alpha).map_err(e)?;
+        bitmap_rgba(hbmp)
+    }
+}
+
 /// Miniatura que o próprio Windows (Explorador) produz para `file`, como RGBA — usada no autoteste.
 #[cfg(windows)]
 pub fn shell_thumbnail(file: &Path, size: i32) -> Result<(u32, u32, Vec<u8>), String> {

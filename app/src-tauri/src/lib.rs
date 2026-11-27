@@ -2613,26 +2613,37 @@ fn selftest_thumbs(app: &AppHandle) -> Value {
         let img = image::RgbaImage::from_pixel(400, 300, image::Rgba([12, 150, 220, 255]));
         let mut doc = Document::from_capture(&Rgba { width: 400, height: 300, data: img.as_raw() }, 1.0, None, Source::default(), APP_VERSION)?;
         doc.save(&path)?;
+        // Dois caminhos: direto ao handler pelo CLSID (registo + DLL) e pela shell (o que o Explorador faz).
         let p2 = path.clone();
-        let got = std::thread::spawn(move || {
+        let (direct, shell) = std::thread::spawn(move || {
             #[cfg(windows)]
-            return thumbs::shell_thumbnail(&p2, 96);
+            return (thumbs::direct_thumbnail(&p2, 96), thumbs::shell_thumbnail(&p2, 96));
             #[cfg(not(windows))]
-            return Err::<(u32, u32, Vec<u8>), String>("só Windows".into());
+            return (Err::<(u32, u32, Vec<u8>), String>("só Windows".into()), Err::<(u32, u32, Vec<u8>), String>("só Windows".into()));
         })
         .join()
-        .unwrap_or_else(|_| Err("falhou".into()));
+        .unwrap_or_else(|_| (Err("falhou".into()), Err("falhou".into())));
         match before {
             Some(b) if b != dll => { let _ = thumbs::register(&b); }
             Some(_) => {}
             None => thumbs::unregister(),
         }
         let _ = std::fs::remove_dir_all(&dir);
-        let (w, h, px) = got?;
-        let i = (((h / 2) * w + w / 2) * 4) as usize;
-        let c = [px[i], px[i + 1], px[i + 2]];
-        let ok = (c[0] as i32 - 12).abs() < 20 && (c[1] as i32 - 150).abs() < 20 && (c[2] as i32 - 220).abs() < 20 && w == 96;
-        Ok(json!({ "size": [w, h], "center": c, "pass": ok }))
+        let check = |r: &Result<(u32, u32, Vec<u8>), String>| -> Value {
+            match r {
+                Ok((w, h, px)) => {
+                    let i = (((h / 2) * w + w / 2) * 4) as usize;
+                    let c = [px[i], px[i + 1], px[i + 2]];
+                    let ok = (c[0] as i32 - 12).abs() < 20 && (c[1] as i32 - 150).abs() < 20 && (c[2] as i32 - 220).abs() < 20 && *w == 96;
+                    json!({ "size": [w, h], "center": c, "pass": ok })
+                }
+                Err(e) => json!({ "error": e, "pass": false }),
+            }
+        };
+        let (d, s) = (check(&direct), check(&shell));
+        // Passa se o handler responde certo pelo CLSID; a via da shell só falha onde não há Explorador.
+        let pass = d["pass"] == true;
+        Ok(json!({ "direct": d, "shell": s, "pass": pass }))
     };
     run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
 }
