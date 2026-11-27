@@ -130,6 +130,62 @@ impl Default for Settings {
     }
 }
 
+/// Nomes em inglês das predefinições de origem (por id). Os nomes gravados ficam sempre em pt-PT; só
+/// se mostram traduzidos quando o utilizador não os mudou.
+const DEFAULT_NAMES_EN: &[(&str, &str)] = &[
+    ("regiao", "Region"),
+    ("janela", "Window"),
+    ("ecra", "Full screen"),
+    ("rapida", "Region → clipboard"),
+    ("rolagem", "Scrolling (long page)"),
+    ("video", "Video (region)"),
+    ("passos", "Steps (guide)"),
+    ("menu", "Cascading menu (3 s)"),
+    ("areas", "Multiple areas"),
+    ("panoramica", "Manual panorama"),
+    ("todos", "All screens"),
+];
+
+/// Nomes para mostrar na língua da interface: uma predefinição de origem com o nome intacto aparece
+/// traduzida; os nomes escolhidos pelo utilizador ficam como estão.
+pub fn localized(list: &[Preset], lang: &str) -> Vec<Preset> {
+    let mut out = list.to_vec();
+    if lang != "en-US" {
+        return out;
+    }
+    let defaults = default_presets();
+    for p in &mut out {
+        let pt = defaults.iter().find(|d| d.id == p.id).map(|d| d.name.as_str());
+        let en = DEFAULT_NAMES_EN.iter().find(|(id, _)| *id == p.id).map(|(_, n)| *n);
+        if let (Some(pt), Some(en)) = (pt, en) {
+            if p.name == pt {
+                p.name = en.into();
+            }
+        }
+    }
+    out
+}
+
+/// O inverso de `localized`, antes de gravar: um nome de origem traduzido volta ao nome canónico
+/// (assim mudar de língua continua a traduzi-lo).
+pub fn delocalized(list: &[Preset], lang: &str) -> Vec<Preset> {
+    let mut out = list.to_vec();
+    if lang != "en-US" {
+        return out;
+    }
+    let defaults = default_presets();
+    for p in &mut out {
+        let pt = defaults.iter().find(|d| d.id == p.id).map(|d| d.name.clone());
+        let en = DEFAULT_NAMES_EN.iter().find(|(id, _)| *id == p.id).map(|(_, n)| *n);
+        if let (Some(pt), Some(en)) = (pt, en) {
+            if p.name == en {
+                p.name = pt;
+            }
+        }
+    }
+    out
+}
+
 /// Modos acrescentados na v2: entram nas listas de predefinições gravadas antes deles.
 const NEWER_MODES: [Mode; 4] = [Mode::Steps, Mode::Menu, Mode::Multi, Mode::Panorama];
 
@@ -243,6 +299,19 @@ pub fn validate(presets: &[Preset]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nomes_de_origem_traduzidos_so_se_intactos() {
+        let mut list = default_presets();
+        list[1].name = "A minha janela".into();
+        let en = localized(&list, "en-US");
+        assert_eq!(en[0].name, "Region");
+        assert_eq!(en[1].name, "A minha janela", "nome do utilizador fica");
+        assert_eq!(localized(&list, "pt-PT")[0].name, "Região");
+        // Gravar em inglês guarda o nome canónico.
+        assert_eq!(delocalized(&en, "en-US"), list);
+        assert_eq!(DEFAULT_NAMES_EN.len(), default_presets().len(), "todas as predefinições têm nome em inglês");
+    }
 
     #[test]
     fn defaults_are_valid_and_roundtrip() {

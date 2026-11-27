@@ -156,7 +156,8 @@ export function createTemplates(dialog, { toast, getSteps = () => null }) {
     previewQueued = true;
     requestAnimationFrame(() => {
       previewQueued = false;
-      const c = dialog.querySelector('.tpl-preview'); if (!c) return;
+      // A janela pode ter fechado entretanto (o documento já foi descartado).
+      const c = dialog.querySelector('.tpl-preview'); if (!c || !doc || !dialog.open) return;
       const stage = c.parentElement;
       const L = layoutBlocks(doc, { measure, imageSize: () => [16, 9] });
       drawTemplate(c, doc, sources, Math.min(1, (stage.clientWidth - 24) / L.width || 0.5));
@@ -164,6 +165,7 @@ export function createTemplates(dialog, { toast, getSteps = () => null }) {
   }
   const slotOf = (key) => { const [i, k] = String(key).split(':').map(Number); const b = doc.blocks[i]; return k >= 0 ? b.slots[k] : b.slot; };
   function setSlot(key, slot) {
+    if (!doc) return; // imagem chegou depois de a janela fechar
     const [i, k] = String(key).split(':').map(Number); const b = doc.blocks[i];
     if (k >= 0) b.slots[k] = slot; else b.slot = slot;
     paintZones(); preview();
