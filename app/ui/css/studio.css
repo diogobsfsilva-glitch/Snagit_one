@@ -202,3 +202,19 @@ body[data-view="video"] .doc-only:not(#doc-name):not(.tray) { display: none !imp
 .card .thumb { position: relative; }
 .card .badge { position: absolute; right: 6px; bottom: 6px; background: #000b; color: #fff; font-size: 11px; padding: 2px 6px; border-radius: 6px; }
 .tray-item.video { outline: 2px solid #e5484d55; }
+
+/* v2 M1: substituição de cor, cursores */
+.swatch-mini { display: inline-block; width: 18px; height: 18px; border-radius: 4px; background: var(--c); border: 1px solid #0b100f;
+  background-image: linear-gradient(var(--c), var(--c)), repeating-conic-gradient(#ccc 0 25%, #fff 0 50%); background-size: auto, 8px 8px; }
+.rep-rule { align-items: center; gap: 6px; }
+.stamps.cursors .stamp img { image-rendering: auto; }
+
+/* v2 M1: lote */
+.batch-dialog { width: min(520px, 94vw); }
+.batch header, .batch footer { display: flex; align-items: center; gap: 8px; padding: 12px 16px; }
+.batch header h2 { margin: 0; font-size: 16px; flex: 1; }
+.batch footer { border-top: 1px solid var(--line); }
+.batch-body { max-height: 66vh; overflow: auto; padding: 4px 16px 12px; }
+.seg.wrap { flex-wrap: wrap; }
+.batch-progress { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.batch-progress progress { flex: 1; }

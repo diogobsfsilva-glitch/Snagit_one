@@ -1,4 +1,5 @@
 // Editor do Estúdio: tela, ferramentas, seleção, propriedades e autosave.
+import { isNeutral } from './pixels.js';
 import { renderSvg } from './svg.js';
 import { invoke, invokeRaw, modKey } from './api.js';
 import {
@@ -57,6 +58,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
   let tool = 'select', selected = null, drag = null, editingText = null, cropRect = null;
   let zoom = 'fit', dirty = false, saveTimer = 0, renderPending = false, lastOx = 0, lastOy = 0;
   let stamps = null, stampQuery = '';
+  let cursors = null;                                        // galeria de cursores (TL-14)
+  let picking = false, replaceDraft = { from: null, to: '#FFFFFFFF', tol: 12, transparent: false }; // FX-05
   const history = new History();
   let style = JSON.parse(localStorage.getItem('recorte.style') || 'null') || { color: currentTheme().colors[0], width: 6 };
   let favorites = JSON.parse(localStorage.getItem('recorte.favorites') || '[]');
@@ -78,7 +81,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       renderPending = false;
       if (!page) return;
       const t0 = performance.now();
-      const { canvas, ox, oy } = compose(page, images, { skip: editingText });
+      const { canvas, ox, oy } = compose(page, images, { skip: editingText, geometric: false });
       lastOx = ox; lastOy = oy;
       if (view.width !== canvas.width || view.height !== canvas.height) {
         view.width = ui.width = canvas.width; view.height = ui.height = canvas.height; applyZoom();
@@ -210,6 +213,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     viewport.focus({ preventScroll: true });
     commitText();
     const p = toContent(e);
+    if (picking) { picking = false; ui.style.cursor = ''; pickColor(p); return; }
     ui.setPointerCapture(e.pointerId);
     if (tool === 'select') {
       const h = handleAt(e);
@@ -464,6 +468,57 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
     await insertImage(new Uint8Array(await blob.arrayBuffer()), null, Math.round(size / 2));
   }
+  /** Conta-gotas (FX-05): cor do fundo original (com espelho) no ponto do conteúdo. */
+  function pickColor([x, y]) {
+    const src = images.get(page.background.asset); if (!src) return;
+    const [ax, ay] = page.background.at, f = page.background.flip || {};
+    let bx = Math.floor(x - ax), by = Math.floor(y - ay);
+    if (bx < 0 || by < 0 || bx >= src.width || by >= src.height) return;
+    if (f.h) bx = src.width - 1 - bx;
+    if (f.v) by = src.height - 1 - by;
+    const c = document.createElement('canvas'); c.width = c.height = 1;
+    const x2 = c.getContext('2d', { willReadFrequently: true }); x2.drawImage(src, bx, by, 1, 1, 0, 0, 1, 1);
+    const d = x2.getImageData(0, 0, 1, 1).data;
+    replaceDraft.from = '#' + [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+    renderProps();
+  }
+  async function addReplace() {
+    if (!replaceDraft.from) return;
+    const to = replaceDraft.transparent ? replaceDraft.to.slice(0, 7) + '00' : replaceDraft.to;
+    const list = [...(page.background.adjust?.replace || []), { from: replaceDraft.from, to, tol: replaceDraft.tol }];
+    replaceDraft.from = null;
+    await setAdjust('replace', list);
+  }
+  /** Cursor (TL-14): insere um cursor próprio ou substitui o selecionado mantendo a ponta no mesmo sítio. */
+  async function applyCursor(c, mode) {
+    const svg = await (await fetch(new URL('../cursors/' + c.file, import.meta.url))).text();
+    const img = new Image(); img.src = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+    await img.decode();
+    const k = page.pixelScale || 1, size = Math.round(32 * k), cv = document.createElement('canvas');
+    cv.width = cv.height = size; cv.getContext('2d').drawImage(img, 0, 0, size, size);
+    URL.revokeObjectURL(img.src);
+    const bytes = new Uint8Array(await (await new Promise((ok) => cv.toBlob(ok, 'image/png'))).arrayBuffer());
+    const asset = await invokeRaw('doc_put_asset', bytes);
+    images = await ensureAssets({ ...page, objects: [...page.objects, { asset }] });
+    const hs = [c.hotspot[0] * k, c.hotspot[1] * k];
+    snapshot();
+    if (mode === 'replace' && selected?.type === 'cursor') {
+      const o = selected, oh = o.hotspot || [0, 0];
+      const tip = [o.x + oh[0] * (o.w / (images.get(o.asset)?.width || o.w)), o.y + oh[1] * (o.h / (images.get(o.asset)?.height || o.h))];
+      Object.assign(o, { asset, w: size, h: size, hotspot: hs, x: Math.round(tip[0] - hs[0]), y: Math.round(tip[1] - hs[1]) });
+    } else {
+      const [cw, ch] = contentSize(page);
+      const o = { id: uid(), type: 'cursor', asset, x: Math.round(cw / 2 - hs[0]), y: Math.round(ch / 2 - hs[1]), w: size, h: size, hotspot: hs };
+      page.objects.push(o); selected = o; setTool('select'); selected = o;
+    }
+    change();
+  }
+  function cursorGallery(mode) {
+    if (!cursors) fetch(new URL('../cursors/index.json', import.meta.url)).then((r) => r.json()).then((j) => { cursors = j; renderProps(); });
+    return `<h3>${t(mode === 'replace' ? 'editor.cursor.replace' : 'editor.cursor.insert')}</h3><div class="stamps cursors">${cursors
+      ? cursors.map((c) => `<button class="stamp" data-cursor="${c.id}" data-cmode="${mode}" title="${t(`cursor.${c.id}`)}"><img src="${new URL('../cursors/' + c.file, import.meta.url)}" alt="${t(`cursor.${c.id}`)}"></button>`).join('')
+      : `<p class="hint">${t('common.loading')}</p>`}</div>`;
+  }
   function rotate(deg) {
     snapshot();
     page.rotation = (page.rotation + deg + 360) % 360;
@@ -501,6 +556,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       h += `<h3>${t('editor.stamps')}</h3><input type="search" data-c="stampq" placeholder="${t('editor.stamps.search')}" value="${stampQuery}" style="width:100%">
         <div class="stamps">${stamps ? list.map((s) => `<button class="stamp" data-stamp="${s.id}" title="${stampName(s)}"><img src="${new URL('../stamps/' + s.file, import.meta.url)}" alt="${stampName(s)}"></button>`).join('') || `<p class="hint">${t('editor.stamps.none')}</p>` : `<p class="hint">${t('common.loading')}</p>`}</div>`;
       if (!stamps) fetch(new URL('../stamps/index.json', import.meta.url)).then((r) => r.json()).then((j) => { stamps = j; renderProps(); });
+      h += cursorGallery('insert');
     } else if (cropRect) {
       h += `<h3>${t('editor.tool.crop')}</h3><p class="hint">${Math.round(cropRect.w)} × ${Math.round(cropRect.h)} px</p>
         <div class="row"><button data-a="crop-apply" class="primary">${t('editor.crop.apply')}</button><button data-a="crop-cancel">${t('common.cancel')}</button></div>`;
@@ -563,12 +619,13 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
         <div class="row"><button data-a="dup">${t('editor.props.duplicate')}</button><button data-a="del" class="danger">${t('editor.props.delete')}</button></div>`;
       if (o._tool || selected) h += `<div class="row"><button data-a="fav">${t('editor.props.saveStyle')}</button></div>`;
     }
+    if (o && o.type === 'cursor' && !o._tool) h += cursorGallery('replace');
     if (favorites.length) {
       h += `<h3>${t('editor.favorites')}</h3><div class="favs">${favorites.map((f, i) => `<button class="fav" data-fav="${i}" title="${f.tool} · ${f.width}px" style="--c:${f.color}"><span></span>${f.tool}</button>`).join('')}</div>`;
     }
     const fx = (t) => page.effects.find((e) => e.type === t);
-    const border = fx('border'), shadow = fx('shadow'), edge = fx('edge'), wm = fx('watermark'), cap = fx('caption');
-    const adj = { brightness: 100, contrast: 100, saturation: 100, grayscale: false, invert: false, ...page.background.adjust };
+    const border = fx('border'), shadow = fx('shadow'), edge = fx('edge'), wm = fx('watermark'), cap = fx('caption'), persp = fx('perspective'), curl = fx('curl');
+    const adj = { brightness: 100, contrast: 100, saturation: 100, grayscale: false, invert: false, sepia: 0, blur: 0, sharpen: 0, replace: [], ...page.background.adjust };
     const theme = currentTheme();
     h += `<h3>${t('editor.section.image')}</h3>
       <div class="row"><button data-a="rotl" title="${t('editor.image.rotateLeft')}">⟲ 90°</button><button data-a="rotr" title="${t('editor.image.rotateRight')}">⟳ 90°</button><button data-a="croptool">${t('editor.tool.crop')}</button></div>
@@ -582,7 +639,19 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
         <label>${t('editor.adjust.saturation')} <output>${adj.saturation}%</output></label><input type="range" min="0" max="200" value="${adj.saturation}" data-c="adj:saturation">
         <label class="check"><input type="checkbox" data-c="adj:grayscale" ${adj.grayscale ? 'checked' : ''}> ${t('editor.adjust.grayscale')}</label>
         <label class="check"><input type="checkbox" data-c="adj:invert" ${adj.invert ? 'checked' : ''}> ${t('editor.adjust.invert')}</label>
+        <label>${t('editor.filter.sepia')} <output>${adj.sepia}%</output></label><input type="range" min="0" max="100" value="${adj.sepia}" data-c="adj:sepia">
+        <label>${t('editor.filter.blur')} <output>${adj.blur}%</output></label><input type="range" min="0" max="100" value="${adj.blur}" data-c="adj:blur">
+        <label>${t('editor.filter.sharpen')} <output>${adj.sharpen}%</output></label><input type="range" min="0" max="100" value="${adj.sharpen}" data-c="adj:sharpen">
         ${!isNeutralAdj(adj) ? `<button data-a="adjreset">${t('editor.adjust.reset')}</button>` : ''}
+      </details>
+      <details ${replaceDraft.from || adj.replace.length ? 'open' : ''}><summary>${t('editor.replace')}</summary>
+        <div class="row"><button data-a="pickcolor" class="${picking ? 'on' : ''}" title="${t('editor.replace.pick.title')}">${t('editor.replace.pick')}</button>
+          ${replaceDraft.from ? `<span class="swatch-mini" style="--c:${replaceDraft.from}" title="${replaceDraft.from}"></span> →` : ''}
+          <input type="color" data-c="rep:to" value="${replaceDraft.to.slice(0, 7)}" ${replaceDraft.transparent ? 'disabled' : ''}></div>
+        <label class="check"><input type="checkbox" data-c="rep:transparent" ${replaceDraft.transparent ? 'checked' : ''}> ${t('editor.replace.transparent')}</label>
+        <label>${t('editor.replace.tolerance')} <output>${replaceDraft.tol}%</output></label><input type="range" min="0" max="60" value="${replaceDraft.tol}" data-c="rep:tol">
+        <button data-a="repadd" ${replaceDraft.from ? '' : 'disabled'}>${t('editor.replace.apply')}</button>
+        ${adj.replace.map((r, i) => `<div class="row rep-rule"><span class="swatch-mini" style="--c:${r.from}"></span>→<span class="swatch-mini" style="--c:${r.to.endsWith('00') ? 'transparent' : r.to.slice(0, 7)}"></span><small>${r.tol}%</small><button class="icon" data-reprm="${i}" title="${t('common.remove')}">✕</button></div>`).join('')}
       </details>
       <h3>${t('editor.effects')}</h3>
       <label class="check"><input type="checkbox" data-a="border" ${border ? 'checked' : ''}> ${t('editor.effects.border')}</label>
@@ -591,6 +660,13 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       ${shadow ? `<input type="range" min="4" max="80" value="${shadow.blur}" data-a="shadowblur">` : ''}
       <label>${t('editor.effects.edges')}</label><div class="seg">${['none', 'torn', 'wave', 'fade'].map((st) => `<button data-edge="${st}" class="${(edge?.style || 'none') === st ? 'on' : ''}">${{ none: t('editor.edge.none'), torn: t('editor.edge.torn'), wave: t('editor.edge.wave'), fade: t('editor.edge.fade') }[st]}</button>`).join('')}</div>
       ${edge ? `<div class="row sides">${['top', 'right', 'bottom', 'left'].map((sd) => `<label class="check"><input type="checkbox" data-c="side:${sd}" ${(edge.sides || ['top', 'right', 'bottom', 'left']).includes(sd) ? 'checked' : ''}>${{ top: t('common.top'), right: t('common.right'), bottom: t('common.bottom'), left: t('common.left') }[sd]}</label>`).join('')}</div>` : ''}
+      <label>${t('editor.effects.perspective')}</label><div class="seg">${['none', 'perspective', 'skew'].map((st) => `<button data-persp="${st}" class="${(persp?.style || 'none') === st ? 'on' : ''}">${{ none: t('editor.perspective.none'), perspective: t('editor.perspective.perspective'), skew: t('editor.perspective.skew') }[st]}</button>`).join('')}</div>
+      ${persp ? `<div class="seg">${['y', 'x'].map((ax) => `<button data-paxis="${ax}" class="${(persp.axis || 'y') === ax ? 'on' : ''}">${{ y: t('editor.perspective.axis.y'), x: t('editor.perspective.axis.x') }[ax]}</button>`).join('')}</div>
+        <label>${t('editor.perspective.amount')} <output>${persp.amount}°</output></label><input type="range" min="-60" max="60" value="${persp.amount}" data-c="fx:perspective:amount">` : ''}
+      <label class="check"><input type="checkbox" data-a="curl" ${curl ? 'checked' : ''}> ${t('editor.effects.curl')}</label>
+      ${curl ? `<div class="seg">${['tl', 'tr', 'bl', 'br'].map((c) => `<button data-curl="${c}" class="${(curl.corner || 'br') === c ? 'on' : ''}">${{ tl: t('editor.curl.tl'), tr: t('editor.curl.tr'), bl: t('editor.curl.bl'), br: t('editor.curl.br') }[c]}</button>`).join('')}</div>
+        <label>${t('editor.curl.size')} <output>${curl.size}%</output></label><input type="range" min="5" max="45" value="${curl.size}" data-c="fx:curl:size">` : ''}
+      ${persp || curl ? `<p class="hint">${t('editor.geometric.hint')}</p>` : ''}
       <label class="check"><input type="checkbox" data-a="wm" ${wm ? 'checked' : ''}> ${t('editor.effects.watermark')}</label>
       ${wm ? `<input data-c="wmtext" value="${escAttr(wm.text)}" placeholder="${t('editor.watermark.placeholder')}" style="width:100%">
         <div class="seg">${['corner', 'center', 'tile'].map((ps) => `<button data-wmpos="${ps}" class="${(wm.position || 'corner') === ps ? 'on' : ''}">${{ corner: t('editor.watermark.corner'), center: t('common.center'), tile: t('editor.watermark.tile') }[ps]}</button>`).join('')}</div>` : ''}
@@ -615,6 +691,11 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     if (b.dataset.seq) return edit((o) => { o.seq = b.dataset.seq; });
     if (b.dataset.shape) return edit((o) => { o.shape = b.dataset.shape; });
     if (b.dataset.stamp) return insertStamp(stamps.find((x) => x.id === b.dataset.stamp));
+    if (b.dataset.cursor) return applyCursor(cursors.find((c) => c.id === b.dataset.cursor), b.dataset.cmode);
+    if (b.dataset.persp) { const st = b.dataset.persp; return setEffect('perspective', st !== 'none', { style: st, axis: fxOf('perspective')?.axis || 'y', amount: fxOf('perspective')?.amount || 25 }); }
+    if (b.dataset.paxis) { snapshot(); fxOf('perspective').axis = b.dataset.paxis; return change(); }
+    if (b.dataset.curl) { snapshot(); fxOf('curl').corner = b.dataset.curl; return change(); }
+    if (b.dataset.reprm !== undefined) { const list = [...(page.background.adjust?.replace || [])]; list.splice(+b.dataset.reprm, 1); return setAdjust('replace', list); }
     if (b.dataset.edge) { const st = b.dataset.edge; return setEffect('edge', st !== 'none', { style: st, size: 14, sides: fxOf('edge')?.sides || ['top', 'right', 'bottom', 'left'] }); }
     if (b.dataset.wmpos) { snapshot(); fxOf('watermark').position = b.dataset.wmpos; return change(); }
     if (b.dataset.cappos) { snapshot(); fxOf('caption').position = b.dataset.cappos; return change(); }
@@ -633,6 +714,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       case 'flipv': return flip('v');
       case 'croptool': return setTool('crop');
       case 'trim': return autoTrim();
+      case 'pickcolor': picking = !picking; ui.style.cursor = picking ? 'copy' : ''; return renderProps();
+      case 'repadd': return addReplace();
       case 'adjreset': snapshot(); delete page.background.adjust; return ensureDerived(page, images).then(change);
       case 'themeexport': return onThemeIO('export', currentTheme());
       case 'themeimport': return onThemeIO('import');
@@ -653,6 +736,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
       case 'color': return edit((o) => { setColor(o, v.toUpperCase() + 'FF'); });
       case 'magscale': return edit((o) => { o.scale = v; });
       case 'dim': return edit((o) => { o.dim = v / 100; });
+      case 'curl': return setEffect('curl', v, { corner: 'br', size: 18 });
       case 'wm': return setEffect('watermark', v, { text: '© ' + new Date().getFullYear(), position: 'corner', opacity: 0.3 });
       case 'caption': return setEffect('caption', v, { text: captionText(), position: 'bottom' });
       case 'width': if (out) out.textContent = v; return edit((o) => { if (o.stroke) o.stroke.width = v; });
@@ -677,6 +761,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
     const el = e.target, c = el.dataset.c; if (!c || !page) return;
     const v = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
     if (c.startsWith('adj:')) return setAdjust(c.slice(4), v);
+    if (c.startsWith('rep:')) { const k = c.slice(4); replaceDraft[k] = k === 'to' ? v.toUpperCase() + 'FF' : v; return renderProps(); }
+    if (c.startsWith('fx:')) { const [, type, key] = c.split(':'); snapshot(); fxOf(type)[key] = v; return change(); }
     if (c.startsWith('side:')) {
       const ed = fxOf('edge'); snapshot();
       const set = new Set(ed.sides || ['top', 'right', 'bottom', 'left']);
@@ -736,6 +822,6 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {} } =
 }
 
 function isNeutralAdj(a) {
-  return a.brightness === 100 && a.contrast === 100 && a.saturation === 100 && !a.grayscale && !a.invert;
+  return isNeutral(a);
 }
 function escAttr(t) { return String(t ?? '').replace(/[&"<>]/g, (c) => ({ '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;' }[c])); }

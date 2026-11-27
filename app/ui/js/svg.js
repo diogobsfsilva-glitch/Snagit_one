@@ -3,7 +3,8 @@
 //
 // Ordem de empilhamento preservada: tudo até ao último objeto só-raster (ocultar, lupa, imagem,
 // cursor) entra na imagem de base; daí para cima, tudo é vetorial. As arestas (rasgada, ondulada,
-// esbatida) não têm equivalente vetorial simples: nesse caso a página inteira vai em raster.
+// esbatida), a perspetiva e a dobra de página não têm equivalente vetorial simples: nesse caso a
+// página inteira vai em raster.
 import { compose, layoutText } from './render.js';
 import { contentSize } from './model.js';
 
@@ -129,7 +130,7 @@ ${body}
 </svg>`;
 
   // Arestas: sem equivalente vetorial → página inteira em raster (ainda assim um SVG válido).
-  if (page.effects.some((e) => e.type === 'edge')) {
+  if (page.effects.some((e) => e.type === 'edge' || e.type === 'perspective' || e.type === 'curl')) {
     const { canvas } = compose(page, images);
     return header(canvas.width, canvas.height, `<image width="${canvas.width}" height="${canvas.height}" href="${pngData(canvas)}"/>`);
   }

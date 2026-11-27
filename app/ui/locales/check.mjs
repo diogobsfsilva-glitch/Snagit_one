@@ -61,7 +61,7 @@ for (const f of files) {
   for (const m of src.matchAll(/'([a-z][A-Za-z0-9]*(?:\.[A-Za-z0-9]+)+)'/g)) if (areas.has(m[1].split('.')[0]) && !/\.(js|json|html|svg|png)$/.test(m[1])) use(m[1], f);
   // chaves dinâmicas: só os prefixos conhecidos (temas, carimbos e tutoriais por modo), verificados abaixo
   for (const m of src.matchAll(/\bt\(\s*`([^`]*\$\{[^`]*)`/g)) {
-    if (!/^(theme|stamp|overlay\.tut)\.\$\{/.test(m[1])) err(`${rel(f)}: chave dinâmica não verificável: t(\`${m[1]}\`)`);
+    if (!/^(theme|stamp|overlay\.tut|cursor)\.\$\{/.test(m[1])) err(`${rel(f)}: chave dinâmica não verificável: t(\`${m[1]}\`)`);
   }
 }
 // Temas de origem (model.js THEMES) e carimbos (stamps/index.json).
@@ -70,6 +70,8 @@ const themesBlock = model.slice(model.indexOf('export const THEMES'), model.inde
 for (const m of themesBlock.matchAll(/\{\s*id:\s*'([\w-]+)'/g)) use('theme.' + m[1], path.join(ui, 'js', 'model.js'));
 const stamps = JSON.parse(fs.readFileSync(path.join(ui, 'stamps', 'index.json'), 'utf8'));
 for (const s of stamps) use('stamp.' + s.id, path.join(ui, 'stamps', 'index.json'));
+// Cursores próprios (cursors/index.json).
+for (const c of JSON.parse(fs.readFileSync(path.join(ui, 'cursors', 'index.json'), 'utf8'))) use('cursor.' + c.id, path.join(ui, 'cursors', 'index.json'));
 // Tutoriais por modo de captura (overlay.html).
 for (const m of ['region', 'window', 'scrolling', 'video']) for (const part of ['title', 'steps']) use(`overlay.tut.${m}.${part}`, path.join(ui, 'overlay.html'));
 

@@ -4,6 +4,7 @@
 //   conteúdo  — onde vivem os objetos (antes da rotação); o fundo está em background.at
 //   página    — conteúdo rodado (page.rotation ∈ {0,90,180,270}); tamanho = page.size
 //   composto  — página + efeitos não destrutivos (borda, sombra), deslocada por `pad`
+import { processPixels, isNeutral } from './pixels.js';
 import { contentSize } from './model.js';
 import { loadAsset } from './api.js';
 
@@ -26,8 +27,7 @@ export async function ensureAssets(page) {
 
 // Espelhar (RS-01) e ajuste de cor (FX-04) são parâmetros do fundo: o original nunca muda; a versão
 // derivada é gerada em memória a partir dele e guardada em cache pela combinação de parâmetros.
-const NEUTRAL = { brightness: 100, contrast: 100, saturation: 100, grayscale: false, invert: false };
-const isNeutral = (a) => !a || Object.keys(NEUTRAL).every((k) => (a[k] ?? NEUTRAL[k]) === NEUTRAL[k]);
+// Os ajustes (cor, substituição de cor, filtros) estão em pixels.js, testável fora do browser.
 const derivedKey = (page) => {
   const f = page.background.flip || {}, a = page.background.adjust;
   if (!f.h && !f.v && isNeutral(a)) return page.background.asset;
@@ -46,23 +46,15 @@ export async function ensureDerived(page, images) {
   x.scale(f.h ? -1 : 1, f.v ? -1 : 1);
   x.drawImage(src, 0, 0);
   const a = page.background.adjust;
-  if (!isNeutral(a)) adjustPixels(x, c.width, c.height, { ...NEUTRAL, ...a });
+  if (!isNeutral(a)) adjustPixels(x, c.width, c.height, a);
   images.set(key, await createImageBitmap(c));
 }
 export const ensureFlipped = ensureDerived; // compatibilidade
 
-/** Brilho/contraste/saturação (0–200, 100 = neutro), tons de cinzento e inverter, por píxel. */
+/** Ajustes do fundo (FX-04/05/06) aplicados a um contexto 2D: ver pixels.js. */
 export function adjustPixels(ctx, w, h, a) {
-  const img = ctx.getImageData(0, 0, w, h), d = img.data;
-  const br = a.brightness / 100, ct = a.contrast / 100, sat = a.grayscale ? 0 : a.saturation / 100;
-  for (let i = 0; i < d.length; i += 4) {
-    let r = d[i] * br, g = d[i + 1] * br, b = d[i + 2] * br;
-    r = (r - 128) * ct + 128; g = (g - 128) * ct + 128; b = (b - 128) * ct + 128;
-    const l = 0.299 * r + 0.587 * g + 0.114 * b;
-    r = l + (r - l) * sat; g = l + (g - l) * sat; b = l + (b - l) * sat;
-    if (a.invert) { r = 255 - r; g = 255 - g; b = 255 - b; }
-    d[i] = r; d[i + 1] = g; d[i + 2] = b; // Uint8ClampedArray limita a 0–255
-  }
+  const img = ctx.getImageData(0, 0, w, h);
+  processPixels(img.data, w, h, a);
   ctx.putImageData(img, 0, 0);
 }
 
@@ -107,13 +99,14 @@ function applyRotation(ctx, page) {
 }
 
 // Ordem fixa dos efeitos de página (independente da ordem em que foram ligados).
-const EFFECT_ORDER = ['watermark', 'caption', 'edge', 'border', 'shadow'];
+const EFFECT_ORDER = ['watermark', 'caption', 'edge', 'border', 'curl', 'perspective', 'shadow'];
+export const GEOMETRIC = new Set(['curl', 'perspective']);
 
 /**
  * Compõe a página completa num canvas. `skip` permite esconder um objeto (ex.: texto em edição).
  * Devolve { canvas, ox, oy } — deslocamento da página dentro do resultado (para mapear o ponteiro).
  */
-export function compose(page, images, { skip = null, effects = true } = {}) {
+export function compose(page, images, { skip = null, effects = true, geometric = true } = {}) {
   const [W, H] = page.size;
   const pageCanvas = tmp(0, W, H);
   const ctx = pageCanvas.getContext('2d');
@@ -128,7 +121,8 @@ export function compose(page, images, { skip = null, effects = true } = {}) {
   if (!effects || !page.effects.length) return { canvas: pageCanvas, ox: 0, oy: 0, pad: 0 };
 
   let cur = pageCanvas, ox = 0, oy = 0, slot = 1;
-  const list = [...page.effects].sort((a, b) => EFFECT_ORDER.indexOf(a.type) - EFFECT_ORDER.indexOf(b.type));
+  // `geometric: false` (editor): sem perspetiva nem dobra, para o ponteiro mapear exatamente.
+  const list = [...page.effects].filter((e) => geometric || !GEOMETRIC.has(e.type)).sort((a, b) => EFFECT_ORDER.indexOf(a.type) - EFFECT_ORDER.indexOf(b.type));
   for (const e of list) {
     if (e.type === 'watermark' && e.text) {
       drawWatermark(cur.getContext('2d'), cur.width, cur.height, e);
@@ -157,6 +151,14 @@ export function compose(page, images, { skip = null, effects = true } = {}) {
       x.globalCompositeOperation = 'source-over';
       x.drawImage(cur, s, s);
       cur = c; ox += s; oy += s;
+    } else if (e.type === 'curl') {
+      const c = tmp(slot++, cur.width, cur.height);
+      drawCurl(c.getContext('2d'), cur, e);
+      cur = c;
+    } else if (e.type === 'perspective' && e.amount) {
+      const r = drawPerspective(cur, e, tmp(slot++, 1, 1));
+      ox = ox * r.sx + r.dx; oy = oy * r.sy + r.dy; // o ponteiro deixa de mapear exatamente: aproximação
+      cur = r.canvas;
     } else if (e.type === 'shadow') {
       const m = Math.ceil(e.blur + Math.max(Math.abs(e.dx), Math.abs(e.dy)));
       const c = tmp(slot++, cur.width + m * 2, cur.height + m * 2), x = c.getContext('2d');
@@ -185,6 +187,75 @@ function drawWatermark(ctx, w, h, e) {
     const [x, y] = e.position === 'center' ? [(w - tw) / 2, h / 2] : [w - tw - m, h - size * 0.9];
     ctx.strokeText(e.text, x, y); ctx.fillText(e.text, x, y);
   }
+  ctx.restore();
+}
+
+/**
+ * Perspetiva / inclinação (FX-07). `style`: 'perspective' (trapézio, como se a imagem rodasse em torno
+ * de um eixo) ou 'skew' (paralelogramo). `axis`: 'y' (roda na vertical: um lado mais baixo) ou 'x'.
+ * `amount`: −60…60 (graus aproximados). Desenha por faixas de 1 px; o resto fica transparente.
+ */
+function drawPerspective(src, e, out) {
+  const w = src.width, h = src.height, a = Math.max(-60, Math.min(60, e.amount)) * Math.PI / 180;
+  const vertical = (e.axis || 'y') === 'y';
+  if (e.style === 'skew') {
+    const k = Math.tan(a) * 0.5, extra = Math.ceil(Math.abs(k) * (vertical ? w : h));
+    out.width = w + (vertical ? 0 : extra); out.height = h + (vertical ? extra : 0);
+    const x = out.getContext('2d');
+    x.clearRect(0, 0, out.width, out.height);
+    if (vertical) x.setTransform(1, k, 0, 1, 0, k < 0 ? extra : 0);
+    else x.setTransform(1, 0, k, 1, k < 0 ? extra : 0, 0);
+    x.drawImage(src, 0, 0);
+    x.setTransform(1, 0, 0, 1, 0, 0);
+    return { canvas: out, sx: 1, sy: 1, dx: 0, dy: 0 };
+  }
+  // Trapézio: o lado que «se afasta» encolhe até (1 − 0,45·|sin a|) e a largura total por cos a.
+  const far = 1 - 0.45 * Math.abs(Math.sin(a)), span = Math.max(0.35, Math.cos(a));
+  const L = vertical ? w : h, S = vertical ? h : w, outL = Math.max(1, Math.round(L * span));
+  out.width = vertical ? outL : w; out.height = vertical ? h : outL;
+  const x = out.getContext('2d');
+  x.clearRect(0, 0, out.width, out.height);
+  x.imageSmoothingQuality = 'high';
+  for (let i = 0; i < outL; i++) {
+    // Mapeamento projetivo: na saída, t ∈ [0,1] a partir do lado perto; na origem, u = t·f / (1 − t·(1 − f)),
+    // e a altura nesse ponto é 1/z(u), com z a ir de 1 (perto) a 1/f (longe).
+    const t = i / Math.max(1, outL - 1), tn = a >= 0 ? t : 1 - t;
+    const u = tn * far / (1 - tn * (1 - far)), scale = 1 / (1 + (1 / far - 1) * u);
+    const srcPos = Math.min(L - 1, Math.max(0, Math.round((a >= 0 ? u : 1 - u) * (L - 1))));
+    const len = S * scale, off = (S - len) / 2;
+    if (vertical) x.drawImage(src, srcPos, 0, 1, h, i, off, 1, len);
+    else x.drawImage(src, 0, srcPos, w, 1, off, i, len, 1);
+  }
+  return { canvas: out, sx: vertical ? span : 1, sy: vertical ? 1 : span, dx: 0, dy: 0 };
+}
+
+/** Dobra de página (FX-08): o canto escolhido dobra-se para dentro, com sombreado. */
+function drawCurl(ctx, src, e) {
+  const w = src.width, h = src.height, s = Math.max(12, Math.min(w, h) * Math.max(5, Math.min(45, e.size || 18)) / 100);
+  const corner = e.corner || 'br';
+  const sx = corner.includes('r') ? -1 : 1, sy = corner.includes('b') ? -1 : 1;
+  const cx = corner.includes('r') ? w : 0, cy = corner.includes('b') ? h : 0;
+  const p1 = [cx + sx * s, cy], p2 = [cx, cy + sy * s];
+  ctx.clearRect(0, 0, w, h);
+  // Página sem o triângulo do canto.
+  ctx.save();
+  ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(w, 0); ctx.lineTo(w, h); ctx.lineTo(0, h); ctx.closePath();
+  ctx.moveTo(cx, cy); ctx.lineTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.closePath();
+  ctx.clip('evenodd');
+  ctx.drawImage(src, 0, 0);
+  ctx.restore();
+  // Aba dobrada: o reflexo do canto sobre a diagonal p1–p2 (o verso da folha, claro e sombreado).
+  const fx = cx + sx * s, fy = cy + sy * s;
+  ctx.save();
+  ctx.shadowColor = 'rgba(0,0,0,.35)'; ctx.shadowBlur = s * 0.25; ctx.shadowOffsetX = -sx * s * 0.06; ctx.shadowOffsetY = -sy * s * 0.06;
+  ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(fx, fy); ctx.lineTo(p2[0], p2[1]); ctx.closePath();
+  const g = ctx.createLinearGradient((p1[0] + p2[0]) / 2, (p1[1] + p2[1]) / 2, fx, fy);
+  g.addColorStop(0, '#d9dddc'); g.addColorStop(0.55, '#f4f6f5'); g.addColorStop(1, '#ffffff');
+  ctx.fillStyle = g; ctx.fill();
+  ctx.restore();
+  ctx.save();
+  ctx.strokeStyle = 'rgba(0,0,0,.18)'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(p1[0], p1[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke();
   ctx.restore();
 }
 

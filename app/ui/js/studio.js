@@ -4,6 +4,7 @@ import { createEditor } from './editor.js';
 import { createLibrary, createTray } from './library.js';
 import { openSettings } from './settings.js';
 import { createCombine } from './combine.js';
+import { createBatch } from './batch.js';
 import { createVideoView } from './video.js';
 import { t, applyI18n } from './i18n.js';
 import { themeName } from './model.js';
@@ -44,9 +45,10 @@ const editor = createEditor($('#editor'), {
   onSaved() { tray.refresh(currentPath); },
 });
 const combine = createCombine($('#combine'), { toast: (m, k) => toast(m, k) });
+const batch = createBatch($('#batch'), { toast: (m, k) => toast(m, k) });
 const videoView = createVideoView($('#video'), { toast: (m, k) => toast(m, k), openById: (id) => openItem(id, 'video') });
 const library = createLibrary($('#library'), {
-  onOpen: openItem, ask, onCombine: (ids) => combine.open(ids),
+  onOpen: openItem, ask, onCombine: (ids) => combine.open(ids), onBatch: (ids) => batch.open(ids),
   onJoin: async (ids) => {
     toast(t('studio.join.busy', { n: ids.length }));
     try { openItem(await invoke('video_join', { ids }), 'video'); toast(t('studio.join.done')); } catch (e) { toast(t('studio.join.error', { error: e }), 'err'); }

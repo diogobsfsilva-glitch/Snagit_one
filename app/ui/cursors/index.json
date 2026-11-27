@@ -1,0 +1,50 @@
+[
+ {
+  "id": "seta",
+  "file": "seta.svg",
+  "hotspot": [
+   3,
+   2
+  ]
+ },
+ {
+  "id": "mao",
+  "file": "mao.svg",
+  "hotspot": [
+   11,
+   2
+  ]
+ },
+ {
+  "id": "texto",
+  "file": "texto.svg",
+  "hotspot": [
+   16,
+   16
+  ]
+ },
+ {
+  "id": "espera",
+  "file": "espera.svg",
+  "hotspot": [
+   16,
+   16
+  ]
+ },
+ {
+  "id": "mira",
+  "file": "mira.svg",
+  "hotspot": [
+   16,
+   16
+  ]
+ },
+ {
+  "id": "mover",
+  "file": "mover.svg",
+  "hotspot": [
+   16,
+   16
+  ]
+ }
+]

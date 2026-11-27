@@ -292,6 +292,57 @@ fn mtime(path: &Path) -> i64 {
 }
 
 /// Percorre a pasta (até 4 níveis), ignorando ficheiros e pastas ocultos.
+/// Extensões que pertencem à biblioteca (documentos, imagens e vídeos).
+fn is_library_file(p: &Path) -> bool {
+    let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
+    ext == document::EXTENSION || ext == "mp4" || IMAGE_EXT.contains(&ext.as_str())
+}
+
+/// Arquiva a biblioteca num único ZIP (LIB-07). Ficheiros já comprimidos vão sem recompressão.
+/// Devolve o número de ficheiros arquivados.
+pub fn archive(dir: &Path, out: &Path) -> Result<usize, String> {
+    use std::io::Write;
+    let files: Vec<PathBuf> = walk(dir).into_iter().filter(|p| is_library_file(p)).collect();
+    let tmp = out.with_extension("zip.tmp");
+    let f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+    let mut z = zip::ZipWriter::new(f);
+    let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored).large_file(true);
+    for p in &files {
+        let rel = p.strip_prefix(dir).map_err(|e| e.to_string())?;
+        let name = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+        z.start_file(name, opts).map_err(|e| e.to_string())?;
+        z.write_all(&std::fs::read(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    }
+    z.finish().map_err(|e| e.to_string())?;
+    std::fs::rename(&tmp, out).map_err(|e| e.to_string())?;
+    Ok(files.len())
+}
+
+/// Restaura um arquivo na pasta da biblioteca: junta os ficheiros que faltam e nunca substitui os
+/// existentes. Ignora caminhos perigosos (absolutos ou com «..») e tipos desconhecidos.
+/// Devolve (acrescentados, ignorados).
+pub fn restore(zip_path: &Path, dir: &Path) -> Result<(usize, usize), String> {
+    let f = std::fs::File::open(zip_path).map_err(|e| e.to_string())?;
+    let mut z = zip::ZipArchive::new(f).map_err(|e| format!("arquivo inválido: {e}"))?;
+    let (mut added, mut skipped) = (0, 0);
+    for i in 0..z.len() {
+        let mut e = z.by_index(i).map_err(|e| e.to_string())?;
+        let Some(rel) = e.enclosed_name() else { skipped += 1; continue };
+        let dst = dir.join(rel);
+        if e.is_dir() || !is_library_file(&dst) || dst.exists() {
+            skipped += 1;
+            continue;
+        }
+        if let Some(parent) = dst.parent() {
+            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let mut out = std::fs::File::create(&dst).map_err(|e| e.to_string())?;
+        std::io::copy(&mut e, &mut out).map_err(|e| e.to_string())?;
+        added += 1;
+    }
+    Ok((added, skipped))
+}
+
 fn walk(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![(dir.to_path_buf(), 0)];
@@ -317,6 +368,26 @@ fn walk(dir: &Path) -> Vec<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arquivar_e_restaurar() {
+        let base = std::env::temp_dir().join(format!("recorte-arq-{}", uuid::Uuid::new_v4()));
+        let (a, b) = (base.join("a"), base.join("b"));
+        std::fs::create_dir_all(a.join("2026")).unwrap();
+        std::fs::create_dir_all(a.join(".lixo")).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(a.join("x.png"), b"png").unwrap();
+        std::fs::write(a.join("2026/y.mp4"), b"mp4").unwrap();
+        std::fs::write(a.join("notas.txt"), b"fora").unwrap();          // tipo desconhecido: fica de fora
+        std::fs::write(a.join(".lixo/z.png"), b"apagado").unwrap();     // lixo: fica de fora
+        std::fs::write(b.join("x.png"), b"original").unwrap();          // já existe no destino: não é substituído
+        let zip = base.join("arq.zip");
+        assert_eq!(archive(&a, &zip).unwrap(), 2);
+        assert_eq!(restore(&zip, &b).unwrap(), (1, 1));
+        assert_eq!(std::fs::read(b.join("2026/y.mp4")).unwrap(), b"mp4");
+        assert_eq!(std::fs::read(b.join("x.png")).unwrap(), b"original");
+        let _ = std::fs::remove_dir_all(&base);
+    }
     use crate::document::{Document, Rgba, Source};
 
     #[test]

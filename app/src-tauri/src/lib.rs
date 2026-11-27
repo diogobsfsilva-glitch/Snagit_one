@@ -1165,6 +1165,76 @@ async fn combine_load(app: AppHandle, ids: Vec<String>) -> Result<Vec<CombineIte
     Ok(out)
 }
 
+/// Carrega 1…200 itens para o processamento em lote (OUT-11); mesmos recursos que o «Combinar».
+#[tauri::command]
+async fn items_load(app: AppHandle, ids: Vec<String>) -> Result<Vec<CombineItem>, String> {
+    if ids.is_empty() || ids.len() > 200 {
+        return Err("escolha entre 1 e 200 capturas".into());
+    }
+    let mut docs = std::collections::HashMap::new();
+    let mut out = Vec::new();
+    for id in ids {
+        let o = load_item(&app, &id)?;
+        let page = o.doc.first_page().cloned().ok_or("documento sem páginas")?;
+        let name = o.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        out.push(CombineItem { id: id.clone(), name, page });
+        docs.insert(id, o.doc);
+    }
+    *state(&app).combine_docs.lock() = docs;
+    Ok(out)
+}
+
+/// Grava um resultado do lote na pasta escolhida (sem diálogo por ficheiro). Cabeçalhos: x-folder,
+/// x-name (codificados em URL), x-format, x-quality. Nunca substitui: acrescenta «-2», «-3»…
+#[tauri::command]
+async fn batch_write(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let InvokeBody::Raw(body) = request.body() else { return Err("corpo binário esperado".into()) };
+    let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(percent_decode);
+    let folder = PathBuf::from(header("x-folder").ok_or("pasta em falta")?);
+    if !folder.is_dir() {
+        return Err("a pasta de destino não existe".into());
+    }
+    let format: export::Format = serde_json::from_value(Value::String(header("x-format").unwrap_or_else(|| "png".into()))).map_err(|_| "formato desconhecido")?;
+    let quality: u8 = header("x-quality").and_then(|q| q.parse().ok()).unwrap_or(90);
+    let name = share::safe_name(&header("x-name").unwrap_or_else(|| "recorte".into()));
+    let bytes = export::convert(body, format, quality)?;
+    let mut path = folder.join(format!("{name}.{}", format.extension()));
+    let mut n = 2;
+    while path.exists() {
+        path = folder.join(format!("{name}-{n}.{}", format.extension()));
+        n += 1;
+    }
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+/// Arquiva a biblioteca num único ficheiro ZIP (LIB-07).
+#[tauri::command]
+async fn library_archive(app: AppHandle) -> Result<Option<String>, String> {
+    flush_writer(&app);
+    let dir = state(&app).settings.lock().library_dir.clone();
+    let name = format!("recorte-{}.zip", chrono::Local::now().format("%Y-%m-%d"));
+    let Some(dst) = app.dialog().file().add_filter("ZIP", &["zip"]).set_file_name(name).blocking_save_file() else { return Ok(None) };
+    let dst = dst.into_path().map_err(|e| e.to_string())?;
+    let d2 = dst.clone();
+    let n = tauri::async_runtime::spawn_blocking(move || library::archive(&dir, &d2)).await.map_err(|e| e.to_string())??;
+    Ok(Some(format!("{}|{n}", dst.to_string_lossy())))
+}
+
+/// Restaura um arquivo: acrescenta à biblioteca o que falta, sem substituir nada (LIB-07).
+#[tauri::command]
+async fn library_restore(app: AppHandle) -> Result<Option<(usize, usize)>, String> {
+    let Some(src) = app.dialog().file().add_filter("ZIP", &["zip"]).blocking_pick_file() else { return Ok(None) };
+    let src = src.into_path().map_err(|e| e.to_string())?;
+    let dir = state(&app).settings.lock().library_dir.clone();
+    let r = tauri::async_runtime::spawn_blocking(move || library::restore(&src, &dir)).await.map_err(|e| e.to_string())??;
+    if let Some(lib) = state(&app).library.lock().as_mut() {
+        let _ = lib.scan();
+    }
+    let _ = app.emit("library:changed", Value::Null);
+    Ok(Some(r))
+}
+
 #[tauri::command]
 fn combine_release(app: AppHandle) {
     state(&app).combine_docs.lock().clear();
@@ -1941,6 +2011,10 @@ pub fn run() {
             doc_save,
             ocr_current,
             combine_load,
+            items_load,
+            batch_write,
+            library_archive,
+            library_restore,
             scroll_stop,
             set_ui_lang,
             rec_info,

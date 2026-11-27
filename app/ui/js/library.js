@@ -15,7 +15,7 @@ function dayLabel(iso) {
 const dur = (ms) => { const s = Math.round((ms || 0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const timeLabel = (iso) => new Date(iso).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
 
-export function createLibrary(root, { onOpen, ask, onCombine, onJoin }) {
+export function createLibrary(root, { onOpen, ask, onCombine, onJoin, onBatch }) {
   root.innerHTML = `
     <aside class="lib-side">
       <input type="search" class="lib-search" placeholder="${t('library.search.placeholder')}" aria-label="${t('library.search')}">
@@ -24,7 +24,7 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin }) {
       <h4>${t('library.tags')}</h4><ul class="lib-filter" data-k="tag"></ul>
     </aside>
     <section class="lib-main">
-      <div class="lib-selbar" hidden><span data-count></span><button type="button" class="primary" data-combine>${t('library.combine')}</button><button type="button" class="primary" data-join>${t('library.join')}</button><span class="hint" data-mixed>${t('library.mixed')}</span><button type="button" data-clear>${t('library.clearSelection')}</button><span class="grow"></span><span class="hint">${t('library.selectHint')}</span></div>
+      <div class="lib-selbar" hidden><span data-count></span><button type="button" class="primary" data-combine>${t('library.combine')}</button><button type="button" class="primary" data-join>${t('library.join')}</button><button type="button" data-batch>${t('library.batch')}</button><span class="hint" data-mixed>${t('library.mixed')}</span><button type="button" data-clear>${t('library.clearSelection')}</button><span class="grow"></span><span class="hint">${t('library.selectHint')}</span></div>
       <div class="lib-grid" tabindex="0"></div></section>`;
   const $ = (s) => root.querySelector(s);
   const grid = $('.lib-grid'), search = $('.lib-search');
@@ -40,6 +40,7 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin }) {
     const kinds = new Set(items.filter((i) => selection.has(i.id)).map((i) => i.kind === 'video' ? 'video' : 'image'));
     selbar.querySelector('[data-combine]').hidden = !(kinds.size === 1 && kinds.has('image'));
     selbar.querySelector('[data-join]').hidden = !(kinds.size === 1 && kinds.has('video'));
+    selbar.querySelector('[data-batch]').hidden = !(kinds.size === 1 && kinds.has('image'));
     selbar.querySelector('[data-mixed]').hidden = kinds.size < 2;
   }
 
@@ -118,6 +119,7 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin }) {
     if (e.target.closest('[data-clear]')) { selection.clear(); syncSelection(); }
     if (e.target.closest('[data-combine]')) onCombine?.(items.filter((i) => selection.has(i.id)).map((i) => i.id).slice(0, 30));
     if (e.target.closest('[data-join]')) onJoin?.(items.filter((i) => selection.has(i.id)).map((i) => i.id).slice(0, 30));
+    if (e.target.closest('[data-batch]')) onBatch?.(items.filter((i) => selection.has(i.id)).map((i) => i.id).slice(0, 200));
   });
   const kindOf = (id) => items.find((i) => i.id === id)?.kind;
   grid.addEventListener('dblclick', (e) => { const c = e.target.closest('.card'); if (c) onOpen(c.dataset.id, kindOf(c.dataset.id)); });

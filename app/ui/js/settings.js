@@ -65,6 +65,8 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
         <select data-s="lang">${LANG_OPTIONS.map(([v, l]) => `<option value="${v}" ${(settings.lang || 'auto') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <label>${t('settings.libraryDir')}</label>
         <div class="row"><input data-s="libraryDir" value="${esc(settings.libraryDir)}" readonly><button type="button" data-pick>${t('settings.libraryDir.pick')}</button></div>
+        <div class="row"><button type="button" data-archive>${t('settings.library.archive')}</button><button type="button" data-restore>${t('settings.library.restore')}</button></div>
+        <small data-archive-msg class="hint"></small>
         <label>${t('settings.trayMax')}</label><input data-s="trayMaxItems" type="number" min="5" max="100" value="${settings.trayMaxItems}">
         <label class="check"><input data-s="showCaptureBar" type="checkbox" ${settings.showCaptureBar ? 'checked' : ''}> ${t('settings.showCaptureBar')}</label>
         <label class="check"><input data-s="autoOcr" type="checkbox" ${settings.autoOcr ? 'checked' : ''} ${info.platform === 'windows' ? '' : 'disabled'}> ${t('settings.autoOcr')} <small>${t('settings.autoOcr.detail', { engine: info.platform === 'windows' ? t('settings.autoOcr.windows') : t('settings.autoOcr.unavailable') })}</small></label>
@@ -113,6 +115,20 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
       // CAP-01b: voltar a mostrar os tutoriais de cada modo de captura.
       Object.keys(localStorage).filter((k) => k.startsWith('recorte.tutorial.')).forEach((k) => localStorage.removeItem(k));
       dialog.querySelector('[data-tutorials-msg]').textContent = t('settings.tutorials.done');
+    }
+    if (b.dataset.archive !== undefined || b.dataset.restore !== undefined) {
+      // LIB-07: arquivar a biblioteca num ZIP ou acrescentar o conteúdo de um arquivo.
+      const msg = dialog.querySelector('[data-archive-msg]');
+      msg.textContent = t('common.working');
+      try {
+        if (b.dataset.archive !== undefined) {
+          const r = await invoke('library_archive');
+          msg.textContent = r ? t('settings.library.archived', { n: r.split('|')[1], path: r.split('|')[0] }) : '';
+        } else {
+          const r = await invoke('library_restore');
+          msg.textContent = r ? t('settings.library.restored', { added: r[0], skipped: r[1] }) : '';
+        }
+      } catch (x) { msg.textContent = String(x); }
     }
     if (b.dataset.pick !== undefined) { const p = await invoke('pick_folder'); if (p) dialog.querySelector('[data-s="libraryDir"]').value = p; }
     if (b.dataset.save !== undefined) {
