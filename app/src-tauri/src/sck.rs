@@ -41,30 +41,32 @@ fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
     rx.recv_timeout(TIMEOUT).map_err(|_| "ScreenCaptureKit: sem resposta (permissão de Gravação do ecrã?)".to_string())?.0
 }
 
+/// Corre `f` na thread principal (o AppKit só se consulta aí) e devolve o resultado.
+pub(crate) fn on_main<T: Send>(f: impl FnOnce(MainThreadMarker) -> T + Send) -> T {
+    if let Some(mtm) = MainThreadMarker::new() {
+        return f(mtm);
+    }
+    let mut out = None;
+    let slot = &mut out;
+    dispatch2::DispatchQueue::main().exec_sync(move || *slot = Some(f(MainThreadMarker::new().expect("fila principal"))));
+    out.expect("exec_sync corre sempre o bloco")
+}
+
 /// Números das janelas desta app marcadas como protegidas (`content_protected`) e visíveis.
-/// O AppKit só se consulta na thread principal.
 fn protected_window_numbers() -> Vec<u32> {
-    fn collect(mtm: MainThreadMarker) -> Vec<u32> {
+    on_main(|mtm| {
         NSApplication::sharedApplication(mtm)
             .windows()
             .iter()
             .filter(|w| w.isVisible() && w.sharingType() == NSWindowSharingType::None)
             .map(|w| w.windowNumber() as u32)
             .collect()
-    }
-    if let Some(mtm) = MainThreadMarker::new() {
-        return collect(mtm);
-    }
-    let (tx, rx) = mpsc::channel();
-    dispatch2::DispatchQueue::main().exec_sync(move || {
-        let _ = tx.send(collect(MainThreadMarker::new().expect("fila principal")));
-    });
-    rx.recv().unwrap_or_default()
+    })
 }
 
-/// Desenha a imagem num contexto RGBA sRGB: o CoreGraphics converte a cor se a origem vier noutro espaço.
-fn to_srgb_rgba(img: &CGImage) -> Result<image::RgbaImage, String> {
-    let (w, h) = (CGImage::width(Some(img)), CGImage::height(Some(img)));
+/// Desenha a imagem em `w`×`h` píxeis num contexto RGBA sRGB (alfa **pré-multiplicado**): o CoreGraphics
+/// converte a cor se a origem vier noutro espaço e redimensiona se o tamanho for outro.
+pub(crate) fn draw_srgb(img: &CGImage, w: usize, h: usize) -> Result<Vec<u8>, String> {
     let mut buf = vec![0u8; w * h * 4];
     let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB })).ok_or("espaço de cor sRGB")?;
     {
@@ -72,7 +74,13 @@ fn to_srgb_rgba(img: &CGImage) -> Result<image::RgbaImage, String> {
             .ok_or("CGBitmapContextCreate")?;
         CGContext::draw_image(Some(&ctx), CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w as f64, h as f64)), Some(img));
     }
-    image::RgbaImage::from_raw(w as u32, h as u32, buf).ok_or_else(|| "imagem inválida".into())
+    Ok(buf)
+}
+
+/// A captura do ecrã é opaca: o alfa pré-multiplicado não altera as cores.
+fn to_srgb_rgba(img: &CGImage) -> Result<image::RgbaImage, String> {
+    let (w, h) = (CGImage::width(Some(img)), CGImage::height(Some(img)));
+    image::RgbaImage::from_raw(w as u32, h as u32, draw_srgb(img, w, h)?).ok_or_else(|| "imagem inválida".into())
 }
 
 /// Captura o ecrã `display_id` (o `CGDirectDisplayID`, igual a `xcap::Monitor::id()`) em píxeis físicos.

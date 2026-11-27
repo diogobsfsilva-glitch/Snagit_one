@@ -47,8 +47,9 @@ OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
 
 ## macOS: o que falta (M6-B, ver `docs/08` §9)
 
-- ~~Captura com ScreenCaptureKit~~ (feita: `src/sck.rs`, sRGB, mínimo macOS 14; ver `docs/08` §9).
-- **Cursor** no macOS (`cursor.rs` devolve `None`).
+- ~~Captura com ScreenCaptureKit e cursor~~ (feitos: `src/sck.rs`, `src/cursor.rs`; sRGB, mínimo macOS 14;
+  ver `docs/08` §9). O cursor usa o `NSCursor.currentSystemCursor`, obsoleto; se passar a devolver
+  `nil`, recorre à seta (alternativa: duas capturas SCK, com e sem `showsCursor`).
 - **OCR** com o Vision.
 - **Rolagem** pela Acessibilidade (AX).
 - **Vídeo** com o AVFoundation. Hoje `src/mf.rs` (Media Foundation) é só Windows, e a gravação
