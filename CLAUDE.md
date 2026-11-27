@@ -1,0 +1,58 @@
+# Recorte — regras do projeto
+
+App de captura de ecrã (Rust + Tauri 2, interface em ES modules sem framework) para **Windows e macOS**.
+A especificação está em `docs/03`. O estado de cada versão está em `docs/06` (MVP), `docs/08` (v1),
+`docs/09` (v2) e `docs/10` (v3).
+
+## Como trabalhar
+
+- **Língua.** Responder sempre em **pt-PT**, com a acentuação correta. Os identificadores ficam como no
+  código. Os comentários e os textos da interface também são em pt-PT; o inglês vai só em
+  `ui/locales/en-US.js`.
+- **Privacidade.** Nunca pôr no repositório, nem em pedidos externos, nomes, e-mails ou outros dados
+  pessoais. Antes de cada commit, procurar no `git diff --cached` o nome de utilizador, o e-mail e os
+  nomes de pessoas ou empresas. Os dados de ensaio são sempre fictícios.
+- **Clean-room.** Reimplementar o comportamento descrito na especificação; não copiar código
+  descompilado. Não reutilizar ícones, imagens, textos, nome nem marca da aplicação original.
+- **Ensaios.** Nunca interagir com as aplicações da pessoa nem capturar o seu microfone, o áudio do
+  sistema ou a câmara. Os testes e o autoteste usam só janelas da própria app. O banco de ensaio da
+  interface está em `app/harness/` (simulador do núcleo em `mock-tauri.js`).
+- **Dependências.** Perguntar antes de acrescentar dependências ou descarregar ferramentas. Sem
+  modelos de IA. Já aprovados para a paridade macOS: os bindings `objc2` (incluindo `objc2-vision` e
+  `objc2-pdf-kit`) e o ImageIO.
+- **Adiados por decisão do titular:**
+  - nuvem (OUT-07);
+  - pesquisa do Windows (PLT-07);
+  - fundo da webcam (VID-10);
+  - partilha por link (SHR-01).
+- **GitHub.** Sem acesso até 1 de dezembro de 2026: só commits locais, sem push. Depois, enviar a
+  partir de uma só máquina, para os históricos não divergirem. A pessoa costuma enviar diretamente
+  para o `main`.
+
+## Verificações (as mesmas do CI, em `.github/workflows/app.yml`)
+
+Correr a partir de `app/`:
+
+```
+cargo test --manifest-path src-tauri/Cargo.toml --lib
+for f in ui/js/*.js harness/*.js; do node --check "$f"; done
+node ui/js/layout.test.mjs && node ui/js/pixels.test.mjs && node ui/js/batch.test.mjs && node ui/js/templatecore.test.mjs && node ui/js/simplify.test.mjs
+node ui/locales/check.mjs
+```
+
+Para o autoteste, corre-se a app compilada com `--selftest`; o relatório fica em
+`$TMPDIR/recorte-selftest.json`. Vários testes com o motor real estão marcados `#[ignore]` (impressora,
+OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
+
+## macOS: o que falta (M6-B, ver `docs/08` §9)
+
+- **Captura e cursor** com ScreenCaptureKit.
+- **OCR** com o Vision.
+- **Rolagem** pela Acessibilidade (AX).
+- **Vídeo** com o AVFoundation. Hoje `src/mf.rs` (Media Foundation) é só Windows, e a gravação
+  (`recorder.rs`), a edição de vídeo (`videoedit.rs`) e a multipista (`multitrack.rs`) dependem dele.
+  Precisa de um equivalente com a mesma API (`Encoder`, `Decoder`).
+- **Equivalentes macOS** do que hoje é só Windows: miniaturas (Quick Look no lugar de `thumbs`), a
+  impressora virtual (`printer.rs`), os elementos de interface na seleção (`uia.rs`), o áudio
+  (`wasapi.rs`) e o HDR (`hdr.rs`).
+- **Permissões a pedir:** Gravação do ecrã, Acessibilidade, Câmara e Microfone.
