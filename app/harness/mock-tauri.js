@@ -73,6 +73,7 @@
     doc_pages: (a) => { pages = a.order.map((id) => pages.find((p) => p.id === id)).filter(Boolean); window.__pageOrder = pages.map((p) => p.id); return JSON.parse(JSON.stringify(pages)); },
     export_pages: (b, o) => { window.__lastPages = { bytes: b, headers: o?.headers }; return 'C:\\exemplo\\guia.pdf'; },
     steps_count: () => 0, steps_stop: () => null,
+    show_studio: () => { window.__studioShown = (window.__studioShown || 0) + 1; },
     hud_fit: (a) => { window.__hudFit = a.width; document.documentElement.style.setProperty('--w', Math.min(a.width, 1600) + 'px'); },
     // v2 M7: destinos, histórico, importação, impressora e miniaturas.
     dest_save: (a) => { const d = { ...a.dest, id: a.dest.id || 'd' + Date.now() }; settings.destinations = [...(settings.destinations || []).filter((x) => x.id !== d.id), d]; window.__destPass = a.password; return d; },

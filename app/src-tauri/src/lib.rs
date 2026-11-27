@@ -2684,6 +2684,16 @@ fn hud_fit(app: AppHandle, width: f64) {
     }
 }
 
+/// Mostra o Estúdio (restaura-o se estiver minimizado) e põe-no em primeiro plano — botão da barra
+/// de captura. As páginas não têm permissão para mostrar ou focar outras janelas.
+#[tauri::command]
+fn show_studio(app: AppHandle) -> Result<(), String> {
+    let w = app.get_webview_window("studio").ok_or("o Estúdio não está disponível")?;
+    w.show().map_err(|e| e.to_string())?;
+    let _ = w.unminimize();
+    w.set_focus().map_err(|e| e.to_string())
+}
+
 #[tauri::command]
 fn printer_status() -> bool {
     printer::installed()
@@ -3227,6 +3237,7 @@ pub fn run() {
             import_snagx,
             printer_status,
             printer_setup,
+            show_studio,
             hud_fit,
             thumbs_status,
             thumbs_setup,
