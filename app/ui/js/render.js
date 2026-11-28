@@ -99,7 +99,7 @@ function applyRotation(ctx, page) {
 }
 
 // Ordem fixa dos efeitos de página (independente da ordem em que foram ligados).
-const EFFECT_ORDER = ['watermark', 'caption', 'edge', 'border', 'curl', 'perspective', 'shadow'];
+const EFFECT_ORDER = ['watermark', 'caption', 'edge', 'border', 'curl', 'perspective', 'reflection', 'shadow'];
 export const GEOMETRIC = new Set(['curl', 'perspective']);
 
 /**
@@ -114,6 +114,9 @@ export function compose(page, images, { skip = null, effects = true, geometric =
   applyRotation(ctx, page);
   const bg = backgroundOf(page, images);
   const [ax, ay] = page.background.at;
+  // Cor da tela (P16): por baixo da imagem, à volta dela quando a tela é maior.
+  const fill = page.canvas?.fill;
+  if (fill && !/00$/i.test(fill)) { const [cw, ch] = contentSize(page); ctx.fillStyle = fill; ctx.fillRect(0, 0, cw, ch); }
   if (bg) ctx.drawImage(bg, ax, ay);
   const k = page.pixelScale || 1;
   for (const o of page.objects) if (o !== skip && o.id !== skip?.id) drawObject(ctx, o, images, page, k);
@@ -159,6 +162,18 @@ export function compose(page, images, { skip = null, effects = true, geometric =
       const r = drawPerspective(cur, e, tmp(slot++, 1, 1));
       ox = ox * r.sx + r.dx; oy = oy * r.sy + r.dy; // o ponteiro deixa de mapear exatamente: aproximação
       cur = r.canvas;
+    } else if (e.type === 'reflection') {
+      // Reflexo (P16): a imagem invertida por baixo, a desvanecer (altura e opacidade em %).
+      const rh = Math.max(1, Math.round(cur.height * (e.height ?? 35) / 100)), gap = Math.round(e.gap ?? 0);
+      const c = tmp(slot++, cur.width, cur.height + gap + rh), x = c.getContext('2d');
+      x.drawImage(cur, 0, 0);
+      const r = tmp(slot++, cur.width, rh), rx = r.getContext('2d');
+      rx.save(); rx.translate(0, rh); rx.scale(1, -1); rx.drawImage(cur, 0, cur.height - rh, cur.width, rh, 0, 0, cur.width, rh); rx.restore();
+      const g = rx.createLinearGradient(0, 0, 0, rh);
+      g.addColorStop(0, `rgba(0,0,0,${(e.opacity ?? 35) / 100})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+      rx.globalCompositeOperation = 'destination-in'; rx.fillStyle = g; rx.fillRect(0, 0, cur.width, rh); rx.globalCompositeOperation = 'source-over';
+      x.drawImage(r, 0, cur.height + gap);
+      cur = c;
     } else if (e.type === 'shadow') {
       const m = Math.ceil(e.blur + Math.max(Math.abs(e.dx), Math.abs(e.dy)));
       const c = tmp(slot++, cur.width + m * 2, cur.height + m * 2), x = c.getContext('2d');

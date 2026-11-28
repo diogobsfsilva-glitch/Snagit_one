@@ -769,6 +769,31 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     page.objects.push(...list); renumberSteps(page);
     setTool('select'); setMulti(list); change();
   }
+  // Tela e geometria (P16): ângulo e margem escritos no painel, aplicados com o botão.
+  let rotDraft = 15, marginDraft = 40;
+  /** Rodar a imagem por um ângulo qualquer: o fundo passa a uma imagem rodada, numa tela que a contém toda
+   *  (cantos transparentes ou com a cor da tela). As anotações acompanham o sítio da imagem onde estavam,
+   *  mas ficam direitas. ponytail: setas e traços não rodam a direção; achatar antes, se for preciso. */
+  async function rotateByAngle(deg) {
+    if (!deg || deg % 360 === 0) return;
+    if (deg % 90 === 0) { for (let i = (((deg / 90) % 4) + 4) % 4; i > 0; i--) rotate(90); return; } // passos de 90° sem perder qualidade
+    const [cw, ch] = contentSize(page), bg = backgroundOf(page, images); if (!bg) return;
+    const a = (deg * Math.PI) / 180, W = Math.ceil(Math.abs(cw * Math.cos(a)) + Math.abs(ch * Math.sin(a))), H = Math.ceil(Math.abs(cw * Math.sin(a)) + Math.abs(ch * Math.cos(a)));
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const cx = c.getContext('2d'); cx.translate(W / 2, H / 2); cx.rotate(a);
+    cx.drawImage(bg, page.background.at[0] - cw / 2, page.background.at[1] - ch / 2);
+    const asset = await invokeRaw('doc_put_asset', await pngBytes(c));
+    snapshot();
+    // Cada anotação acompanha o ponto da imagem onde estava: o centro dela roda à volta do centro da imagem.
+    for (const o of page.objects) {
+      const b = bbox(o), vx = b.x + b.w / 2 - cw / 2, vy = b.y + b.h / 2 - ch / 2;
+      const nx = W / 2 + vx * Math.cos(a) - vy * Math.sin(a), ny = H / 2 + vx * Math.sin(a) + vy * Math.cos(a);
+      moveBy(o, nx - (b.x + b.w / 2), ny - (b.y + b.h / 2));
+    }
+    page.background = { asset, size: [W, H], at: [0, 0] }; page.simplify = null;
+    page.size = page.rotation % 180 === 0 ? [W, H] : [H, W];
+    await reloadAssets(); change();
+  }
   /** Achatar: as anotações passam a fazer parte da imagem (o estado anterior fica guardado para desachatar). */
   async function flattenAll() {
     if (!page.objects.length) return;
@@ -1364,7 +1389,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       h += `<h3>${t('editor.favorites')}</h3><div class="favs">${favorites.map((f, i) => `<button class="fav" data-fav="${i}" title="${f.tool} · ${f.width}px" style="--c:${f.color}"><span></span>${f.tool}</button>`).join('')}</div>`;
     }
     const fx = (t) => page.effects.find((e) => e.type === t);
-    const border = fx('border'), shadow = fx('shadow'), edge = fx('edge'), wm = fx('watermark'), cap = fx('caption'), persp = fx('perspective'), curl = fx('curl');
+    const border = fx('border'), shadow = fx('shadow'), edge = fx('edge'), wm = fx('watermark'), cap = fx('caption'), persp = fx('perspective'), curl = fx('curl'), refl = fx('reflection');
     const adj = { brightness: 100, contrast: 100, saturation: 100, grayscale: false, invert: false, sepia: 0, blur: 0, sharpen: 0, replace: [], ...page.background.adjust };
     const theme = currentTheme();
     // Texto do passo (P3): preenchido no modo passos a partir do elemento clicado, editável aqui.
@@ -1396,6 +1421,12 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       <div class="row"><button data-a="trim" title="${t('editor.image.trim.title')}">${t('editor.image.trim')}</button></div>
       <label>${t('editor.image.outputSize')} <output>${Math.round(page.outputScale * 100)}% · ${Math.round(page.size[0] * page.outputScale)} × ${Math.round(page.size[1] * page.outputScale)} px</output></label>
       <input type="range" min="10" max="200" step="5" value="${Math.round(page.outputScale * 100)}" data-a="outscale">
+      <div class="row"><input type="number" min="8" max="20000" value="${Math.round(page.size[0] * page.outputScale)}" data-c="outpx:w" aria-label="${t('editor.image.widthPx')}" style="width:6em"> × <input type="number" min="8" max="20000" value="${Math.round(page.size[1] * page.outputScale)}" data-c="outpx:h" aria-label="${t('editor.image.heightPx')}" style="width:6em"> px</div>
+      <label>${t('editor.image.rotateBy')}</label>
+      <div class="row"><input type="number" min="-359" max="359" step="1" value="${rotDraft}" data-c="rotdeg" aria-label="${t('editor.image.rotateBy')}" style="width:5em">°<button data-a="rotapply" title="${t('editor.image.rotateBy.title')}">${t('editor.image.rotate')}</button></div>
+      <label>${t('editor.canvas')}</label>
+      <div class="row"><input type="color" data-c="canvasfill" value="${(page.canvas?.fill && !/00$/i.test(page.canvas.fill) ? page.canvas.fill : '#FFFFFF').slice(0, 7)}" aria-label="${t('editor.canvas.color')}"><label class="check"><input type="checkbox" data-c="canvason" ${page.canvas?.fill && !/00$/i.test(page.canvas.fill) ? 'checked' : ''}> ${t('editor.canvas.color')}</label></div>
+      <div class="row"><input type="number" min="1" max="2000" value="${marginDraft}" data-c="margin" aria-label="${t('editor.canvas.margin')}" style="width:5em"> px <button data-a="addmargin" title="${t('editor.canvas.margin.title')}">${t('editor.canvas.margin')}</button></div>
       <details ${!isNeutralAdj(adj) ? 'open' : ''}><summary>${t('editor.adjust')}</summary>
         <label>${t('editor.adjust.brightness')} <output>${adj.brightness}%</output></label><input type="range" min="20" max="200" value="${adj.brightness}" data-c="adj:brightness">
         <label>${t('editor.adjust.contrast')} <output>${adj.contrast}%</output></label><input type="range" min="20" max="200" value="${adj.contrast}" data-c="adj:contrast">
@@ -1439,6 +1470,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       ${curl ? `<div class="seg">${['tl', 'tr', 'bl', 'br'].map((c) => `<button data-curl="${c}" class="${(curl.corner || 'br') === c ? 'on' : ''}">${{ tl: t('editor.curl.tl'), tr: t('editor.curl.tr'), bl: t('editor.curl.bl'), br: t('editor.curl.br') }[c]}</button>`).join('')}</div>
         <label>${t('editor.curl.size')} <output>${curl.size}%</output></label><input type="range" min="5" max="45" value="${curl.size}" data-c="fx:curl:size">` : ''}
       ${persp || curl ? `<p class="hint">${t('editor.geometric.hint')}</p>` : ''}
+      <label class="check"><input type="checkbox" data-a="reflection" ${refl ? 'checked' : ''}> ${t('editor.effects.reflection')}</label>
+      ${refl ? `<label>${t('editor.reflection.height')} <output>${refl.height}%</output></label><input type="range" min="10" max="80" value="${refl.height}" data-c="fx:reflection:height">
+        <label>${t('editor.props.opacity')} <output>${refl.opacity}%</output></label><input type="range" min="5" max="80" value="${refl.opacity}" data-c="fx:reflection:opacity">` : ''}
       <label class="check"><input type="checkbox" data-a="wm" ${wm ? 'checked' : ''}> ${t('editor.effects.watermark')}</label>
       ${wm ? `<input data-c="wmtext" value="${escAttr(wm.text)}" placeholder="${t('editor.watermark.placeholder')}" style="width:100%">
         <div class="seg">${['corner', 'center', 'tile'].map((ps) => `<button data-wmpos="${ps}" class="${(wm.position || 'corner') === ps ? 'on' : ''}">${{ corner: t('editor.watermark.corner'), center: t('common.center'), tile: t('editor.watermark.tile') }[ps]}</button>`).join('')}</div>` : ''}
@@ -1477,6 +1511,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (a === 'pasteinplace') return pasteObjects(true);
     if (a === 'selall') return selectAllObjects();
     if (a === 'flatten') return flattenAll();
+    if (a === 'rotapply') return rotateByAngle(rotDraft);
+    if (a === 'addmargin') { snapshot(); const m = marginDraft, [cw, ch] = contentSize(page); return cropTo({ x: -m, y: -m, w: cw + 2 * m, h: ch + 2 * m }); }
     if (a === 'unflatten') return unflatten();
     if (a === 'revert') return revertToOriginal();
     if (b.dataset.sshape) { if (poly) finishPolygon(true); selShape = b.dataset.sshape; pixSel = null; drawUi(); return renderProps(); }
@@ -1556,6 +1592,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       case 'wandtol': wandTol = v; if (out) out.textContent = v; return;
       case 'erasewidth': eraserWidth = v; if (out) out.textContent = v; return;
       case 'curl': return setEffect('curl', v, { corner: 'br', size: 18 });
+      case 'reflection': return setEffect('reflection', v, { height: 35, opacity: 35, gap: 0 });
       case 'wm': return setEffect('watermark', v, { text: '© ' + new Date().getFullYear(), position: 'corner', opacity: 0.3 });
       case 'caption': return setEffect('caption', v, { text: captionText(), position: 'bottom' });
       case 'width': if (out) out.textContent = v; return edit((o) => { if (o.stroke) o.stroke.width = v; });
@@ -1598,6 +1635,20 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (c === 'redactstyle') return setRedactStyle(v);
     if (c.startsWith('redact:')) return setRedactCategory(c.slice(7), v);
     if (c.startsWith('rep:')) { const k = c.slice(4); replaceDraft[k] = k === 'to' ? v.toUpperCase() + 'FF' : v; return renderProps(); }
+    if (c.startsWith('outpx:')) {
+      // Tamanho de saída em píxeis (P16): a escala que dá essa largura ou altura, sem deformar.
+      const n = Math.max(8, Number(v) || 0), i = c.endsWith(':w') ? 0 : 1;
+      snapshot(); page.outputScale = Math.min(4, Math.max(0.05, n / page.size[i])); return change();
+    }
+    if (c === 'rotdeg') { rotDraft = Math.max(-359, Math.min(359, Number(v) || 0)); return; }
+    if (c === 'margin') { marginDraft = Math.max(1, Math.min(2000, Number(v) || 0)); return; }
+    if (c === 'canvason' || c === 'canvasfill') {
+      snapshot();
+      const color = props.querySelector('[data-c="canvasfill"]').value.toUpperCase() + 'FF';
+      const on = c === 'canvasfill' ? true : v;
+      page.canvas = { ...(page.canvas || { padding: 0 }), fill: on ? color : '#00000000' };
+      return change();
+    }
     if (c.startsWith('fx:')) { const [, type, key] = c.split(':'); snapshot(); fxOf(type)[key] = v; return change(); }
     if (c.startsWith('side:')) {
       const ed = fxOf('edge'); snapshot();

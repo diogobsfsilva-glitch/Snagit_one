@@ -136,7 +136,7 @@ ${body}
 </svg>`;
 
   // Arestas: sem equivalente vetorial → página inteira em raster (ainda assim um SVG válido).
-  if (page.effects.some((e) => e.type === 'edge' || e.type === 'perspective' || e.type === 'curl')) {
+  if (page.effects.some((e) => e.type === 'edge' || e.type === 'perspective' || e.type === 'curl' || e.type === 'reflection') || (page.canvas?.fill && !/00$/i.test(page.canvas.fill))) {
     const { canvas } = compose(page, images);
     return header(canvas.width, canvas.height, `<image width="${canvas.width}" height="${canvas.height}" href="${pngData(canvas)}"/>`);
   }
