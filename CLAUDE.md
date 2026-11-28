@@ -61,6 +61,8 @@ OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
 - ~~HDR~~ (feito: capturas de imagem em HDR com `hdr::tonemap` quando há EDR; `src/sck.rs`, `src/hdr.rs`).
 - ~~Miniaturas no Finder~~ (feitas: extensão de Quick Look em `app/thumbs-mac/`, compilada pelo
   `tauri.macos.conf.json`).
+- **Modo passos (`steps.rs`) e menus em cascata (`menus.rs`) no macOS:** por fazer (só Windows; ver
+  `docs/11` §2 e P1).
 - **Instalar no macOS:** apagar a app antiga antes de copiar a nova (copiar por cima invalida a assinatura
   dos executáveis): `rm -rf /Applications/Recorte.app && cp -R src-tauri/target/release/bundle/macos/Recorte.app /Applications/`.
 - **Permissões e recompilações:** com a assinatura local («-»), o macOS associa as permissões (Gravação do

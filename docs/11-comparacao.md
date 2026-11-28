@@ -1,0 +1,178 @@
+# 11 — Comparação com o site público da ferramenta original (novembro de 2026)
+
+Objetivo: confrontar o que o fabricante da ferramenta original anuncia hoje no seu site com a
+especificação (`03`), com o levantamento da versão instalada (`01`) e com o que o Recorte faz, para
+propor melhorias e correções. Descrições por palavras nossas (clean-room): não se copiam textos,
+imagens nem nomes de funcionalidades; o nome do produto só aparece nas fontes.
+
+## 0. Fontes e método
+
+Páginas públicas consultadas a 28/11/2026, sem iniciar sessão:
+
+| Página | Conteúdo usado |
+|---|---|
+| `techsmith.com/snagit/` | posicionamento, destaques, formatos, perguntas frequentes |
+| `techsmith.com/snagit/features/` | lista completa de funcionalidades por área, com as exclusivas de cada sistema |
+| `techsmith.com/snagit/whats-new/` (páginas 1–2) | novidades e correções de 2024.1 a 2026.1 |
+| `techsmith.com/snagit/system-requirements/` | requisitos de Windows e macOS |
+| `techsmith.com/learn/tutorials/snagit/` | índice dos tutoriais em vídeo (títulos, temas, durações) |
+| tutoriais «step-capture-outputs», «scrolling-capture», «speed-up-snagit-workflow» | saídas do guia de passos, modos de rolagem, personalização |
+| páginas de funcionalidade «step-recorder» e «smart-redact» | resumo do comportamento |
+
+**Limite:** os vídeos dos tutoriais não foram vistos (só os títulos, as durações e o texto das páginas).
+O que se afirma sobre a original vem do texto público; nada foi ensaiado nela para este documento.
+
+## 1. Resumo
+
+- **A lista pública já está quase toda coberta.** A tabela de funcionalidades da especificação (`03`
+  §13) foi construída a partir desta mesma lista, e o Recorte implementa a grande maioria em Windows e
+  macOS, tudo local, sem conta nem IA.
+- **Onde o Recorte vai além do anunciado:** a impressora virtual, o destaque e a seleção de elementos de
+  interface funcionam nos dois sistemas (a original anuncia-os só num); deteção de dados pessoais
+  portugueses (NIF, NISS, IBAN com dígito de controlo); formato de documento aberto e igual nos dois
+  sistemas.
+- **Correções ao nosso próprio estado (§2):** o modo passos e a captura de menus em cascata **não
+  existem no macOS** (o M6-B ficou incompleto nestes dois pontos), e três requisitos da v1 nunca foram
+  feitos nem registados como em falta (intervalo, dimensões exatas, cortar fora).
+- **A direção da original em 2025–2026** é o guia de passos como produto central: exportação editável
+  para processadores de texto e apresentações, anotações presas aos passos, cursor editável no guia.
+  É onde estão as melhorias com mais valor (§5).
+- **O resto das novidades** depende de nuvem, IA ou do ecossistema de vídeo do fabricante e fica fora,
+  coerente com as decisões já tomadas (nuvem, partilha por link, fundo da webcam).
+
+## 2. Correções ao estado do Recorte
+
+| Ponto | O que estava registado | Real | Proposta |
+|---|---|---|---|
+| Modo passos (STP-01) no macOS | M6-B «feito» | `steps.rs` só tem Windows (gancho de rato `WH_MOUSE_LL`); no macOS devolve «ainda não disponível» e o autoteste salta-o | P1 (§5) |
+| Menus em cascata (CAP-06) no macOS | M6-B «feito» | `menus.rs` só tem Windows; no macOS a lista de menus vem vazia | P1 (§5) |
+| CAP-05 intervalo (captura periódica) | requisito v1 | as predefinições só têm atraso (`delay_sec`); não há intervalo | P5 |
+| CAP-13 dimensões exatas | requisito v1 | a seleção tem proporções 16:9 e 4:3 com teclas, mas não tamanho fixo em píxeis nem campos para escrever | P5 |
+| RS-03 cortar fora | requisito v1 | não há ferramenta para tirar uma faixa e juntar as partes (o «aparar» só corta margens) | P5 |
+| Imagem da webcam e várias áreas / panorâmica no macOS | não referidos | o código é comum, mas o autoteste só os ensaia no Windows | ensaio à mão |
+
+## 3. Comparação por área
+
+Legenda: ✅ igual ou melhor · 🟡 parcial · ⬜ em falta · ⛔ fora de âmbito por decisão.
+
+### Captura
+
+| Funcionalidade (descrição nossa) | Original | Recorte |
+|---|---|---|
+| Região, janela, ecrã, todos os ecrãs | ambos | ✅ |
+| Atraso | ambos | ✅ |
+| Captura periódica | só Windows | ⬜ (CAP-05) |
+| Dimensões exatas / tamanho fixo | ambos | 🟡 proporções sim, tamanho fixo não (CAP-13) |
+| Rolagem automática e manual | ambos | ✅ automática (UIA/AX e roda) e panorâmica manual |
+| Menus e elementos de interface | menus nos dois; elementos só Windows | 🟡 elementos nos dois; menus em cascata só Windows |
+| Várias áreas numa captura | só Windows | ✅ Windows; macOS por ensaiar |
+| Imagem da webcam | só macOS | ✅ Windows; macOS por ensaiar |
+| Impressora virtual | só Windows (e não em Windows ARM) | ✅ Windows e macOS |
+| Cursor como objeto editável | ambos | ✅ |
+| Predefinições com atalhos | ambos | ✅ |
+| Guia de passos a partir dos cliques | ambos | 🟡 só Windows (P1) |
+
+### Guia de passos (a área que mais evoluiu na original)
+
+| Funcionalidade | Original | Recorte |
+|---|---|---|
+| Um passo por clique, numerado | ✅ | ✅ (Windows) |
+| Texto do passo preenchido automaticamente | sim (o modelo aceita textos longos) | ⬜ o texto fica vazio (P3) |
+| Cursor editável dentro do guia | sim (2025.3) | 🟡 o marcador do clique é editável; o cursor nos passos está por confirmar |
+| Anotações presas à secção, acompanham reordenar/apagar | sim (2025.2, Windows) | 🟡 cada passo é uma página; as anotações ficam na página, não há reordenação entre secções do guia |
+| Exportar PDF | sim | ✅ (também pesquisável) |
+| Exportar HTML | sim | ✅ autónomo, imagens embutidas |
+| Exportar Markdown | sim | ⬜ (P2) |
+| Exportar Word / Pages editável | sim | ⬜ (P2) |
+| Exportar PowerPoint / Keynote, um diapositivo por passo | sim (2026.1) | ⬜ (P2) |
+| Guia → vídeo | sim (editor de vídeo do fabricante) | 🟡 «vídeo a partir de imagens» existe; falta o atalho a partir do guia |
+
+### Edição e anotação
+
+| Funcionalidade | Original | Recorte |
+|---|---|---|
+| Setas, balões, formas, passos, carimbos, lupa, desfocar | ✅ | ✅ |
+| Destaque (escurecer/desfocar o resto) | só macOS | ✅ nos dois |
+| Informações da captura (app, data) | ✅ | ✅ legenda pré-preenchida |
+| Modelos | ✅ (biblioteca online) | ✅ locais, importar/exportar |
+| Estilos rápidos e temas da equipa | ✅ | ✅ temas (importar/exportar JSON) e favoritos |
+| Ocultação automática de dados | endereços, cartões, datas, emails, rostos, IP, telefones, números de segurança social, URL; escolher ocultar/desfocar/pixelizar; procurar o mesmo noutras capturas (2026.0, macOS) | 🟡 cartões, datas, emails, rostos, IP, telefones, URL, **NIF, NISS, IBAN**; falta **moradas**, a **escolha do estilo** e a aplicação **a várias capturas** (P4) |
+| Reconhecer, copiar e editar texto | ✅ | ✅ |
+| Mover elementos de interface | ✅ | ✅ «mover inteligente» |
+| Simplificar | ✅ | ✅ |
+| Cortar fora com junção | ✅ | ⬜ (RS-03, P5) |
+| Bordas e arestas | ✅ | ✅ |
+| Remover fundo | ✅ (com IA no macOS) | 🟡 só em interfaces, sem IA |
+| Lote | ✅ | ✅ |
+
+### Vídeo
+
+| Funcionalidade | Original | Recorte |
+|---|---|---|
+| Ecrã, microfone, som do sistema | ✅ | ✅ (macOS: microfone 15+, som por ensaiar à mão) |
+| Webcam em picture-in-picture, forma, trocar ecrã/câmara | ✅ | ✅ |
+| Moldura da webcam personalizável | macOS (2025.4) | 🟡 círculo com orla fixa (P9) |
+| Desfocar / substituir o fundo da webcam | macOS, com IA | ⛔ adiado (VID-10) |
+| Realce do cursor, cliques animados, desenhar a gravar | ✅ | ✅ |
+| Redução de ruído | ✅ (IA, em tempo real) | ✅ processamento de sinal clássico |
+| Multipista e editar o cursor depois | ✅ (no editor de vídeo do fabricante) | ✅ dentro da própria app |
+| Cortar, juntar, GIF, fotograma, vídeo de imagens | ✅ | ✅ |
+
+### Biblioteca, formatos e partilha
+
+| Funcionalidade | Original | Recorte |
+|---|---|---|
+| Biblioteca, pesquisa, filtros (data, app, site), etiquetas | ✅ | ✅ |
+| Mesmo ficheiro nos dois sistemas | ✅ | ✅ |
+| PNG, JPG, HEIF, TIFF, GIF, BMP, WebP, PDF, MP4 | ✅ | ✅ (e SVG) |
+| ICO, PSD, TGA e formatos antigos do Windows | ✅ (Windows) | ⬜ baixo valor |
+| Office, Teams, Slack, Dropbox, Google Drive, OneDrive | ✅ | 🟡 e-mail, FTP/SFTP e pasta; nuvem ⛔ (OUT-07) |
+| Link de partilha, comentários, coleções, legendas e capítulos com IA | ✅ (serviço do fabricante) | ⛔ (SHR-01) |
+| Biblioteca numa pasta sincronizada (OneDrive, Dropbox) | corrigido em 2025.3 | 🟡 escrita atómica, mas por ensaiar com uma pasta sincronizada (P6) |
+
+### Plataforma e empresa
+
+| Ponto | Original | Recorte |
+|---|---|---|
+| Windows | 10 22H2+, 11 (também ARM), Server 2016–2025; requer .NET e WebView2 | 10/11 x64 (WebView2); ARM64 previsto na especificação, mas o CI só compila x64 |
+| macOS | 15 Sequoia ou posterior | **14 Sonoma ou posterior** (mais largo) |
+| Ferramenta de implementação (desligar vídeo, partilhas, opções de instalação) | ✅ | ⬜ (P7) |
+| Acessibilidade (nomes para leitores de ecrã) e ajuda sem internet | melhorados em 2025.3 | 🟡 por auditar (P8) |
+
+## 4. Novidades da original desde a versão analisada
+
+| Quando | Novidade (descrição nossa) | Avaliação |
+|---|---|---|
+| 2025.0 | guia de passos; ocultação automática; redução de ruído com IA; fundo virtual da webcam; remover fundo de fotografias | passos e ocultação feitos; o resto depende de IA ⛔ |
+| 2025.0 | partilha com um clique para OneDrive empresarial e Google Drive, configurável pela empresa | nuvem ⛔ |
+| 2025.2 | anotações presas às secções do guia | P1/P2 |
+| 2025.3 | cursor editável no guia; guia para Word; vários ficheiros de uma vez para o editor de vídeo | P2; o envio para o editor de vídeo não se aplica |
+| 2025.4 | moldura da webcam; recursos (carimbos, modelos, temas) dentro da app; imagens para o editor de vídeo online | P9; recursos online ⛔ |
+| 2026.0 | ocultação: procurar o mesmo conteúdo noutras capturas | P4 |
+| 2026.1 | guia para PowerPoint, um diapositivo editável por passo; gravações abertas no editor de vídeo | P2; o editor de vídeo não se aplica |
+
+As correções publicadas também apontam para riscos a ensaiar aqui: gravar a biblioteca numa pasta
+sincronizada, sair a meio de uma gravação automática, o cursor a aparecer nos passos com «capturar
+cursor» desligado, falhas com monitores HDR e o cursor capturado com um bocado do fundo.
+
+## 5. Propostas, por valor e esforço
+
+| # | Proposta | Valor | Esforço | Notas |
+|---|---|---|---|---|
+| **P1** | **Modo passos e menus em cascata no macOS** | alto | médio | Cliques globais por `CGEventTap` (pede Acessibilidade, já tratada); janela sob o clique pelo `ax.rs`/xcap; captura pelo ScreenCaptureKit. Menus: janelas de menu na camada de menus do ScreenCaptureKit. Fecha o M6-B de verdade |
+| **P2** | **Saídas editáveis do guia**: Markdown, Word (`.docx`) e PowerPoint (`.pptx`), um diapositivo por passo | alto | médio | Os três são ZIP + XML ou texto: dá com o `zip` que já existe, sem dependências novas. O Keynote e o Pages abrem `.pptx`/`.docx` |
+| **P3** | **Texto automático do passo** a partir do elemento clicado (p. ex. «Clicar em "Guardar"») | alto | médio | O nome e o papel do elemento já vêm da UI Automation / Acessibilidade (`uia.rs`, `ax.rs`); texto em pt-PT e en-US |
+| P4 | Ocultação: escolher **ocultar a preto, desfocar ou pixelizar**; **moradas** (códigos postais portugueses, «Rua», «Av.», números de porta); **aplicar a várias capturas** escolhidas na biblioteca | médio | baixo–médio | Tudo local, sem IA |
+| P5 | Requisitos v1 em falta: **intervalo** (CAP-05), **dimensões exatas** (CAP-13: campos L×A e tamanhos guardados) e **cortar fora** (RS-03, com as arestas que já existem) | médio | baixo cada | Fecham a v1 |
+| P6 | **Ensaios de robustez** sugeridos pelas correções da original: biblioteca em pasta sincronizada (OneDrive, Dropbox, iCloud), sair durante a gravação automática, passos sem cursor, monitores HDR | médio | baixo | Acrescentar ao autoteste onde der |
+| P7 | **Definições geridas para empresas**: um ficheiro de política (desligar vídeo, partilhas, OCR automático; fixar a pasta da biblioteca) lido no arranque | médio | médio | Útil antes de distribuir numa organização |
+| P8 | **Acessibilidade e ajuda local**: nomes acessíveis em todos os botões e separadores, navegação por teclado e uma ajuda em HTML local | médio | baixo–médio | |
+| P9 | **Moldura da webcam** (cor e espessura) na gravação e na multipista | baixo | baixo | |
+| P10 | Formatos ICO e PSD (uma camada) | baixo | baixo | só se alguém pedir |
+
+**Fora de âmbito (decisões em vigor):** link de partilha com comentários e coleções (SHR-01), serviços
+na nuvem (OUT-07), legendas e capítulos com IA, fundo da webcam (VID-10), recursos online e a ligação
+ao editor de vídeo do fabricante.
+
+**Ordem sugerida:** P1 → P2 → P3 (o guia de passos completo nos dois sistemas), depois P5 e P4, e P6
+antes de cada versão.
