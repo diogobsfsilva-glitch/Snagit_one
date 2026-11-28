@@ -215,6 +215,10 @@ Só estrutura e metadados do pacote, sem a abrir nem descompilar código: `Info.
 | Atualizações automáticas (Sparkle) | ⬜ depois de haver versões publicadas e assinadas |
 | Nuvem, contas, link de partilha, iCloud, câmara virtual e fundo da webcam por IA (`TSCAccount`, `TSCSharing`, `GTL`, `NSUbiquitousContainers`, `VirtualDeviceKit`, `TSCAIEngine`) | ⛔ adiados (OUT-07, SHR-01, VID-10; sem modelos de IA) |
 
+Ensaiadas à mão pelo titular no macOS (28 de novembro de 2026): P14 a P21 a funcionar, incluindo a
+partilha do sistema e «Abrir com → Recorte». Por fazer no Windows: partilha do sistema (P20) e «Abrir com»
+com a app aberta (P18, precisa de instância única).
+
 ### Com a app aberta (menus e janela do editor, novembro de 2026)
 
 Abri o editor sem iniciar sessão nem mexer em nada, li os menus pela Acessibilidade do macOS e
