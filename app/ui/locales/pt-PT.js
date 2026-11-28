@@ -379,6 +379,8 @@ export default {
   'library.show': 'Mostrar',
   'library.apps': 'Aplicações',
   'library.tags': 'Etiquetas',
+  'library.rename': 'Mudar o nome',
+  'library.duplicate': 'Duplicar',
   'hud.q.cursor': 'Cursor',
   'hud.q.copy': 'Copiar',
   'hud.q.studio': 'Estúdio',

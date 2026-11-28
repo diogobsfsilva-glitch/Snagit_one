@@ -208,8 +208,8 @@ Só estrutura e metadados do pacote, sem a abrir nem descompilar código: `Info.
 | **Imagem nova em branco** (`NewImagePrompt`) | ⬜ (P17) |
 | **Carimbos próprios** com palavras-chave e arquivos de carimbos (`StampKeywordEditor`, `.snagitstamps`) | ⬜ só «Inserir imagem» (P17) |
 | **Editor de temas** (`ThemeEditorV2`) | 🟡 importar e exportar JSON (P17) |
-| **Mudar o nome** de uma captura na biblioteca (`RenameViewController`) | ⬜ (P18) |
-| **Abrir imagens a partir do Finder/Explorador** (PNG, JPG, HEIF, TIFF, GIF, BMP, WebP, MP4, MOV em `CFBundleDocumentTypes`) | ⬜ sem associações de ficheiros (P18) |
+| **Mudar o nome** de uma captura na biblioteca (`RenameViewController`) | ✅ ✎ no cartão (P18) |
+| **Abrir imagens a partir do Finder/Explorador** (PNG, JPG, HEIF, TIFF, GIF, BMP, WebP, MP4, MOV em `CFBundleDocumentTypes`) | ✅ no macOS: «Abrir com» o Recorte (imagens) e os `.rcx` (P18); no Windows, só pela linha de comandos até haver instância única |
 | **Enviar para Fotografias** (`NSPhotoLibraryUsageDescription`) | ⬜ (P18) |
 | Barra de ferramentas personalizável (`ToolbarCustomizeHeaderView`) | ⬜ pouco valor |
 | Atualizações automáticas (Sparkle) | ⬜ depois de haver versões publicadas e assinadas |
@@ -228,7 +228,7 @@ Recorte:
 | Objetos: agrupar e desagrupar, bloquear, alinhar entre si, «achatar» (fundir as anotações na imagem) e desfazer o achatamento (Imagem) | ✅ seleção de vários (Shift+clique, arrastar no vazio, Ctrl/⌘+A), agrupar, bloquear, alinhar entre si, achatar e desachatar (P19) |
 | Colar no mesmo lugar, colar com o mesmo estilo, selecionar todos os objetos, inverter a seleção (Editar) | ✅ copiar/colar objetos, colar no mesmo lugar, selecionar todos (P19); sem «colar com o mesmo estilo» nem inverter |
 | Reverter para o guardado e para a captura original (Editar) | ✅ reverter para o original (P19); o guardado é o próprio desfazer |
-| Duplicar uma captura (Arquivo) | ⬜ (P18) |
+| Duplicar uma captura (Arquivo) | ✅ ⧉ no cartão (P18) |
 | Partilha do sistema: AirDrop, Mail, Mensagens, Notas, Fotografias, Lembretes… (Compartilhar) | ✅ «Partilhar com o sistema…» no macOS (`NSSharingServicePicker`), ensaiada à mão; no Windows falta, por compilar e ensaiar no CI (P20) |
 | Vídeo: velocidade de reprodução, silenciar e «criar cópia sem som» (Vídeo) | ⬜ (P21) |
 | Texto sublinhado e rasurado, alinhamento vertical (Texto) | ⬜ negrito, itálico e alinhamento horizontal (P21) |
@@ -255,7 +255,7 @@ Recorte:
 | ✅ P15 | **Balde de tinta** (preenchimento contíguo com tolerância) e **borracha** de píxeis | médio | baixo–médio | reaproveita o `pixels.js` |
 | ✅ P16 | **Tela e geometria**: cor e margem da tela, rodar por ângulo, redimensionar em píxeis, efeito reflexo | médio | baixo–médio | |
 | P17 | **Conteúdos próprios**: imagem nova em branco, carimbos próprios com palavras-chave, editor de temas | médio | médio | |
-| P18 | **Integração no sistema**: mudar o nome e duplicar na biblioteca, abrir imagens a partir do Finder/Explorador | médio | baixo–médio | as associações mexem na configuração do Tauri |
+| ✅ P18 (macOS) | **Integração no sistema**: mudar o nome e duplicar na biblioteca, abrir imagens a partir do Finder/Explorador | médio | baixo–médio | as associações mexem na configuração do Tauri |
 | ✅ P19 | **Objetos**: agrupar, bloquear, alinhar entre si, achatar/desachatar, colar no mesmo lugar, selecionar todos, reverter para a captura original | médio | médio | |
 | ✅ P20 (macOS) | **Partilha do sistema** (macOS: AirDrop, Mensagens, Notas, Fotografias…; Windows: Partilhar) | médio | baixo–médio | `NSSharingServicePicker` / `DataTransferManager` |
 | P21 | **Pormenores**: velocidade e silêncio no vídeo, cópia sem som; texto sublinhado e rasurado, alinhamento vertical | baixo | baixo | |

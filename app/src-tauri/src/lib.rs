@@ -1662,6 +1662,42 @@ fn selftest_video(app: &AppHandle) -> Value {
     run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
 }
 
+/// Autoteste de abrir um ficheiro de fora, mudar o nome e duplicar (P18), na biblioteca temporária do
+/// autoteste: uma imagem PNG fictícia vira documento com o nome dela, que depois muda de nome e se duplica.
+fn selftest_library_files(app: &AppHandle) -> Value {
+    let run = || -> Result<Value, String> {
+        let dir = state(app).data_dir.join("ficheiros-autoteste");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let png = dir.join("ensaio externo.png");
+        image::RgbaImage::from_pixel(40, 30, image::Rgba([30, 120, 200, 255])).save(&png).map_err(|e| e.to_string())?;
+        open_external(app, &png)?;
+        flush_writer(app);
+        let opened = state(app).open_doc.lock().as_ref().map(|o| o.path.clone()).ok_or("nada aberto")?;
+        let named = opened.file_stem().map(|s| s.to_string_lossy() == "ensaio externo").unwrap_or(false);
+        let st = state(app);
+        let id = {
+            let mut g = st.library.lock();
+            let lib = g.as_mut().ok_or("biblioteca indisponível")?;
+            lib.index_file(&opened)?;
+            library::item_id(&opened)
+        };
+        let new_id = library_rename(app.clone(), id, "ensaio renomeado".into())?;
+        let renamed = state(app).library.lock().as_ref().and_then(|l| l.path_of(&new_id)).ok_or("sem o renomeado")?;
+        let dup_id = library_duplicate(app.clone(), new_id.clone())?;
+        let dup = state(app).library.lock().as_ref().and_then(|l| l.path_of(&dup_id)).ok_or("sem a cópia")?;
+        let open_follows = state(app).open_doc.lock().as_ref().map(|o| o.path == renamed).unwrap_or(false);
+        let pass = named && renamed.is_file() && !opened.exists() && dup.is_file() && open_follows
+            && dup.file_stem().map(|s| s.to_string_lossy().starts_with("ensaio renomeado (")).unwrap_or(false);
+        for p in [&renamed, &dup] {
+            let _ = std::fs::remove_file(p);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        Ok(json!({ "named": named, "renamed": renamed.file_name().map(|n| n.to_string_lossy().to_string()), "duplicate": dup.file_name().map(|n| n.to_string_lossy().to_string()), "open_follows": open_follows, "pass": pass }))
+    };
+    run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
+}
+
 /// Autoteste do destino automático (P11): uma imagem sintética gravada em JPG numa pasta temporária,
 /// duas vezes com o mesmo nome (a segunda fica «(2)»).
 fn selftest_auto_output(app: &AppHandle) -> Value {
@@ -2669,6 +2705,105 @@ fn library_trash(app: AppHandle, id: String) -> Result<(), String> {
     drop(g);
     let _ = app.emit("library:changed", Value::Null);
     Ok(())
+}
+
+/// Caminho livre na pasta: `base.ext`, ou `base (2).ext`, `base (3).ext`…
+fn free_path(dir: &Path, base: &str, ext: &str) -> PathBuf {
+    (1..10_000)
+        .map(|n| dir.join(if n == 1 { format!("{base}.{ext}") } else { format!("{base} ({n}).{ext}") }))
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| dir.join(format!("{base}-{}.{ext}", uuid::Uuid::new_v4())))
+}
+
+/// Mudar o nome de uma captura na biblioteca (P18): o ficheiro (e as pistas, num vídeo) muda de nome na
+/// mesma pasta. Devolve o id novo. Recusa um nome que já exista.
+#[tauri::command]
+fn library_rename(app: AppHandle, id: String, name: String) -> Result<String, String> {
+    let st = state(&app);
+    let base = share::safe_name(name.trim());
+    let mut g = st.library.lock();
+    let lib = g.as_mut().ok_or("biblioteca indisponível")?;
+    let path = lib.path_of(&id).ok_or("item desconhecido")?;
+    let ext = path.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
+    let dest = path.with_file_name(format!("{base}.{ext}"));
+    if dest == path {
+        return Ok(id);
+    }
+    if dest.exists() {
+        return Err(loc(&app, "Já existe uma captura com esse nome."));
+    }
+    std::fs::rename(&path, &dest).map_err(|e| e.to_string())?;
+    let tracks = multitrack::tracks_dir(&path);
+    if tracks.is_dir() {
+        let _ = std::fs::rename(&tracks, multitrack::tracks_dir(&dest));
+    }
+    lib.remove(&id)?;
+    lib.index_file(&dest)?;
+    drop(g);
+    if let Some(o) = st.open_doc.lock().as_mut().filter(|o| o.path == path) {
+        o.path = dest.clone();
+    }
+    let _ = app.emit("library:changed", Value::Null);
+    Ok(library::item_id(&dest))
+}
+
+/// Duplicar uma captura (P18): cópia do ficheiro na mesma pasta, «nome (cópia)». Devolve o id da cópia.
+/// ponytail: num vídeo multipista só se copia o vídeo final, não as pistas.
+#[tauri::command]
+fn library_duplicate(app: AppHandle, id: String) -> Result<String, String> {
+    let st = state(&app);
+    let mut g = st.library.lock();
+    let lib = g.as_mut().ok_or("biblioteca indisponível")?;
+    let path = lib.path_of(&id).ok_or("item desconhecido")?;
+    let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+    let ext = path.extension().map(|e| e.to_string_lossy().to_string()).unwrap_or_default();
+    let copy = i18n::tr(&lang(&app), "cópia", "copy");
+    let dest = free_path(path.parent().ok_or("caminho sem pasta")?, &format!("{stem} ({copy})"), &ext);
+    std::fs::copy(&path, &dest).map_err(|e| e.to_string())?;
+    lib.index_file(&dest)?;
+    drop(g);
+    let _ = app.emit("library:changed", Value::Null);
+    Ok(library::item_id(&dest))
+}
+
+/// Imagens que se abrem a partir do Finder/Explorador ou da linha de comandos (P18).
+const OPEN_IMAGE_EXT: [&str; 8] = ["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp"];
+
+/// Abre um ficheiro vindo de fora no Estúdio (P18): um documento `.rcx` (copiado para a biblioteca se
+/// estiver fora dela) ou uma imagem, que passa a documento novo na biblioteca com o nome do ficheiro.
+fn open_external(app: &AppHandle, path: &Path) -> Result<(), String> {
+    let st = state(app);
+    let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let lib_dir = st.settings.lock().library_dir.clone();
+    let stem = path.file_stem().map(|s| share::safe_name(&s.to_string_lossy())).unwrap_or_else(|| "recorte".into());
+    let (doc_path, doc) = if ext == document::EXTENSION {
+        let doc_path = if path.starts_with(&lib_dir) {
+            path.to_path_buf()
+        } else {
+            let dest = free_path(&lib_dir, &stem, document::EXTENSION);
+            std::fs::create_dir_all(&lib_dir).map_err(|e| e.to_string())?;
+            std::fs::copy(path, &dest).map_err(|e| e.to_string())?;
+            dest
+        };
+        let doc = Document::load(&doc_path)?;
+        if let Some(lib) = st.library.lock().as_mut() {
+            let _ = lib.index_file(&doc_path);
+        }
+        (doc_path, doc)
+    } else if OPEN_IMAGE_EXT.contains(&ext.as_str()) {
+        let img = image::open(path).map_err(|e| format!("{}: {e}", path.display()))?.to_rgba8();
+        let source = Source { app: i18n::tr(&lang(app), "Ficheiro", "File"), ..Default::default() };
+        let doc = Document::from_capture(&Rgba { width: img.width(), height: img.height(), data: img.as_raw() }, 1.0, None, source, APP_VERSION)?;
+        let doc_path = free_path(&lib_dir, &stem, document::EXTENSION);
+        queue_write(app, WriteJob::Save { path: doc_path.clone(), doc: Box::new(doc.clone()) });
+        (doc_path, doc)
+    } else {
+        return Err(loc(app, "Este tipo de ficheiro não se abre no Recorte."));
+    };
+    *st.open_doc.lock() = Some(OpenDoc { path: doc_path.clone(), doc });
+    let seq = st.seq.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = app.emit_to("studio", "studio:open", json!({ "path": doc_path, "seq": seq, "fromCapture": false, "selftest": false }));
+    show_studio(app.clone())
 }
 
 /// Exporta a página renderizada (PNG no corpo) para o formato pedido nos cabeçalhos.
@@ -3820,13 +3955,14 @@ fn finish_selftest(app: &AppHandle) {
     report["multitrack"] = selftest_multitrack(app);
     report["quit_while_recording"] = selftest_quit(app);
     report["auto_output"] = selftest_auto_output(app);
+    report["library_files"] = selftest_library_files(app);
     report["hdr"] = selftest_hdr();
     report["steps"] = selftest_steps(app);
     report["menu"] = selftest_menu();
     report["thumbs"] = selftest_thumbs(app);
     report["printer"] = selftest_printer(app);
     report["panorama"] = selftest_panorama(app);
-    let m4_ok = ["menu", "panorama", "thumbs", "printer", "multitrack", "quit_while_recording", "auto_output"].iter().all(|k| report[*k]["skipped"].is_string() || report[*k]["pass"].as_bool().unwrap_or(false));
+    let m4_ok = ["menu", "panorama", "thumbs", "printer", "multitrack", "quit_while_recording", "auto_output", "library_files"].iter().all(|k| report[*k]["skipped"].is_string() || report[*k]["pass"].as_bool().unwrap_or(false));
     let steps_ok = report["steps"]["skipped"].is_string() || report["steps"]["pass"].as_bool().unwrap_or(false);
     let video_ok = report["video"]["skipped"].is_string() || report["video"]["pass"].as_bool().unwrap_or(false);
     let hdr_ok = report["hdr"]["pass"].as_bool().unwrap_or(true);
@@ -4013,6 +4149,8 @@ pub fn run() {
             share_open_with,
             share_email,
             share_system,
+            library_rename,
+            library_duplicate,
             import_snagx,
             printer_status,
             printer_setup,
@@ -4145,6 +4283,20 @@ pub fn run() {
             if !screen_permission(true) {
                 eprintln!("[recorte] sem permissão de Gravação do ecrã (macOS)");
             }
+            // Ficheiros na linha de comandos (P18): `recorte imagem.png`; no Windows é assim que chega um
+            // «Abrir com». Espera um pouco para o Estúdio estar carregado.
+            // ponytail: sem instância única no Windows, abrir um ficheiro com a app já aberta lança outra.
+            if !selftest {
+                for p in std::env::args().skip(1).filter(|a| !a.starts_with('-')).map(PathBuf::from).filter(|p| p.is_file()) {
+                    let h = handle.clone();
+                    std::thread::spawn(move || {
+                        std::thread::sleep(Duration::from_millis(1500));
+                        if let Err(e) = open_external(&h, &p) {
+                            let _ = h.emit("capture:error", e);
+                        }
+                    });
+                }
+            }
             if selftest {
                 start_selftest(handle);
             }
@@ -4163,15 +4315,35 @@ pub fn run() {
         .run(|app, event| {
             // Saída pedida pelo sistema ou pelo utilizador (Cmd+Q, Dock, fim da sessão): guardar primeiro.
             // A do `app.exit(0)` de `quit_gracefully` traz código e segue.
-            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = &event {
                 api.prevent_exit();
                 quit_gracefully(app);
+            }
+            // Ficheiros abertos a partir do Finder («Abrir com», arrastar para o ícone) (P18).
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = &event {
+                for u in urls {
+                    if let Ok(p) = u.to_file_path() {
+                        if let Err(e) = open_external(app, &p) {
+                            let _ = app.emit("capture:error", e);
+                        }
+                    }
+                }
             }
         });
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn nome_livre_na_pasta() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(super::free_path(d.path(), "a", "png"), d.path().join("a.png"));
+        std::fs::write(d.path().join("a.png"), b"x").unwrap();
+        std::fs::write(d.path().join("a (2).png"), b"x").unwrap();
+        assert_eq!(super::free_path(d.path(), "a", "png"), d.path().join("a (3).png"));
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn sistema_com_versao() {

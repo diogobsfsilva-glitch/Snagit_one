@@ -93,6 +93,7 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin, onBatch, o
         <div class="thumb"><img loading="lazy" src="${frameUrl('thumb/' + it.id, bust)}" alt="">${it.kind === 'video' ? `<span class="badge">▶ ${dur(it.durationMs)}</span>` : ''}</div>
         <figcaption><b>${esc(it.app || it.name)}</b><span>${timeLabel(it.createdAt)} · ${it.width}×${it.height}</span>
         ${it.tags.length ? `<span class="tags">${it.tags.map((tag) => '#' + esc(tag)).join(' ')}</span>` : ''}</figcaption>
+        <span class="card-acts"><button data-rename="${it.id}" title="${t('library.rename')}">✎</button><button data-dup="${it.id}" title="${t('library.duplicate')}">⧉</button></span>
         <button class="trash" data-trash="${it.id}" title="${t('library.trash.title')}" aria-label="${t('library.trash')}">✕</button>
       </figure>`;
     }
@@ -114,6 +115,29 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin, onBatch, o
     refresh();
   });
   grid.addEventListener('click', async (e) => {
+    // Mudar o nome (P18): o título do cartão passa a um campo; Enter grava, Esc desiste.
+    const ren = e.target.closest('[data-rename]');
+    if (ren) {
+      e.stopPropagation();
+      const it = items.find((i) => i.id === ren.dataset.rename), cap = ren.closest('.card').querySelector('figcaption b');
+      const input = document.createElement('input'); input.value = it.name; input.className = 'rename';
+      input.setAttribute('aria-label', t('library.rename'));
+      cap.replaceWith(input); input.focus(); input.select();
+      let done = false;
+      const finish = async (save) => {
+        if (done) return; done = true;
+        if (save && input.value.trim() && input.value.trim() !== it.name) {
+          try { await invoke('library_rename', { id: it.id, name: input.value.trim() }); } catch (x) { window.alert?.(String(x)); }
+        }
+        refresh();
+      };
+      input.addEventListener('keydown', (k) => { k.stopPropagation(); if (k.key === 'Enter') finish(true); if (k.key === 'Escape') finish(false); });
+      input.addEventListener('click', (k) => k.stopPropagation());
+      input.addEventListener('blur', () => finish(true));
+      return;
+    }
+    const dup = e.target.closest('[data-dup]');
+    if (dup) { e.stopPropagation(); await invoke('library_duplicate', { id: dup.dataset.dup }); return refresh(); }
     const trash = e.target.closest('[data-trash]');
     if (trash) {
       e.stopPropagation();

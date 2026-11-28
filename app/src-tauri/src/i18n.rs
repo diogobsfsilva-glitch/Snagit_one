@@ -32,6 +32,8 @@ pub fn tr(lang: &str, pt: &str, en: &str) -> String {
 
 /// Mensagens conhecidas (início em pt-PT → texto em en-US).
 const MESSAGES: &[(&str, &str)] = &[
+    ("Já existe uma captura com esse nome.", "A capture with that name already exists."),
+    ("Este tipo de ficheiro não se abre no Recorte.", "Recorte can't open this type of file."),
     ("A gravação de vídeo foi desligada pela sua organização.", "Video recording was turned off by your organization."),
     ("O envio foi desligado pela sua organização.", "Sending was turned off by your organization."),
     ("esta gravação não tem pistas", "this recording has no tracks"),

@@ -114,6 +114,10 @@ body[data-view="library"] .view-editor, body[data-view="editor"] .view-library {
 .card .tags { color: var(--accent) !important; }
 .card .trash { position: absolute; top: 6px; right: 6px; padding: 2px 7px; opacity: 0; background: rgba(0,0,0,.6); }
 .card:hover .trash { opacity: 1; }
+.card .card-acts { position: absolute; top: 6px; left: 6px; display: flex; gap: 4px; opacity: 0; }
+.card .card-acts button { padding: 2px 7px; background: rgba(0,0,0,.6); }
+.card:hover .card-acts, .card:focus-within .card-acts { opacity: 1; }
+.card input.rename { width: 100%; font: inherit; }
 
 /* rodapé */
 .bottombar { background: var(--panel); border-top: 1px solid var(--line); }

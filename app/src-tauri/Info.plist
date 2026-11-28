@@ -29,5 +29,38 @@
       </dict>
     </dict>
   </array>
+  <!-- Abrir a partir do Finder (P18): os .rcx são do Recorte; as imagens só aparecem em «Abrir com». -->
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Documento do Recorte</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Owner</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>pt.recorte.documento</string>
+      </array>
+    </dict>
+    <dict>
+      <key>CFBundleTypeName</key>
+      <string>Imagem</string>
+      <key>CFBundleTypeRole</key>
+      <string>Editor</string>
+      <key>LSHandlerRank</key>
+      <string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array>
+        <string>public.png</string>
+        <string>public.jpeg</string>
+        <string>com.compuserve.gif</string>
+        <string>com.microsoft.bmp</string>
+        <string>public.tiff</string>
+        <string>org.webmproject.webp</string>
+      </array>
+    </dict>
+  </array>
 </dict>
 </plist>

@@ -79,6 +79,8 @@
       if (a.query.sort === 'name') list.sort((x, y) => x.name.localeCompare(y.name)); else if (a.query.sort === 'oldest') list.reverse();
       return list.slice(0, a.query.limit || 999);
     },
+    library_rename: (a) => { const it = items.find((i) => i.id === a.id); if (it) it.name = a.name; window.__renamed = a; return a.id; },
+    library_duplicate: (a) => { const it = items.find((i) => i.id === a.id); const c = { ...it, id: it.id + '-c', name: it.name + ' (cópia)' }; items.splice(items.indexOf(it) + 1, 0, c); return c.id; },
     library_facets: () => ({ apps: [['Navegador', 3], ['Folha de cálculo', 1], ['Editor de texto', 1], ['Correio', 1]], tags: [['fatura', 3]], sites: [['exemplo.pt', 2], ['outro.test', 1]], total: items.length }),
     library_scan: () => 0, library_trash: () => null, export_image: (b, o) => { window.__lastExport = { bytes: b, headers: o?.headers }; return 'C:\\exemplo\\export.' + (o?.headers?.['x-format'] || 'png'); }, clipboard_copy: () => null,
     share_email: (b, o) => { window.__email = { size: b.length, headers: o?.headers }; return 'opened'; },
