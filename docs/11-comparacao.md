@@ -279,6 +279,7 @@ por menu e atalhos de vista (biblioteca/editor), procura (⌘F) e revelar na bib
 | ✅ P21 | **Pormenores**: velocidade e silêncio no vídeo, cópia sem som; texto sublinhado e rasurado, alinhamento vertical | baixo | baixo | |
 | ✅ P22 (macOS) | **Barra de menus nativa** (macOS; no Windows, menu da janela): Recorte, Ficheiro, Editar, Imagem, Vídeo, Texto, Partilhar, Ver, Janela, Ajuda, em pt-PT/en-US, com os atalhos do Estúdio | alto | médio | hoje é a barra por omissão, em inglês |
 | ✅ P23 | **Pequenas faltas vistas nos menus**: fonte por texto, inverter a seleção de píxeis, colar com o mesmo estilo, atalhos de vista (⌘1/⌘2), procurar (⌘F), revelar na biblioteca | baixo–médio | baixo | |
+| ✅ P24 | **Opções das ferramentas** como as da original (painéis lidos pela Acessibilidade, com ícones e textos próprios): seleção com ícones de forma, fundo transparente ou preenchido e mesma cor em toda a imagem; balde com opacidade e conta-gotas; pontas da seta por tipo e tamanho; contorno do texto; cores e bico do balão; passo quadrado e «recomeçar em 1»; cor à volta do foco; borracha quadrada; desfocar oval; realce à mão livre; caneta suavizada | médio | médio | por fazer: «ajustar ao objeto» e «aplicar só ao texto» |
 
 **Fora de âmbito (decisões em vigor):** link de partilha com comentários e coleções (SHR-01), serviços
 na nuvem (OUT-07), legendas e capítulos com IA, fundo da webcam (VID-10), recursos online e a ligação
