@@ -101,7 +101,7 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
         ${['windows', 'macos'].includes(info.platform) ? `<h3>${t('settings.printer')}</h3><p class="hint">${t(info.platform === 'macos' ? 'settings.printer.hintMac' : 'settings.printer.hint')}</p>
           <div class="row"><span data-printer-state>…</span><span class="grow"></span><button type="button" data-printer>…</button></div>` : ''}
         ${info.platform === 'windows' ? `<h3>${t('settings.thumbs')}</h3>
-          <label class="check"><input type="checkbox" data-thumbs disabled> ${t('settings.thumbs.on')}</label><small class="hint" data-thumbs-msg></small>` : `<p class="hint">${t('settings.sharing.macLater')}</p>`}
+          <label class="check"><input type="checkbox" data-thumbs disabled> ${t('settings.thumbs.on')}</label><small class="hint" data-thumbs-msg></small>` : info.platform === 'macos' ? `<h3>${t('settings.thumbs.macTitle')}</h3><p class="hint">${t('settings.thumbs.mac')}</p>` : ''}
       </section>
       <p class="err" data-err></p>
       <footer><button value="cancel">${t('common.cancel')}</button><button type="button" class="primary" data-save>${t('common.save')}</button></footer>

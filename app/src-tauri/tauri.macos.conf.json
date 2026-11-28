@@ -1,0 +1,12 @@
+{
+  "build": {
+    "beforeBundleCommand": "sh thumbs-mac/build.sh"
+  },
+  "bundle": {
+    "macOS": {
+      "files": {
+        "PlugIns/RecorteMiniaturas.appex": "../thumbs-mac/build/RecorteMiniaturas.appex"
+      }
+    }
+  }
+}

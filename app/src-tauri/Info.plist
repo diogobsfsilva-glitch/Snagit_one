@@ -7,5 +7,27 @@
   <string>O Recorte usa a câmara só quando escolhe «Imagem da webcam», para tirar a imagem.</string>
   <key>NSMicrophoneUsageDescription</key>
   <string>O Recorte usa o microfone só quando grava vídeo com som ou uma narração.</string>
+  <!-- Tipo dos documentos .rcx, para o Finder os reconhecer e a extensão de miniaturas os servir. -->
+  <key>UTExportedTypeDeclarations</key>
+  <array>
+    <dict>
+      <key>UTTypeIdentifier</key>
+      <string>pt.recorte.documento</string>
+      <key>UTTypeDescription</key>
+      <string>Documento do Recorte</string>
+      <key>UTTypeConformsTo</key>
+      <array>
+        <string>public.data</string>
+        <string>public.content</string>
+      </array>
+      <key>UTTypeTagSpecification</key>
+      <dict>
+        <key>public.filename-extension</key>
+        <array>
+          <string>rcx</string>
+        </array>
+      </dict>
+    </dict>
+  </array>
 </dict>
 </plist>
