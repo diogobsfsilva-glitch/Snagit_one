@@ -2895,6 +2895,47 @@ async fn open_text_file(app: AppHandle, filter: String, ext: String) -> Result<O
 }
 
 /// Grava a imagem renderizada numa pasta de partilha temporária e devolve o caminho.
+/// Partilha do sistema (P20): o menu do macOS com AirDrop, Mail, Mensagens, Notas, Fotografias…, junto
+/// ao ponto (x, y em píxeis CSS da janela) onde se clicou. Cabeçalhos: x-name, x-x, x-y.
+/// ponytail: no Windows (DataTransferManager) fica para quando o CI o puder compilar e ensaiar.
+#[tauri::command]
+async fn share_system(app: AppHandle, window: tauri::WebviewWindow, request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    state(&app).policy.sharing().map_err(|e| loc(&app, &e))?;
+    let InvokeBody::Raw(png) = request.body() else { return Err("corpo binário esperado".into()) };
+    let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(percent_decode);
+    let name = header("x-name").unwrap_or_else(|| "recorte".into());
+    let at = (header("x-x").and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0), header("x-y").and_then(|v| v.parse::<f64>().ok()).unwrap_or(0.0));
+    let path = share_file(&app, png, &name)?;
+    upload::record(&state(&app).data_dir, "system", &name, "", None);
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::AnyThread;
+        use objc2_app_kit::{NSSharingServicePicker, NSWindow};
+        use objc2_foundation::{NSArray, NSPoint, NSRect, NSRectEdge, NSSize, NSString, NSURL};
+        let ns = window.ns_window().map_err(|e| e.to_string())? as usize;
+        let file = path.to_string_lossy().to_string();
+        return sck::on_main(move |_| -> Result<(), String> {
+            let w = unsafe { &*(ns as *const NSWindow) };
+            let view = w.contentView().ok_or("janela sem vista")?;
+            let url = NSURL::fileURLWithPath(&NSString::from_str(&file));
+            let items = NSArray::from_retained_slice(&[objc2::rc::Retained::into_super(objc2::rc::Retained::into_super(url))]);
+            let picker = unsafe { NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &items) };
+            // As coordenadas da vista contam de baixo para cima; as do clique, de cima para baixo.
+            let h = view.frame().size.height;
+            let rect = NSRect::new(NSPoint::new(at.0, h - at.1), NSSize::new(1.0, 1.0));
+            picker.showRelativeToRect_ofView_preferredEdge(rect, &view, NSRectEdge::MinY);
+            // O menu fica aberto depois de esta função voltar: o seletor não pode ser libertado já.
+            std::mem::forget(picker); // ponytail: um objeto pequeno por partilha
+            Ok(())
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (window, at, path);
+        Err("A partilha do sistema ainda não está disponível neste sistema.".into())
+    }
+}
+
 fn share_file(app: &AppHandle, png: &[u8], name: &str) -> Result<PathBuf, String> {
     let dir = state(app).data_dir.join("partilha");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -3971,6 +4012,7 @@ pub fn run() {
             open_text_file,
             share_open_with,
             share_email,
+            share_system,
             import_snagx,
             printer_status,
             printer_setup,

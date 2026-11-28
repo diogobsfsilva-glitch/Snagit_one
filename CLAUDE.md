@@ -73,6 +73,6 @@ OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
   lista, desligar e voltar a ligar o Recorte e escolher «Sair e reabrir» (o botão «−» não o retira).
   Solução definitiva: assinar sempre com o mesmo certificado (próprio ou «Apple Development»).
 - **Por ensaiar à mão (titular):** áudio da gravação, uma impressão real, o e-mail pelo Mail, menus em cascata de outras apps, a seleção
-  de elementos em apps nativas e navegadores, o Cmd+Q a meio de uma gravação e a biblioteca numa pasta do
-  OneDrive ou do iCloud.
+  de elementos em apps nativas e navegadores, o Cmd+Q a meio de uma gravação, a biblioteca numa pasta do
+  OneDrive ou do iCloud e o menu «Partilhar com o sistema…» (AirDrop, Mensagens, Notas…).
 - **Permissões a pedir:** Gravação do ecrã, Acessibilidade, Câmara e Microfone.

@@ -1,5 +1,5 @@
 // Estúdio: liga biblioteca, editor, recentes, presets e exportação.
-import { invoke, invokeRaw, packBlobs, listen, hotkeyLabel, forgetAssets, modKey } from './api.js';
+import { invoke, invokeRaw, packBlobs, listen, hotkeyLabel, forgetAssets, modKey, isMac } from './api.js';
 import { createEditor } from './editor.js';
 import { createLibrary, createTray } from './library.js';
 import { openSettings } from './settings.js';
@@ -204,6 +204,7 @@ $('#share-btn').addEventListener('click', (e) => {
     <button data-share="openwith">${t('studio.share.openWith')}</button>
     ${progs.map((p, i) => `<button data-share="prog" data-i="${i}">${t('studio.share.openIn', { name: escHtml(p.name) })}</button>`).join('')}
     ${policy.disableSharing ? '' : `<button data-share="email">${t('studio.share.email')}</button>`}
+    ${policy.disableSharing || !isMac ? '' : `<button data-share="system" title="${t('studio.share.system.title')}">${t('studio.share.system')}</button>`}
     ${(policy.disableSharing ? [] : settings?.destinations || []).map((d) => `<button data-share="upload" data-dest="${escHtml(d.id)}">${t('studio.share.upload', { name: escHtml(d.name) })}</button>`).join('')}
     <hr><button data-share="reveal">${t('common.reveal')}</button>
     <button data-share="ocr">${t('studio.share.copyText')}</button>
@@ -220,6 +221,11 @@ $('#share-menu').addEventListener('click', async (e) => {
       const blob = await editor.renderBlob();
       const r = await invokeRaw('share_email', new Uint8Array(await blob.arrayBuffer()), { 'x-name': encodeURIComponent(editor.name || 'recorte') });
       return toast(t(r === 'cancelled' ? 'studio.share.email.cancelled' : 'studio.share.email.opened'));
+    }
+    if (kind === 'system') {
+      // Partilha do sistema (P20): o menu abre junto ao sítio do clique.
+      const blob = await editor.renderBlob();
+      return await invokeRaw('share_system', new Uint8Array(await blob.arrayBuffer()), { 'x-name': encodeURIComponent(editor.name || 'recorte'), 'x-x': String(Math.round(e.clientX)), 'x-y': String(Math.round(e.clientY)) });
     }
     if (kind === 'ocr') return showText();
     if (kind === 'history') return showHistory();
@@ -239,7 +245,7 @@ $('#share-menu').addEventListener('click', async (e) => {
 // ---------- histórico de partilhas (OUT-08) ----------
 async function showHistory() {
   const d = $('#history');
-  const kinds = { email: t('studio.history.kind.email'), open: t('studio.history.kind.open'), ftp: 'FTP', sftp: 'SFTP' };
+  const kinds = { email: t('studio.history.kind.email'), open: t('studio.history.kind.open'), system: t('studio.history.kind.system'), ftp: 'FTP', sftp: 'SFTP' };
   const draw = async () => {
     const list = await invoke('share_history', { limit: 500 });
     d.innerHTML = `<form method="dialog" class="combine"><header><h2>${t('studio.history.title')}</h2></header>

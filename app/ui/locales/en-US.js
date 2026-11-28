@@ -992,4 +992,7 @@ export default {
   'studio.history.copied': "Link copied",
   'studio.history.kind.email': "Email",
   'studio.history.kind.open': "Open with",
+  'studio.history.kind.system': "System share",
+  'studio.share.system': 'Share with the system…',
+  'studio.share.system.title': 'AirDrop, Mail, Messages, Notes, Photos and other macOS apps',
 };

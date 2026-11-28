@@ -82,6 +82,7 @@
     library_facets: () => ({ apps: [['Navegador', 3], ['Folha de cálculo', 1], ['Editor de texto', 1], ['Correio', 1]], tags: [['fatura', 3]], sites: [['exemplo.pt', 2], ['outro.test', 1]], total: items.length }),
     library_scan: () => 0, library_trash: () => null, export_image: (b, o) => { window.__lastExport = { bytes: b, headers: o?.headers }; return 'C:\\exemplo\\export.' + (o?.headers?.['x-format'] || 'png'); }, clipboard_copy: () => null,
     share_email: (b, o) => { window.__email = { size: b.length, headers: o?.headers }; return 'opened'; },
+    share_system: (b, o) => { window.__systemShare = { size: b.length, headers: o?.headers }; return null; },
     start_capture: (a) => log('captura', a), pick_folder: () => window.__pickFolder ?? null, log_js: (a) => console.warn('[js]', a.message),
     overlay_ready: () => log('overlay pronta'), finish_selection: (a) => { window.__lastSelection = a; log('seleção', JSON.stringify(a)); }, finish_areas: (a) => { window.__lastAreas = a.rects; log('áreas', JSON.stringify(a.rects)); }, cancel_selection: () => log('cancelada'),
     ocr_current: () => new Promise((ok) => setTimeout(() => ok('Painel de vendas\nReceita a subir\nT1  T2  T3  T4'), 300)),
