@@ -44,6 +44,6 @@ export async function packBlobs(blobs) {
 export const isMac = navigator.platform.toLowerCase().includes('mac') || navigator.userAgent.includes('Mac OS');
 export const modKey = (e) => (isMac ? e.metaKey : e.ctrlKey);
 export const hotkeyLabel = (k) => !k ? '' : k
-  .replace(/CommandOrControl|CmdOrCtrl/g, isMac ? '⌘' : 'Ctrl')
+  .replace(/CommandOrControl|CmdOrCtrl/g, isMac ? '⌘' : 'Ctrl').replace(/Control/g, isMac ? '⌃' : 'Ctrl').replace(/PrintScreen/g, 'Print Screen')
   .replace(/Shift/g, isMac ? '⇧' : 'Shift').replace(/Alt/g, isMac ? '⌥' : 'Alt')
   .replace(/\+/g, isMac ? '' : '+');

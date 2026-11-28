@@ -58,6 +58,10 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
           <td class="fx"><label title="${t('settings.fx.border')}"><input data-fx="border" type="checkbox" ${hasFx(p, 'border') ? 'checked' : ''}> ${t('settings.fx.border')}</label>
               <label title="${t('settings.fx.shadow.title')}"><input data-fx="shadow" type="checkbox" ${hasFx(p, 'shadow') ? 'checked' : ''}> ${t('settings.fx.shadow')}</label></td>
           <td class="fx"><label title="${t('settings.preset.size.title')}">${t('settings.preset.size')} <input data-f="fixedW" type="number" min="0" max="10000" value="${p.fixedSize?.[0] || ''}" placeholder="—" style="width:4.5em"> × <input data-f="fixedH" type="number" min="0" max="10000" value="${p.fixedSize?.[1] || ''}" placeholder="—" style="width:4.5em"> px</label>
+              <label title="${t('settings.preset.save.title')}">${t('settings.preset.save')} <input data-f="saveDir" value="${esc(p.saveDir || '')}" placeholder="—" style="width:9em"><button type="button" data-savepick="${i}" class="icon" title="${t('settings.libraryDir.pick')}">…</button>
+                <select data-f="saveFormat"><option value="png">PNG</option><option value="jpg" ${p.saveFormat === 'jpg' ? 'selected' : ''}>JPG</option></select>
+                <input data-f="saveName" value="${esc(p.saveName || '')}" placeholder="Recorte {data} {hora}" maxlength="80" style="width:11em" aria-label="${t('settings.preset.saveName')}"></label>
+              ${policy.disableSharing || !(settings.destinations || []).length ? '' : `<label>${t('settings.preset.send')} <select data-f="sendTo"><option value="">—</option>${settings.destinations.map((d) => `<option value="${esc(d.id)}" ${p.sendTo === d.id ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</select></label>`}
               <label title="${t('settings.preset.repeat.title')}">${t('settings.preset.repeat')} <input data-f="repeatSec" type="number" min="0" max="3600" value="${p.repeatSec || ''}" placeholder="—" style="width:4.5em"> s, <input data-f="repeatCount" type="number" min="0" max="100" value="${p.repeatSec ? p.repeatCount || 10 : ''}" placeholder="—" style="width:3.5em"> ${t('settings.preset.repeat.times')}</label></td>
           <td><input data-f="hotkey" class="hotkey" readonly placeholder="${t('settings.hotkey.placeholder')}" value="${esc(hotkeyLabel(p.hotkey))}" data-raw="${esc(p.hotkey || '')}">
               <button type="button" data-clear="${i}" class="icon" title="${t('settings.hotkey.clear')}">⌫</button></td>
@@ -226,6 +230,7 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
         }
       } catch (x) { msg.textContent = String(x); }
     }
+    if (b.dataset.savepick !== undefined) { const f = await invoke('pick_folder'); if (f) dialog.querySelector(`tr[data-i="${b.dataset.savepick}"] [data-f="saveDir"]`).value = f; return; }
     if (b.dataset.pick !== undefined) { const p = await invoke('pick_folder'); if (p) dialog.querySelector('[data-s="libraryDir"]').value = p; }
     if (b.dataset.save !== undefined) {
       collect();
@@ -264,6 +269,7 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
       // Tamanho fixo (CAP-13) e repetição (CAP-05): campos vazios = desligado.
       p.fixedSize = p.fixedW >= 8 && p.fixedH >= 8 ? [p.fixedW, p.fixedH] : null;
       delete p.fixedW; delete p.fixedH;
+      p.sendTo = p.sendTo || null; // P11: «—» = não enviar
       if (p.repeatSec > 0) p.repeatCount = Math.max(1, p.repeatCount || 10); else { p.repeatSec = 0; p.repeatCount = 0; }
     });
     const s = (k) => dialog.querySelector(`[data-s="${k}"]`);

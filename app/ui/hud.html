@@ -22,6 +22,10 @@
     .status { margin-left: auto; color: var(--muted); font-size: 12px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 60px; max-width: 220px; flex: 0 1 auto; }
     .status b { color: var(--fg); }
     .err { color: #ff8a80; }
+    /* Opções rápidas (P12) do primeiro preset: ligar e desligar sem abrir as definições. */
+    #quick { display: flex; gap: 4px; flex: none; padding-left: 4px; border-left: 1px solid #2f4440; }
+    #quick button { padding: 4px 7px; font-size: 11px; color: var(--muted); }
+    #quick button.on { color: var(--accent); border-color: var(--accent); }
     #count { position: fixed; inset: 0; display: none; place-items: center; background: var(--bg); font: 700 28px system-ui; color: var(--accent); }
   </style>
 </head>
@@ -29,6 +33,7 @@
   <div class="bar">
     <div class="grip" data-tauri-drag-region title="Arrastar" data-i18n-title="hud.drag"></div>
     <div id="presets"></div>
+    <div id="quick" role="group"></div>
     <button id="studio" title="Abrir o Estúdio" data-i18n="hud.studio" data-i18n-title="hud.studio.title">Estúdio</button>
     <div class="status" id="status" data-i18n="hud.ready">pronto</div>
     <button id="hide" title="Esconder (volta pelo menu da bandeja)" aria-label="Esconder" data-i18n-title="hud.hide.title" data-i18n-aria="hud.hide">✕</button>
@@ -40,15 +45,36 @@
     const T = window.__TAURI__, invoke = T.core.invoke, listen = T.event.listen;
     const status = document.getElementById('status');
     const isMac = navigator.platform.toLowerCase().includes('mac');
-    const label = (k) => !k ? '' : k.replace(/CommandOrControl|CmdOrCtrl/g, isMac ? '⌘' : 'Ctrl').replace(/Shift/g, isMac ? '⇧' : 'Shift').replace(/\+/g, isMac ? '' : '+');
+    const label = (k) => !k ? '' : k.replace(/CommandOrControl|CmdOrCtrl/g, isMac ? '⌘' : 'Ctrl').replace(/Control/g, isMac ? '⌃' : 'Ctrl').replace(/PrintScreen/g, 'Print Screen').replace(/Shift/g, isMac ? '⇧' : 'Shift').replace(/\+/g, isMac ? '' : '+');
     const isControl = new URLSearchParams(location.search).has('control');
 
+    let presets = [];
     async function loadPresets() {
-      const presets = await invoke('presets_get');
-      document.getElementById('presets').innerHTML = presets.slice(0, 4).map((p, i) =>
+      presets = await invoke('presets_get');
+      // O tudo-em-um, se existir, é o botão principal (como o atalho global dele).
+      const list = [...presets.filter((p) => p.mode === 'allinone'), ...presets.filter((p) => p.mode !== 'allinone')].slice(0, 4);
+      document.getElementById('presets').innerHTML = list.map((p, i) =>
         `<button class="${i === 0 ? 'primary' : ''}" data-id="${p.id}" title="${p.name}"><span>${p.name}</span>${p.hotkey ? `<kbd>${label(p.hotkey)}</kbd>` : ''}</button>`).join('');
+      renderQuick(list[0]);
       fit();
     }
+    // Opções rápidas (P12): aplicam-se ao botão principal e ficam gravadas no preset.
+    const quick = document.getElementById('quick');
+    function renderQuick(p) {
+      if (!p) { quick.innerHTML = ''; return; }
+      quick.dataset.id = p.id;
+      quick.setAttribute('aria-label', t('hud.q.title', { name: p.name }));
+      quick.innerHTML = [['captureCursor', t('hud.q.cursor'), p.captureCursor], ['copyToClipboard', t('hud.q.copy'), p.copyToClipboard],
+        ['openInStudio', t('hud.q.studio'), p.openInStudio], ['delaySec', t('hud.q.delay'), p.delaySec > 0]]
+        .map(([k, l, on]) => `<button class="${on ? 'on' : ''}" data-q="${k}" aria-pressed="${on}" title="${t('hud.q.title', { name: p.name })}">${l}</button>`).join('');
+    }
+    quick.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-q]'), p = presets.find((x) => x.id === quick.dataset.id); if (!b || !p) return;
+      const k = b.dataset.q;
+      if (k === 'delaySec') p.delaySec = p.delaySec > 0 ? 0 : 5; else p[k] = !p[k];
+      try { await invoke('presets_set', { presets }); } catch (x) { status.innerHTML = `<span class="err">${x}</span>`; }
+      renderQuick(p); fit();
+    });
     // A janela ajusta a largura ao conteúdo (a escala do ecrã e os nomes das predefinições variam).
     function fit() {
       if (isControl) return;
@@ -87,6 +113,8 @@
     });
     listen('capture:done', ({ payload }) => { status.innerHTML = payload.copied ? t('hud.copied') : t('hud.saved'); });
     listen('capture:error', ({ payload }) => { status.innerHTML = `<span class="err">${payload}</span>`; });
+    listen('capture:saved', ({ payload }) => { status.textContent = t('hud.savedTo', { path: String(payload).split(/[\\/]/).pop() }); });
+    listen('capture:sent', ({ payload }) => { status.textContent = t('hud.sent', { target: payload }); });
   </script>
 </body>
 </html>

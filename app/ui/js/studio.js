@@ -378,6 +378,8 @@ listen('library:changed', () => { if (view === 'library') library.refresh(); tra
 listen('library:error', ({ payload }) => toast(t('studio.library.error', { error: payload }), 'err'));
 listen('capture:done', ({ payload }) => { if (payload.copied) toast(t('studio.capture.copied')); });
 listen('capture:error', ({ payload }) => toast(t('studio.capture.error', { error: payload }), 'err'));
+listen('capture:saved', ({ payload }) => toast(t('studio.capture.saved', { path: payload })));
+listen('capture:sent', ({ payload }) => toast(t('studio.capture.sent', { target: payload })));
 listen('presets:changed', loadPresets);
 // Gravar alterações pendentes ao esconder, ao perder o foco e antes de sair (NF-07).
 listen('studio:flush', () => editor.save());

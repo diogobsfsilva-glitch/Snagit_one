@@ -23,7 +23,8 @@
   if (new URLSearchParams(location.search).get('presets') === 'default') {
     const p = (id, name, mode, hotkey, copy) => ({ id, name, mode, delaySec: 0, captureCursor: true, copyToClipboard: copy, openInStudio: !copy, hotkey, effects: [] });
     presets = [p('regiao', 'Região', 'region', 'CommandOrControl+Shift+2', false), p('janela', 'Janela', 'window', 'CommandOrControl+Shift+1', false),
-      p('ecra', 'Ecrã inteiro', 'fullscreen', 'CommandOrControl+Shift+9', false), p('rapida', 'Região → área de transferência', 'region', 'CommandOrControl+Shift+8', true)];
+      p('ecra', 'Ecrã inteiro', 'fullscreen', 'CommandOrControl+Shift+9', false), p('rapida', 'Região → área de transferência', 'region', 'CommandOrControl+Shift+8', true),
+      p('tudo', 'Tudo-em-um', 'allinone', 'PrintScreen', false)];
   }
   let settings = { libraryDir: 'C:\\Users\\exemplo\\Documents\\Recorte', captureMetadata: { app: true, windowTitle: false, url: false }, trayMaxItems: 25, showCaptureBar: true, autoOcr: true, programs: [{ name: 'Editor de imagem', path: 'C:\\Programas\\editor.exe' }], lang: 'auto' };
   // Idioma (NF-06): `?lang=en-US` ou `#lang=en-US` (também pt-PT/auto) define settings.lang antes de os módulos carregarem.

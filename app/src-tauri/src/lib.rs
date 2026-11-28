@@ -474,6 +474,9 @@ fn deliver(app: &AppHandle, session: &Session, crop: &capture::Frame, cursor_obj
     }
     st.timings.lock().document_ms = capture::ms(t);
 
+    if !session.preset.save_dir.trim().is_empty() || session.preset.send_to.is_some() {
+        auto_output(app, &session.preset, &doc.meta.source.app, OutData::Png(document::encode_png(&img)?));
+    }
     if session.preset.copy_to_clipboard {
         let image = tauri::image::Image::new_owned(crop.rgba.to_vec(), crop.width, crop.height);
         if let Err(e) = app.clipboard().write_image(&image) {
@@ -1317,6 +1320,7 @@ async fn rec_stop(app: AppHandle, cancel: bool) -> Result<(), String> {
         library::item_id(&o.path)
     };
     let _ = app.emit("library:changed", o.path.clone());
+    auto_output(&app, &v.session.preset, &v.session.source.app, OutData::Video(o.path.clone()));
     let payload = json!({ "id": id, "frames": o.frames, "durationMs": o.duration_ms, "hasAudio": o.has_audio });
     if v.session.preset.open_in_studio {
         let _ = app.emit_to("studio", "studio:video", payload);
@@ -1654,6 +1658,29 @@ fn selftest_video(app: &AppHandle) -> Value {
             "duration_ms": dur / 10_000, "size": [w, h], "frames": o.frames, "cut_ms": cut_dur / 10_000, "snapshot": snap, "drawing_recorded": drawn,
             "gif_frames": gif_frames, "ms": capture::ms(t), "pass": pass,
         }))
+    };
+    run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
+}
+
+/// Autoteste do destino automático (P11): uma imagem sintética gravada em JPG numa pasta temporária,
+/// duas vezes com o mesmo nome (a segunda fica «(2)»).
+fn selftest_auto_output(app: &AppHandle) -> Value {
+    let run = || -> Result<Value, String> {
+        let dir = state(app).data_dir.join("destino-autoteste");
+        let _ = std::fs::remove_dir_all(&dir);
+        let px: Vec<u8> = (0..32 * 24).flat_map(|i| [(i % 256) as u8, 120, 200, 255]).collect();
+        let png = document::encode_png(&Rgba { width: 32, height: 24, data: &px })?;
+        let preset = Preset { save_dir: dir.to_string_lossy().into(), save_name: "ensaio {app}".into(), save_format: "jpg".into(), ..presets::default_presets()[0].clone() };
+        auto_output(app, &preset, "Recorte", OutData::Png(png.clone()));
+        std::thread::sleep(Duration::from_millis(700));
+        auto_output(app, &preset, "Recorte", OutData::Png(png));
+        std::thread::sleep(Duration::from_millis(700));
+        let mut names: Vec<String> = std::fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        names.sort();
+        let jpg = std::fs::read(dir.join("ensaio Recorte.jpg")).map(|b| b.starts_with(&[0xFF, 0xD8])).unwrap_or(false);
+        let _ = std::fs::remove_dir_all(&dir);
+        let pass = names == ["ensaio Recorte (2).jpg", "ensaio Recorte.jpg"] && jpg;
+        Ok(json!({ "files": names, "jpeg": jpg, "pass": pass }))
     };
     run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
 }
@@ -2985,29 +3012,77 @@ async fn share_upload(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resul
     let base = share::safe_name(&header("x-name").unwrap_or_else(|| "recorte".into()));
     let name = format!("{base}.{}", format.extension());
     let bytes = export::convert(png, format, 90)?;
-    let data_dir = state(&app).data_dir.clone();
-    let (d2, n2, dd) = (d.clone(), name.clone(), data_dir.clone());
-    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
-        match d2.kind {
-            upload::Kind::Ftp => upload::ftp_put(&d2, &upload::secret::get(&d2.secret_key()).unwrap_or_default(), &n2, &bytes),
-            upload::Kind::Sftp => {
-                let tmp = upload::temp_file(&dd, &n2, &bytes)?;
-                let r = upload::sftp_put(&d2, &tmp, &n2);
-                if let Some(parent) = tmp.parent() {
-                    let _ = std::fs::remove_dir_all(parent);
-                }
-                r
+    let app2 = app.clone();
+    tauri::async_runtime::spawn_blocking(move || send_bytes(&app2, &d, &name, &bytes)).await.map_err(|e| e.to_string())?.map_err(|e| loc(&app, &e))
+}
+
+/// Envia `bytes` com o nome `name` para um destino FTP/SFTP (bloqueia) e regista no histórico.
+/// Devolve o link público, se houver, ou o destino.
+fn send_bytes(app: &AppHandle, d: &upload::Destination, name: &str, bytes: &[u8]) -> Result<String, String> {
+    let data_dir = state(app).data_dir.clone();
+    match d.kind {
+        upload::Kind::Ftp => upload::ftp_put(d, &upload::secret::get(&d.secret_key()).unwrap_or_default(), name, bytes)?,
+        upload::Kind::Sftp => {
+            let tmp = upload::temp_file(&data_dir, name, bytes)?;
+            let r = upload::sftp_put(d, &tmp, name);
+            if let Some(parent) = tmp.parent() {
+                let _ = std::fs::remove_dir_all(parent);
             }
+            r?
         }
-    })
-    .await
-    .map_err(|e| e.to_string())?
-    .map_err(|e| loc(&app, &e))?;
+    }
     let kind = if d.kind == upload::Kind::Ftp { "ftp" } else { "sftp" };
     let target = format!("{kind}://{}@{}/{}", d.user, d.host, d.dir.trim_matches('/'));
-    let link = d.link(&name);
-    upload::record(&data_dir, kind, &name, &target, link.clone());
+    let link = d.link(name);
+    upload::record(&data_dir, kind, name, &target, link.clone());
     Ok(link.unwrap_or(target))
+}
+
+/// O que o destino automático entrega: a imagem capturada (PNG) ou o ficheiro de vídeo gravado.
+enum OutData {
+    Png(Vec<u8>),
+    Video(PathBuf),
+}
+
+/// Destino automático do preset (P11), em segundo plano: uma cópia numa pasta e/ou o envio para um
+/// destino FTP/SFTP. A imagem vai como foi capturada, sem os efeitos do preset (como a cópia para a
+/// área de transferência). ponytail: o vídeo é lido inteiro para enviar; em blocos se pesar.
+fn auto_output(app: &AppHandle, preset: &Preset, source_app: &str, data: OutData) {
+    if preset.save_dir.trim().is_empty() && preset.send_to.is_none() {
+        return;
+    }
+    let (app, preset) = (app.clone(), preset.clone());
+    let base = presets::output_name(&preset.save_name, source_app, chrono::Local::now());
+    std::thread::spawn(move || {
+        let r = (|| -> Result<(), String> {
+            let (ext, bytes) = match data {
+                OutData::Png(png) => {
+                    let f = if preset.save_format == "jpg" { export::Format::Jpg } else { export::Format::Png };
+                    (f.extension(), export::convert(&png, f, 90)?)
+                }
+                OutData::Video(p) => ("mp4", std::fs::read(&p).map_err(|e| e.to_string())?),
+            };
+            if !preset.save_dir.trim().is_empty() {
+                let dir = PathBuf::from(preset.save_dir.trim());
+                std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+                let path = (1..1000)
+                    .map(|n| dir.join(if n == 1 { format!("{base}.{ext}") } else { format!("{base} ({n}).{ext}") }))
+                    .find(|p| !p.exists())
+                    .ok_or("demasiados ficheiros com o mesmo nome")?;
+                std::fs::write(&path, &bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+                let _ = app.emit("capture:saved", path);
+            }
+            if let Some(id) = &preset.send_to {
+                let d = find_dest(&app, id)?;
+                let target = send_bytes(&app, &d, &format!("{base}.{ext}"), &bytes)?;
+                let _ = app.emit("capture:sent", target);
+            }
+            Ok(())
+        })();
+        if let Err(e) = r {
+            let _ = app.emit("capture:error", loc(&app, &e));
+        }
+    });
 }
 
 #[tauri::command]
@@ -3703,13 +3778,14 @@ fn finish_selftest(app: &AppHandle) {
     report["video"] = selftest_video(app);
     report["multitrack"] = selftest_multitrack(app);
     report["quit_while_recording"] = selftest_quit(app);
+    report["auto_output"] = selftest_auto_output(app);
     report["hdr"] = selftest_hdr();
     report["steps"] = selftest_steps(app);
     report["menu"] = selftest_menu();
     report["thumbs"] = selftest_thumbs(app);
     report["printer"] = selftest_printer(app);
     report["panorama"] = selftest_panorama(app);
-    let m4_ok = ["menu", "panorama", "thumbs", "printer", "multitrack", "quit_while_recording"].iter().all(|k| report[*k]["skipped"].is_string() || report[*k]["pass"].as_bool().unwrap_or(false));
+    let m4_ok = ["menu", "panorama", "thumbs", "printer", "multitrack", "quit_while_recording", "auto_output"].iter().all(|k| report[*k]["skipped"].is_string() || report[*k]["pass"].as_bool().unwrap_or(false));
     let steps_ok = report["steps"]["skipped"].is_string() || report["steps"]["pass"].as_bool().unwrap_or(false);
     let video_ok = report["video"]["skipped"].is_string() || report["video"]["pass"].as_bool().unwrap_or(false);
     let hdr_ok = report["hdr"]["pass"].as_bool().unwrap_or(true);

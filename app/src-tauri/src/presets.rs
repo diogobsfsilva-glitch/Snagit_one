@@ -58,6 +58,29 @@ pub struct Preset {
     pub repeat_sec: u32,
     #[serde(default)]
     pub repeat_count: u32,
+    /// Destino automático (P11): pasta onde gravar logo uma cópia (vazia = não grava), padrão do nome
+    /// ({data}, {hora}, {app}) e formato das imagens ("png" ou "jpg"; os vídeos vão sempre em MP4).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub save_dir: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub save_name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub save_format: String,
+    /// Destino FTP/SFTP (id em `Settings::destinations`) para onde enviar logo a captura.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_to: Option<String>,
+}
+
+/// Nome do ficheiro do destino automático, sem extensão: `{data}` → 2026-11-28, `{hora}` → 14-05-09,
+/// `{app}` → app de origem (ou «captura»). Padrão vazio: «Recorte {data} {hora}».
+pub fn output_name(pattern: &str, app: &str, when: chrono::DateTime<chrono::Local>) -> String {
+    let pattern = if pattern.trim().is_empty() { "Recorte {data} {hora}" } else { pattern.trim() };
+    let app = if app.trim().is_empty() { "captura" } else { app.trim() };
+    let s = pattern
+        .replace("{data}", &when.format("%Y-%m-%d").to_string())
+        .replace("{hora}", &when.format("%H-%M-%S").to_string())
+        .replace("{app}", app);
+    crate::share::safe_name(&s)
 }
 
 fn yes() -> bool {
@@ -210,6 +233,10 @@ pub fn default_presets() -> Vec<Preset> {
         fixed_size: None,
         repeat_sec: 0,
         repeat_count: 0,
+        save_dir: String::new(),
+        save_name: String::new(),
+        save_format: String::new(),
+        send_to: None,
         capture_cursor: true,
         copy_to_clipboard: copy,
         open_in_studio: open,
@@ -228,7 +255,8 @@ pub fn default_presets() -> Vec<Preset> {
         p("areas", "Várias áreas", Mode::Multi, None, false, true),
         p("panoramica", "Panorâmica manual", Mode::Panorama, None, false, true),
         p("todos", "Todos os ecrãs", Mode::AllScreens, None, false, true),
-        p("tudo", "Tudo-em-um", Mode::AllInOne, None, false, true),
+        // Atalho global do tudo-em-um (P13), como é hábito em cada sistema.
+        p("tudo", "Tudo-em-um", Mode::AllInOne, Some(if cfg!(target_os = "macos") { "Control+Shift+C" } else { "PrintScreen" }), false, true),
     ]
 }
 
@@ -269,6 +297,9 @@ impl Store {
         // Modos que chegaram depois de a lista ter sido gravada aparecem uma vez, no fim.
         for p in default_presets() {
             if NEWER_MODES.contains(&p.mode) && !list.iter().any(|q| q.mode == p.mode || q.id == p.id) {
+                // Sem atalho se já houver outro preset com o mesmo (seria um atalho repetido).
+                let taken = |k: &String| list.iter().any(|q| q.hotkey.as_ref().is_some_and(|h| h.eq_ignore_ascii_case(k)));
+                let p = Preset { hotkey: p.hotkey.clone().filter(|k| !taken(k)), ..p };
                 list.push(p);
             }
         }
@@ -305,6 +336,9 @@ pub fn validate(presets: &[Preset]) -> Result<(), String> {
             if !(8..=10_000).contains(&w) || !(8..=10_000).contains(&h) {
                 return Err(format!("{}: tamanho fixo entre 8 e 10 000 px", p.name));
             }
+        }
+        if !["", "png", "jpg"].contains(&p.save_format.as_str()) || p.save_name.chars().count() > 80 {
+            return Err(format!("{}: destino automático em PNG ou JPG, nome até 80 caracteres", p.name));
         }
         if p.repeat_sec > 3600 || (p.repeat_sec > 0 && !(1..=100).contains(&p.repeat_count)) {
             return Err(format!("{}: repetição até 3600 s, com 1 a 100 capturas", p.name));
@@ -386,5 +420,19 @@ mod tests {
         assert_eq!(serde_json::to_string(&Mode::AllScreens).unwrap(), "\"allscreens\"");
         let p: Preset = serde_json::from_str(r#"{"id":"x","name":"X","mode":"allscreens"}"#).unwrap();
         assert!(p.capture_cursor && p.open_in_studio && p.hotkey.is_none());
+    }
+
+    #[test]
+    fn nome_do_destino_automatico() {
+        use chrono::TimeZone;
+        let when = chrono::Local.with_ymd_and_hms(2026, 11, 28, 14, 5, 9).unwrap();
+        assert_eq!(output_name("", "", when), "Recorte 2026-11-28 14-05-09");
+        assert_eq!(output_name("{app} {data}", "Navegador", when), "Navegador 2026-11-28");
+        assert_eq!(output_name("a/b:{app}", "", when), "a_b_captura", "sem caracteres proibidos nos nomes");
+        assert!("PrintScreen".parse::<tauri_plugin_global_shortcut::Shortcut>().is_ok());
+        assert!("Control+Shift+C".parse::<tauri_plugin_global_shortcut::Shortcut>().is_ok());
+        let mut p = default_presets();
+        p[0].save_format = "gif".into();
+        assert!(validate(&p).is_err());
     }
 }
