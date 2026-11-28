@@ -87,7 +87,7 @@ function objectSvg(o, page, ctx) {
     }
     case 'spotlight': {
       const [cw, ch] = contentSize(page);
-      return `<path d="M${-cw} ${-ch}h${cw * 3}v${ch * 3}h${-cw * 3}Z${shapePathD(o.shape, o.x, o.y, o.w, o.h)}" fill="${(o.dimColor || '#000000').slice(0, 7)}" fill-opacity="${n(o.dim ?? 0.55)}" fill-rule="evenodd"/>`;
+      return `<path d="M${-cw} ${-ch}h${cw * 3}v${ch * 3}h${-cw * 3}Z${o.pts ? `M${o.pts.map(([u, v]) => `${n(o.x + u * o.w)} ${n(o.y + v * o.h)}`).join('L')}Z` : shapePathD(o.shape, o.x, o.y, o.w, o.h)}" fill="${(o.dimColor || '#000000').slice(0, 7)}" fill-opacity="${n(o.dim ?? 0.55)}" fill-rule="evenodd"/>`;
     }
     case 'callout': {
       const { x, y, w, h } = o, [tx, ty] = o.tail, cx = x + w / 2, cy = y + h / 2;

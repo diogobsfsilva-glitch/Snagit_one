@@ -456,7 +456,11 @@ export function drawObject(ctx, o, images, page, k = 1) {
     }
     case 'spotlight': {
       const [cw, ch] = contentSize(page);
-      const outside = () => { ctx.beginPath(); ctx.rect(-cw, -ch, cw * 3, ch * 3); shapePath(ctx, o.shape, o.x, o.y, o.w, o.h, true); };
+      const outside = () => {
+        ctx.beginPath(); ctx.rect(-cw, -ch, cw * 3, ch * 3);
+        if (o.pts) { o.pts.forEach(([u, v], i) => ctx[i ? 'lineTo' : 'moveTo'](o.x + u * o.w, o.y + v * o.h)); ctx.closePath(); } // polígono
+        else shapePath(ctx, o.shape, o.x, o.y, o.w, o.h, true);
+      };
       if (o.blur > 0) {
         // Desfoca o que já está desenhado (fundo e objetos de baixo) fora da forma: cópia reduzida da
         // tela, ampliada outra vez por baixo da máscara (como o «ocultar», sem `ctx.filter`).

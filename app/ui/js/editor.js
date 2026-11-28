@@ -105,6 +105,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   // P24: borracha redonda ou quadrada, desfocar em retângulo ou oval, realce em retângulo ou à mão livre,
   // caneta com o traço suavizado.
   let eraserCap = 'round', blurShape = 'rect', hlShape = 'rect', penSmooth = true;
+  // Seleção que encolhe até ao objeto, realce/ocultar só nas linhas de texto (OCR), forma do foco.
+  let selSnap = false, textOnly = false, spotShape = 'rounded';
   // Objetos (P19): seleção de vários (Shift+clique, arrastar à volta, Ctrl/⌘+A ou um grupo) e a cópia
   // interna de objetos para colar (também no mesmo lugar).
   let multi = [], objClip = null;
@@ -423,10 +425,10 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (tool === 'pixsel' && selShape === 'wand') return wandAt(p);
     if (tool === 'pixsel' && selShape !== 'polygon') { pixSel = null; drag = { kind: selShape === 'free' ? 'selfree' : 'selrect', start: p, points: [[...p]] }; drawUi(); return; }
     if (tool === 'pixsel' && !poly) poly = { obj: null, points: [], sel: true }; // a seleção não é um objeto
-    if (tool === 'polygon' || (tool === 'erase' && eraseShape === 'polygon') || poly?.sel) {
+    if (tool === 'polygon' || (tool === 'erase' && eraseShape === 'polygon') || (tool === 'spotlight' && spotShape === 'polygon') || poly?.sel) {
       if (!poly) {
         snapshot();
-        poly = { obj: { id: uid(), ...(tool === 'erase' ? { type: 'patch', pts: [] } : defaultsFor('polygon', style.color, style.width)) }, points: [] };
+        poly = { obj: { id: uid(), ...(tool === 'erase' ? { type: 'patch', pts: [] } : tool === 'spotlight' ? { ...defaultsFor('spotlight'), pts: [] } : defaultsFor('polygon', style.color, style.width)) }, points: [] };
         page.objects.push(poly.obj);
       }
       const first = poly.points[0];
@@ -444,6 +446,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     const o = { id: uid(), ...base };
     if (tool === 'erase' && eraseShape === 'ellipse') o.shape = 'ellipse';
     if (tool === 'blur' && blurShape === 'ellipse') o.shape = 'ellipse';
+    if (tool === 'spotlight') o.shape = spotShape;
     if (o.type === 'arrow' || o.type === 'line') { o.a = [...p]; o.b = [...p]; } else { o.x = p[0]; o.y = p[1]; o.w = 0; o.h = 0; }
     drag = { kind: 'create', obj: o, start: p };
   });
@@ -535,6 +538,11 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     }
     if (d.kind === 'selrect' || d.kind === 'selfree') {
       if (pixSel && (pixSel.w < 2 || pixSel.h < 2)) pixSel = null;
+      if (pixSel && d.kind === 'selrect' && selSnap) {
+        // Ajustar ao objeto: tira à volta o fundo da cor do canto (com metade da tolerância da varinha).
+        const r = trimBounds(bgCanvas(pixSel.x, pixSel.y, pixSel.w, pixSel.h), Math.max(8, wandTol / 2));
+        if (r && r.w >= 2 && r.h >= 2) pixSel = { ...pixSel, x: pixSel.x + r.x, y: pixSel.y + r.y, w: r.w, h: r.h };
+      }
       drawUi(); return renderProps();
     }
     if (d.kind === 'free') {
@@ -556,7 +564,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       // Apagar: a zona já fica preenchida ao largar. Não a deixar selecionada — o botão «Apagar» do
       // painel removia o próprio preenchimento e o texto voltava (parecia que nada acontecia).
       if (o.type === 'patch' && tool === 'erase') { selected = null; erasedCount++; change(); return; }
-      selected = o; change(); return;
+      selected = o; change();
+      if (textOnly && (o.type === 'highlight' || o.type === 'blur')) splitToText(o);
+      return;
     }
     if (d.kind === 'crop') { renderProps(); return; }
     if (d.kind === 'marquee') {
@@ -1129,6 +1139,22 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     const pad = 4 * ratio();
     return ocrLines.find((l) => { const [x, y, w, h] = lineRect(l); return px >= x - pad && py >= y - pad && px <= x + w + pad && py <= y + h + pad; }) || null;
   }
+  /** Aplicar só ao texto: troca o retângulo desenhado por um por linha de texto que tenha dentro (OCR no
+   *  dispositivo, pedido de novo de cada vez: a página pode ter mudado). Sem texto, fica o retângulo. */
+  async function splitToText(o) {
+    let lines = [];
+    try { lines = await invoke('ocr_layout_current', { index: pageIndex }); } catch (e) { onStatus({ error: String(e) }); return; }
+    const i = page.objects.indexOf(o); if (i < 0) return;
+    const pad = Math.max(1, 2 * ratio());
+    const parts = lines.map(lineRect).map(([x, y, w, h]) => {
+      const x1 = Math.max(x - pad, o.x), y1 = Math.max(y - pad, o.y), x2 = Math.min(x + w + pad, o.x + o.w), y2 = Math.min(y + h + pad, o.y + o.h);
+      return x2 - x1 > 2 && y2 - y1 > 2 ? { ...structuredClone(o), id: uid(), x: x1, y: y1, w: x2 - x1, h: y2 - y1 } : null;
+    }).filter(Boolean);
+    if (!parts.length) return onStatus({ info: t('editor.textOnly.none') });
+    page.objects.splice(i, 1, ...parts); // o histórico já guardou o estado antes do retângulo
+    selected = null; if (parts.length > 1) setMulti(parts); else selected = parts[0];
+    change();
+  }
   async function loadOcrLines() {
     onStatus({ info: t('editor.textedit.busy') });
     try { ocrLines = await invoke('ocr_layout_current', { index: pageIndex }); }
@@ -1402,6 +1428,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         ${selShape === 'wand' ? `<label>${t('editor.replace.tolerance')} <output>${wandTol}</output></label><input type="range" min="0" max="128" value="${wandTol}" data-a="wandtol">
           <label class="check"><input type="checkbox" data-c="wandglobal" ${wandGlobal ? 'checked' : ''}> ${t('editor.sel.global')}</label>` : ''}
         ${selShape === 'polygon' ? `<p class="hint">${t('editor.polygon.hint')}</p>` : ''}
+        ${selShape === 'rect' || selShape === 'ellipse' ? `<label class="check" title="${t('editor.sel.snap.title')}"><input type="checkbox" data-c="selsnap" ${selSnap ? 'checked' : ''}> ${t('editor.sel.snap')}</label>` : ''}
         <label>${t('editor.sel.background')}</label><div class="seg">${[['clear', t('editor.sel.bg.clear')], ['fill', t('editor.sel.bg.fill')]].map(([k, l]) => `<button data-selbg="${k}" class="${selBg === k ? 'on' : ''}">${l}</button>`).join('')}</div>
         ${pixSel ? `<div class="row"><button data-a="selmove" class="primary">${t('editor.sel.move')}</button><button data-a="seldup">${t('editor.sel.duplicate')}</button><button data-a="selcopy">${t('editor.sel.copy')}</button></div>
           <div class="row"><button data-a="selerase" title="${t('editor.sel.erase.title')}">${t('editor.sel.erase')}</button><button data-a="selcrop" title="${t('editor.sel.crop.title')}">${t('editor.sel.crop')}</button></div>
@@ -1475,6 +1502,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       }
       if (o.type === 'blur') h += `<label>${t('editor.props.shape')}</label>${iconSeg([['rect', t('editor.shape.rect')], ['ellipse', t('editor.shape.ellipse')]], 'blurshape', o._tool ? blurShape : o.shape || 'rect')}`;
       if (o._tool && o.type === 'highlight') h += `<label>${t('editor.props.shape')}</label>${iconSeg([['rect', t('editor.shape.rect')], ['free', t('editor.erase.free')]], 'hlshape', hlShape)}`;
+      if (o._tool && (o.type === 'blur' || (o.type === 'highlight' && hlShape === 'rect'))) h += `<label class="check" title="${t('editor.textOnly.title')}"><input type="checkbox" data-c="textonly" ${textOnly ? 'checked' : ''}> ${t('editor.textOnly')}</label>`;
+      if (o._tool && o.type === 'spotlight') h += `<label>${t('editor.props.shape')}</label>${iconSeg([...['rounded', 'ellipse', 'rect'].map((f) => [f, SHAPES[f]]), ['polygon', t('editor.tool.polygon')]], 'spotshape', spotShape)}
+        ${spotShape === 'polygon' ? `<p class="hint">${t('editor.polygon.hint')}</p>` : ''}`;
       if (o._tool && o.type === 'pen') h += `<label class="check"><input type="checkbox" data-c="pensmooth" ${penSmooth ? 'checked' : ''}> ${t('editor.pen.smooth')}</label>`;
       if (o.type === 'blur' && !o._tool) {
         h += `<label>${t('editor.props.mode')}</label><div class="seg">${['pixelate', 'blur', 'solid'].map((m) => `<button data-mode="${m}" class="${o.mode === m ? 'on' : ''}">${{ pixelate: t('editor.blur.pixelate'), blur: t('editor.blur.blur'), solid: t('editor.blur.solid') }[m]}</button>`).join('')}</div>
@@ -1492,7 +1522,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
           <button data-a="edittext">${t('editor.props.editText')}</button>`;
       }
       if ((o.type === 'magnify' || o.type === 'spotlight') && !o._tool) {
-        h += `<label>${t('editor.props.shape')}</label>${iconSeg((o.type === 'magnify' ? ['ellipse', 'rect'] : ['rounded', 'ellipse', 'rect']).map((f) => [f, SHAPES[f]]), 'shape', o.shape)}`;
+        h += `<label>${t('editor.props.shape')}</label>${iconSeg((o.type === 'magnify' ? ['ellipse', 'rect'] : ['rounded', 'ellipse', 'rect']).map((f) => [f, SHAPES[f]]), 'shape', o.pts ? 'polygon' : o.shape)}`;
         h += o.type === 'magnify'
           ? `<label>${t('editor.props.magnification')} <output>${o.scale.toFixed(1)}×</output></label><input type="range" min="1.2" max="5" step="0.1" value="${o.scale}" data-a="magscale">`
           : `<label>${t('editor.props.dim')} <output>${Math.round(o.dim * 100)}%</output></label><input type="range" min="0" max="90" value="${Math.round(o.dim * 100)}" data-a="dim">
@@ -1658,7 +1688,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (b.dataset.mode) return edit((o) => { o.mode = b.dataset.mode; });
     if (b.dataset.seq) return edit((o) => { o.seq = b.dataset.seq; });
     if (b.dataset.eshape) { if (poly) finishPolygon(true); eraseShape = b.dataset.eshape; return renderProps(); }
-    if (b.dataset.shape) return edit((o) => { o.shape = b.dataset.shape; });
+    if (b.dataset.shape) return edit((o) => { o.shape = b.dataset.shape; delete o.pts; });
+    if (b.dataset.spotshape) { if (poly) finishPolygon(true); spotShape = b.dataset.spotshape; return renderProps(); }
     if (b.dataset.ercap) { eraserCap = b.dataset.ercap; return renderProps(); }
     if (b.dataset.hlshape) { hlShape = b.dataset.hlshape; return renderProps(); }
     if (b.dataset.blurshape) { if (!selected) { blurShape = b.dataset.blurshape; return renderProps(); } return edit((o) => { o.shape = b.dataset.blurshape === 'ellipse' ? 'ellipse' : undefined; }); }
@@ -1855,6 +1886,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (c === 'fontfamily') return edit((o) => { if (o.font) o.font.family = v; });
     if (c === 'wandglobal') { wandGlobal = v; return; }
     if (c === 'pensmooth') { penSmooth = v; return; }
+    if (c === 'textonly') { textOnly = v; return; }
+    if (c === 'selsnap') { selSnap = v; return; }
     if (c === 'fillglobal') { fillGlobal = v; return; }
     if (c.startsWith('themecol:') && themeDraft) { themeDraft.colors[+c.slice(9)] = v.toUpperCase() + 'FF'; return; }
     if (c === 'theme') { localStorage.setItem('recorte.theme', v); style.color = currentTheme().colors[0]; return renderProps(); }
