@@ -29,7 +29,7 @@ function nearbyCaption(el) {
   const prev = el.previousElementSibling;
   if (isCaption(prev)) return prev;
   const row = el.parentElement;
-  if (!row?.classList.contains('row')) return null;
+  if (!row?.classList.contains('row') && !row?.classList.contains('rng')) return null;
   for (let n = prev; n; n = n.previousElementSibling) if (!n.matches('input, select, button, output, span')) return null;
   return isCaption(row.previousElementSibling) ? row.previousElementSibling : null;
 }

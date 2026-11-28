@@ -348,3 +348,10 @@ body > main, .view-editor, .view-library { min-width: 0; }
 .stamp-own:hover .icon, .stamp-own:focus-within .icon { opacity: 1; }
 .stamp-form, .theme-editor { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 8px 0; }
 .theme-editor input[type=color] { width: 28px; height: 28px; padding: 0; }
+
+/* painéis das ferramentas (P24): número ao lado de cada barra e grupos de ícones */
+.props .rng { display: flex; align-items: center; gap: 6px; }
+.props .rng input[type=range] { flex: 1; min-width: 0; }
+.props .rng input.num { width: 4.2em; flex: none; }
+.props .seg.icons button { padding: 3px 6px; line-height: 0; }
+.props .seg.icons svg { display: block; }

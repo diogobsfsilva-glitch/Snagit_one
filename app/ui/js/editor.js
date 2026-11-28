@@ -28,6 +28,18 @@ const OBJECT_NAMES = {
 };
 const SHAPES = { rounded: t('editor.shape.rounded'), ellipse: t('editor.shape.ellipse'), rect: t('editor.shape.rect') };
 const PT_SHAPES = { rect: t('editor.shape.rect'), triangle: t('editor.shape.triangle'), star: t('editor.shape.star') };
+// Ícones das formas nos painéis (P24): desenhados para o Recorte; o nome vai na dica (e no leitor de ecrã).
+const SHAPE_ICONS = {
+  rect: '<rect x="4" y="6" width="16" height="12"/>', rounded: '<rect x="4" y="6" width="16" height="12" rx="4"/>',
+  ellipse: '<ellipse cx="12" cy="12" rx="8" ry="6"/>', polygon: '<path d="M12 4l8 6-3 9H7l-3-9z"/>',
+  free: '<path d="M5 15c-2-5 3-10 8-9s7 6 3 9-8 1-9-2"/>', wand: '<path d="M5 19L15 9M15 4v3M19 9h-3M18 5l-2 2"/>',
+  triangle: '<path d="M12 5l8 14H4z"/>', star: '<path d="M12 4l2.4 5 5.6.6-4.2 3.8 1.2 5.6-5-3-5 3 1.2-5.6L4 9.6 9.6 9z"/>',
+  circle: '<circle cx="12" cy="12" r="7"/>', square: '<rect x="5" y="5" width="14" height="14"/>', round: '<circle cx="12" cy="12" r="6"/>',
+  dashed: '<rect x="4" y="6" width="16" height="12" stroke-dasharray="3 2"/>',
+};
+const shapeSvg = (k) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">${SHAPE_ICONS[k] || ''}</svg>`;
+/** Grupo de botões com ícone: [[valor, nome]], o atributo de dados e o valor atual. */
+const iconSeg = (items, attr, cur) => `<div class="seg icons">${items.map(([k, label, icon]) => `<button data-${attr}="${k}" title="${label}" class="${cur === k ? 'on' : ''}">${shapeSvg(icon || k)}</button>`).join('')}</div>`;
 const ptShapeOf = (o) => Object.keys(SHAPE_PTS).find((k) => JSON.stringify(SHAPE_PTS[k]) === JSON.stringify(o.pts ?? null));
 const stampName = (s) => t(`stamp.${s.id}`);
 const ICONS = {
@@ -1383,7 +1395,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     } else if (o && o.type === 'patch' && (!o._tool || tool === 'erase')) {
       if (o._tool) {
         h += `<h3>${t('editor.tool.erase')}</h3><p class="hint">${t('editor.erase.hint')}</p>
-          <label>${t('editor.props.shape')}</label><div class="seg">${[['rect', t('editor.shape.rect')], ['ellipse', t('editor.shape.ellipse')], ['polygon', t('editor.tool.polygon')], ['free', t('editor.erase.free')]].map(([k, l]) => `<button data-eshape="${k}" class="${eraseShape === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+          <label>${t('editor.props.shape')}</label>${iconSeg([['rect', t('editor.shape.rect')], ['ellipse', t('editor.shape.ellipse')], ['polygon', t('editor.tool.polygon')], ['free', t('editor.erase.free')]], 'eshape', eraseShape)}
           ${eraseShape === 'polygon' ? `<p class="hint">${t('editor.polygon.hint')}</p>` : ''}`;
         if (erasedCount) h += `<p class="hint ok">${t('editor.erase.done', { n: erasedCount })}</p>`;
       } else {
@@ -1417,10 +1429,11 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
           <button data-heads="none,none" title="${t('editor.heads.none')}" class="${o.heads.end === 'none' && o.heads.start === 'none' ? 'on' : ''}">—</button></div>`;
       }
       if ((o.type === 'rect' || o.type === 'ellipse') && !o._tool) {
-        h += `<label class="check"><input type="checkbox" data-a="fill" ${o.fill ? 'checked' : ''}> ${t('editor.props.fill')}</label>`;
+        h += `<label class="check"><input type="checkbox" data-a="fill" ${o.fill ? 'checked' : ''}> ${t('editor.props.fill')}</label>
+          ${o.fill ? `<div class="row"><input type="color" data-a="fillcolor" value="${o.fill.slice(0, 7)}" aria-label="${t('editor.props.fillColor')}"><span class="hint">${t('editor.props.fillColor')}</span></div>` : ''}`;
         if (o.type === 'rect') {
           const cur = ptShapeOf(o);
-          h += `<label>${t('editor.props.shape')}</label><div class="seg">${Object.keys(PT_SHAPES).map((f) => `<button data-ptshape="${f}" class="${cur === f ? 'on' : ''}">${PT_SHAPES[f]}</button>`).join('')}</div>`;
+          h += `<label>${t('editor.props.shape')}</label>${iconSeg(Object.keys(PT_SHAPES).map((f) => [f, PT_SHAPES[f]]), 'ptshape', cur)}`;
         }
         if (o.type === 'rect' && !o.pts) h += `<label>${t('editor.props.radius')} <output>${o.radius}</output></label><input type="range" min="0" max="80" value="${o.radius}" data-a="radius">`;
       }
@@ -1437,14 +1450,14 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
           ${o.mode !== 'solid' ? `<label>${t('editor.props.strength')} <output>${o.strength}</output></label><input type="range" min="3" max="40" value="${o.strength}" data-a="strength">` : ''}`;
       }
       if (o.type === 'callout' && !o._tool) {
-        h += `<label>${t('editor.props.shape')}</label><div class="seg">${['rounded', 'ellipse', 'rect'].map((f) => `<button data-shape="${f}" class="${o.shape === f ? 'on' : ''}">${SHAPES[f]}</button>`).join('')}</div>
+        h += `<label>${t('editor.props.shape')}</label>${iconSeg(['rounded', 'ellipse', 'rect'].map((f) => [f, SHAPES[f]]), 'shape', o.shape)}
           ${fontSelect(o)}<label>${t('editor.props.textSize')} <output>${o.font.size}</output></label><input type="range" min="8" max="120" value="${o.font.size}" data-a="fontsize">
           <div class="seg"><button data-a="bold" class="${o.font.bold ? 'on' : ''}"><b>${t('editor.props.boldShort')}</b></button><button data-a="underline" class="${o.font.underline ? 'on' : ''}" title="${t('editor.props.underline')}"><u>S</u></button><button data-a="strike" class="${o.font.strike ? 'on' : ''}" title="${t('editor.props.strike')}"><s>S</s></button>${['left', 'center', 'right'].map((a) => `<button data-align="${a}" title="${{ left: t('editor.align.left'), center: t('editor.align.center'), right: t('editor.align.right') }[a]}" class="${o.align === a ? 'on' : ''}">${{ left: '⯇', center: '≡', right: '⯈' }[a]}</button>`).join('')}</div>
           <label>${t('editor.props.valign')}</label><div class="seg">${[['top', '⤒', t('editor.obj.align.top')], ['middle', '↕', t('editor.obj.align.middle')], ['bottom', '⤓', t('editor.obj.align.bottom')]].map(([k, sym, tip]) => `<button data-valign="${k}" title="${tip}" class="${(o.valign || 'middle') === k ? 'on' : ''}">${sym}</button>`).join('')}</div>
           <button data-a="edittext">${t('editor.props.editText')}</button>`;
       }
       if ((o.type === 'magnify' || o.type === 'spotlight') && !o._tool) {
-        h += `<label>${t('editor.props.shape')}</label><div class="seg">${(o.type === 'magnify' ? ['ellipse', 'rect'] : ['rounded', 'ellipse', 'rect']).map((f) => `<button data-shape="${f}" class="${o.shape === f ? 'on' : ''}">${SHAPES[f]}</button>`).join('')}</div>`;
+        h += `<label>${t('editor.props.shape')}</label>${iconSeg((o.type === 'magnify' ? ['ellipse', 'rect'] : ['rounded', 'ellipse', 'rect']).map((f) => [f, SHAPES[f]]), 'shape', o.shape)}`;
         h += o.type === 'magnify'
           ? `<label>${t('editor.props.magnification')} <output>${o.scale.toFixed(1)}×</output></label><input type="range" min="1.2" max="5" step="0.1" value="${o.scale}" data-a="magscale">`
           : `<label>${t('editor.props.dim')} <output>${Math.round(o.dim * 100)}%</output></label><input type="range" min="0" max="90" value="${Math.round(o.dim * 100)}" data-a="dim">
@@ -1573,6 +1586,24 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         <div class="row"><button data-a="themesave" class="primary">${t('common.save')}</button><button data-a="themecancel">${t('common.cancel')}</button>${themeDraft.id.startsWith('u-') && allThemes().some((x) => x.id === themeDraft.id) ? `<button data-a="themedelete" class="danger">${t('editor.theme.delete')}</button>` : ''}</div></div>`;
     }
     props.innerHTML = h;
+    addNumberFields();
+  }
+  /** Cada barra de deslizar tem ao lado o número, que também se escreve (P24). */
+  function addNumberFields() {
+    for (const r of props.querySelectorAll('input[type="range"]')) {
+      const n = document.createElement('input');
+      Object.assign(n, { type: 'number', min: r.min, max: r.max, step: r.step || 1, value: r.value, className: 'num' });
+      const cap = r.previousElementSibling?.cloneNode(true); cap?.querySelectorAll('output').forEach((x) => x.remove());
+      n.setAttribute('aria-label', r.getAttribute('aria-label') || cap?.textContent.trim() || '');
+      n.addEventListener('change', () => {
+        const v = Math.min(Number(r.max), Math.max(Number(r.min), Number(n.value) || 0));
+        r.value = v; n.value = v;
+        r.dispatchEvent(new Event('input', { bubbles: true })); r.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+      r.addEventListener('input', () => { n.value = r.value; });
+      const box = document.createElement('div'); box.className = 'rng';
+      r.replaceWith(box); box.append(r, n);
+    }
   }
 
   props.addEventListener('click', (e) => {
@@ -1681,7 +1712,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   props.addEventListener('input', (e) => {
     const el = e.target, a = el.dataset.a; if (!a || !page) return;
     const v = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
-    const out = el.previousElementSibling?.querySelector?.('output');
+    const out = (el.closest('.rng') || el).previousElementSibling?.querySelector?.('output');
     switch (a) {
       // Sem voltar a desenhar o painel (perderia o foco do campo): só marcar e gravar mais tarde.
       case 'cutstyle': cutStyle = v; return;
@@ -1706,6 +1737,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       case 'width': if (out) out.textContent = v; return edit((o) => { if (o.stroke) o.stroke.width = v; });
       case 'radius': return edit((o) => { o.radius = v; });
       case 'fill': return edit((o) => { o.fill = v ? o.stroke.color.slice(0, 7) + '55' : null; });
+      case 'fillcolor': return edit((o) => { o.fill = v.toUpperCase() + (o.fill?.slice(7) || 'FF'); });
       case 'fontsize': return edit((o) => { o.font.size = v; });
       case 'textbg': return edit((o) => { o.background = v ? '#1C2024E6' : null; });
       case 'outline': return edit((o) => { o.outline = v; });

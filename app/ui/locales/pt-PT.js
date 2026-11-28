@@ -100,6 +100,7 @@ export default {
   'editor.tool.ellipse': 'Elipse',
   'editor.tool.polygon': 'Polígono',
   'editor.tool.pixsel': 'Seleção',
+  'editor.props.fillColor': 'Cor de preenchimento',
   'editor.props.font': 'Fonte',
   'editor.props.font.system': 'Do sistema',
   'editor.sel.invert': 'Inverter',
