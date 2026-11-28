@@ -3585,6 +3585,21 @@ async fn import_clipboard(app: AppHandle) -> Result<String, String> {
     Ok(open_new_document(&app, doc).to_string_lossy().to_string())
 }
 
+/// Imagem nova em branco (P17): `width` × `height` px com a cor `#RRGGBBAA` (`#00000000` = transparente).
+#[tauri::command]
+fn new_blank_image(app: AppHandle, width: u32, height: u32, color: String) -> Result<String, String> {
+    if !(1..=10_000).contains(&width) || !(1..=10_000).contains(&height) {
+        return Err(loc(&app, "A imagem nova tem de ter entre 1 e 10 000 px de cada lado."));
+    }
+    let hex = color.trim_start_matches('#');
+    let byte = |i: usize| hex.get(i..i + 2).and_then(|h| u8::from_str_radix(h, 16).ok());
+    let px = [byte(0).unwrap_or(255), byte(2).unwrap_or(255), byte(4).unwrap_or(255), byte(6).unwrap_or(255)];
+    let data: Vec<u8> = px.iter().copied().cycle().take((width * height * 4) as usize).collect();
+    let source = Source { app: i18n::tr(&lang(&app), "Imagem nova", "New image"), ..Default::default() };
+    let doc = Document::from_capture(&Rgba { width, height, data: &data }, 1.0, None, source, APP_VERSION)?;
+    Ok(open_new_document(&app, doc).to_string_lossy().to_string())
+}
+
 /// PLT-03: abre o painel de privacidade «Gravação do ecrã» do macOS (noutros sistemas não faz nada).
 #[tauri::command]
 fn open_privacy_settings() -> Result<(), String> {
@@ -4150,6 +4165,7 @@ pub fn run() {
             share_email,
             share_system,
             library_rename,
+            new_blank_image,
             library_duplicate,
             import_snagx,
             printer_status,

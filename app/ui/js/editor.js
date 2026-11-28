@@ -88,6 +88,13 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   let erasedCount = 0; // zonas apagadas desde que a ferramenta Apagar foi escolhida (aviso no painel)
   let zoom = 'fit', dirty = false, saveTimer = 0, renderPending = false, lastOx = 0, lastOy = 0;
   let stamps = null, stampQuery = '';
+  // Carimbos próprios (P17): guardados nas preferências da interface, como PNG pequenos (até 256 px).
+  // `pendingStamp`: o que se está a guardar como carimbo (com nome e palavras-chave por escrever).
+  const USTAMPS = 'recorte.customStamps';
+  const customStamps = () => { try { return JSON.parse(localStorage.getItem(USTAMPS) || '[]'); } catch { return []; } };
+  let pendingStamp = null;
+  // Editor de temas (P17): rascunho do tema a editar.
+  let themeDraft = null;
   let cursors = null;                                        // galeria de cursores (TL-14)
   let icons = null;                                          // ícones genéricos próprios (SIM-03)
   let simplifyBusy = false;
@@ -909,6 +916,48 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
     await insertImage(new Uint8Array(await blob.arrayBuffer()), null, Math.round(size / 2));
   }
+  /** Imagem (até 256 px) → PNG em data URL, para guardar como carimbo. */
+  function stampData(src, w, h) {
+    const k = Math.min(1, 256 / Math.max(w, h)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+    c.getContext('2d').drawImage(src, 0, 0, c.width, c.height);
+    return c.toDataURL('image/png');
+  }
+  /** Importar uma imagem do disco como carimbo próprio. */
+  function importStampFile() {
+    const inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/png,image/jpeg,image/gif,image/webp,image/svg+xml';
+    inp.onchange = async () => {
+      const f = inp.files?.[0]; if (!f) return;
+      const img = await createImageBitmap(f).catch(() => null);
+      if (!img) return onStatus({ error: t('editor.image.invalid', { error: f.name }) });
+      pendingStamp = { name: f.name.replace(/\.[^.]+$/, ''), data: stampData(img, img.width, img.height) };
+      setTool('stamp'); renderProps();
+    };
+    inp.click();
+  }
+  /** «Guardar como carimbo» a partir da imagem selecionada ou da seleção de píxeis. */
+  function stampFromSelection() {
+    let src = null, w = 0, h = 0;
+    if (pixSel) { src = selPixels(pixSel); w = src.width; h = src.height; }
+    else if (selected?.type === 'image' && images.get(selected.asset)) { src = images.get(selected.asset); w = src.width; h = src.height; }
+    if (!src) return;
+    pendingStamp = { name: t('editor.stamps.defaultName'), data: stampData(src, w, h) };
+    pixSel = null; setTool('stamp'); renderProps();
+  }
+  function saveStamp() {
+    const name = props.querySelector('[data-sf="name"]').value.trim() || t('editor.stamps.defaultName');
+    const keywords = props.querySelector('[data-sf="keywords"]').value.split(',').map((k) => k.trim().toLowerCase()).filter(Boolean);
+    const list = customStamps(); list.push({ id: 'u-' + uid(), name, keywords: [...new Set([name.toLowerCase(), ...keywords])], data: pendingStamp.data });
+    try { localStorage.setItem(USTAMPS, JSON.stringify(list)); } catch (e) { return onStatus({ error: String(e) }); }
+    pendingStamp = null; onStatus({ info: t('editor.stamps.saved', { name }) }); renderProps();
+  }
+  const saveCustomThemes = (list) => localStorage.setItem('recorte.customThemes', JSON.stringify(list));
+  function saveThemeDraft() {
+    const d = { ...themeDraft, name: props.querySelector('[data-tf="name"]').value.trim() || themeDraft.name, font: props.querySelector('[data-tf="font"]').value };
+    const custom = allThemes().filter((x) => x.id.startsWith('u-') && x.id !== d.id);
+    saveCustomThemes([...custom, d]); localStorage.setItem('recorte.theme', d.id);
+    themeDraft = null; style.color = d.colors[0]; renderProps();
+  }
   /** Conta-gotas (FX-05): cor do fundo original (com espelho) no ponto do conteúdo. */
   function pickColor([x, y]) {
     const src = images.get(page.background.asset); if (!src) return;
@@ -1270,7 +1319,18 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     } else if (tool === 'stamp' && !selected) {
       const q = stampQuery.trim().toLowerCase();
       const list = (stamps || []).filter((s) => !q || s.keywords.some((k) => k.includes(q)) || s.name.toLowerCase().includes(q) || stampName(s).toLowerCase().includes(q));
-      h += `<h3>${t('editor.stamps')}</h3><input type="search" data-c="stampq" placeholder="${t('editor.stamps.search')}" value="${stampQuery}" style="width:100%">
+      const mine = customStamps().filter((s) => !q || s.name.toLowerCase().includes(q) || s.keywords.some((k) => k.toLowerCase().includes(q)));
+      h += `<h3>${t('editor.stamps')}</h3><input type="search" data-c="stampq" placeholder="${t('editor.stamps.search')}" value="${stampQuery}" style="width:100%">`;
+      if (pendingStamp) {
+        h += `<div class="stamp-form"><img src="${pendingStamp.data}" alt="" style="max-width:96px;max-height:96px">
+          <label>${t('editor.stamps.name')}</label><input data-sf="name" value="${escAttr(pendingStamp.name)}" style="width:100%">
+          <label>${t('editor.stamps.keywords')}</label><input data-sf="keywords" placeholder="${t('editor.stamps.keywords.placeholder')}" style="width:100%">
+          <div class="row"><button data-a="stampsave" class="primary">${t('common.save')}</button><button data-a="stampcancel">${t('common.cancel')}</button></div></div>`;
+      }
+      h += `<h4>${t('editor.stamps.mine')}</h4><div class="stamps">${mine.map((s) => `<span class="stamp-own"><button class="stamp" data-ustamp="${s.id}" title="${escAttr(s.name)}"><img src="${s.data}" alt="${escAttr(s.name)}"></button><button class="icon" data-ustamprm="${s.id}" title="${t('editor.stamps.remove')}">✕</button></span>`).join('') || `<p class="hint">${t('editor.stamps.mineNone')}</p>`}</div>
+        <button data-a="stampimport">${t('editor.stamps.import')}</button>
+        <h4>${t('editor.stamps.builtin')}</h4>`;
+      h += `
         <div class="stamps">${stamps ? list.map((s) => `<button class="stamp" data-stamp="${s.id}" title="${stampName(s)}"><img src="${new URL('../stamps/' + s.file, import.meta.url)}" alt="${stampName(s)}"></button>`).join('') || `<p class="hint">${t('editor.stamps.none')}</p>` : `<p class="hint">${t('common.loading')}</p>`}</div>`;
       if (!stamps) fetch(new URL('../stamps/index.json', import.meta.url)).then((r) => r.json()).then((j) => { stamps = j; renderProps(); });
       h += cursorGallery('insert');
@@ -1288,7 +1348,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         ${selShape === 'polygon' ? `<p class="hint">${t('editor.polygon.hint')}</p>` : ''}
         ${pixSel ? `<div class="row"><button data-a="selmove" class="primary">${t('editor.sel.move')}</button><button data-a="seldup">${t('editor.sel.duplicate')}</button><button data-a="selcopy">${t('editor.sel.copy')}</button></div>
           <div class="row"><button data-a="selfill" title="${t('editor.sel.fill.title')}">${t('editor.sel.fill')}</button><button data-a="selclear" title="${t('editor.sel.clear.title')}">${t('editor.sel.clear')}</button></div>
-          <div class="row"><button data-a="selcrop" title="${t('editor.sel.crop.title')}">${t('editor.sel.crop')}</button><button data-a="seldeselect">${t('editor.sel.deselect')}</button></div>` : ''}`;
+          <div class="row"><button data-a="selcrop" title="${t('editor.sel.crop.title')}">${t('editor.sel.crop')}</button><button data-a="seldeselect">${t('editor.sel.deselect')}</button></div>
+          <div class="row"><button data-a="saveasstamp">${t('editor.stamps.saveAs')}</button></div>` : ''}`;
     } else if (tool === 'cutout' && !selected) {
       h += `<h3>${t('editor.tool.cutout')}</h3>`;
       if ((page.rotation || 0) % 360) h += `<p class="hint">${t('editor.cutout.rotated')}</p>`;
@@ -1381,7 +1442,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       }
       if (!o._tool) h += `<div class="row"><button data-a="front">${t('editor.props.front')}</button><button data-a="back">${t('editor.props.back')}</button></div>
         <div class="row"><button data-a="dup">${t('editor.props.duplicate')}</button><button data-a="del" class="danger">${t('editor.props.delete')}</button></div>
-        <div class="row"><button data-a="copyobj">${t('editor.sel.copy')}</button><button data-a="lock" title="${t('editor.obj.lock.title')}">${t('editor.obj.lock')}</button></div>`;
+        <div class="row"><button data-a="copyobj">${t('editor.sel.copy')}</button><button data-a="lock" title="${t('editor.obj.lock.title')}">${t('editor.obj.lock')}</button></div>
+        ${o.type === 'image' ? `<div class="row"><button data-a="saveasstamp">${t('editor.stamps.saveAs')}</button></div>` : ''}`;
       if (o._tool || selected) h += `<div class="row"><button data-a="fav">${t('editor.props.saveStyle')}</button></div>`;
     }
     if (o && o.type === 'cursor' && !o._tool) h += cursorGallery('replace');
@@ -1482,7 +1544,13 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       <h3>${t('editor.theme')}</h3>
       <select data-c="theme" style="width:100%">${allThemes().map((th) => `<option value="${th.id}" ${th.id === theme.id ? 'selected' : ''}>${themeName(th)}</option>`).join('')}</select>
       <div class="theme-preview">${theme.colors.map((c) => `<span style="--c:${c}"></span>`).join('')}</div>
-      <div class="row"><button data-a="themeexport">${t('editor.theme.export')}</button><button data-a="themeimport">${t('editor.theme.import')}</button></div>`;
+      <div class="row"><button data-a="themeexport">${t('editor.theme.export')}</button><button data-a="themeimport">${t('editor.theme.import')}</button><button data-a="themeedit">${t('editor.theme.edit')}</button></div>`;
+    if (themeDraft) {
+      h += `<div class="theme-editor"><label>${t('editor.theme.name')}</label><input data-tf="name" value="${escAttr(themeDraft.name)}" style="width:100%">
+        <label>${t('editor.theme.colors')}</label><div class="row">${themeDraft.colors.map((c, i) => `<input type="color" data-c="themecol:${i}" value="${c.slice(0, 7)}" aria-label="${t('editor.theme.color', { n: i + 1 })}">`).join('')}</div>
+        <label>${t('editor.theme.font')}</label><select data-tf="font">${['system-ui', 'Georgia', 'Helvetica Neue', 'Times New Roman', 'ui-monospace'].map((f) => `<option ${themeDraft.font === f ? 'selected' : ''}>${f}</option>`).join('')}</select>
+        <div class="row"><button data-a="themesave" class="primary">${t('common.save')}</button><button data-a="themecancel">${t('common.cancel')}</button>${themeDraft.id.startsWith('u-') && allThemes().some((x) => x.id === themeDraft.id) ? `<button data-a="themedelete" class="danger">${t('editor.theme.delete')}</button>` : ''}</div></div>`;
+    }
     props.innerHTML = h;
   }
 
@@ -1499,6 +1567,20 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (b.dataset.shape) return edit((o) => { o.shape = b.dataset.shape; });
     if (b.dataset.ptshape) return edit((o) => { o.pts = structuredClone(SHAPE_PTS[b.dataset.ptshape]); });
     if (b.dataset.stamp) return insertStamp(stamps.find((x) => x.id === b.dataset.stamp));
+    if (b.dataset.ustamp) {
+      const s = customStamps().find((x) => x.id === b.dataset.ustamp);
+      if (s) fetch(s.data).then((r) => r.arrayBuffer()).then((buf) => insertImage(new Uint8Array(buf), null, Math.round(128 * (page.pixelScale || 1))));
+      return;
+    }
+    if (b.dataset.ustamprm) { localStorage.setItem(USTAMPS, JSON.stringify(customStamps().filter((x) => x.id !== b.dataset.ustamprm))); return renderProps(); }
+    if (a === 'stampimport') return importStampFile();
+    if (a === 'stampcancel') { pendingStamp = null; return renderProps(); }
+    if (a === 'stampsave') return saveStamp();
+    if (a === 'saveasstamp') return stampFromSelection();
+    if (a === 'themeedit') { const th = currentTheme(); themeDraft = th.id.startsWith('u-') ? structuredClone(th) : { ...structuredClone(th), id: 'u-' + uid(), name: t('editor.theme.copyName', { name: themeName(th) }) }; return renderProps(); }
+    if (a === 'themecancel') { themeDraft = null; return renderProps(); }
+    if (a === 'themesave') return saveThemeDraft();
+    if (a === 'themedelete') { saveCustomThemes(allThemes().filter((x) => x.id.startsWith('u-') && x.id !== themeDraft.id)); localStorage.removeItem('recorte.theme'); themeDraft = null; style.color = currentTheme().colors[0]; return renderProps(); }
     if (b.dataset.cursor) return applyCursor(cursors.find((c) => c.id === b.dataset.cursor), b.dataset.cmode);
     if (b.dataset.icon) return insertIcon(icons.find((c) => c.id === b.dataset.icon));
     if (b.dataset.align2) return alignSel(b.dataset.align2);
@@ -1658,6 +1740,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     }
     if (c === 'wmtext') { snapshot(); fxOf('watermark').text = v; return change(); }
     if (c === 'captext') { snapshot(); fxOf('caption').text = v; return change(); }
+    if (c.startsWith('themecol:') && themeDraft) { themeDraft.colors[+c.slice(9)] = v.toUpperCase() + 'FF'; return; }
     if (c === 'theme') { localStorage.setItem('recorte.theme', v); style.color = currentTheme().colors[0]; return renderProps(); }
   });
   props.addEventListener('input', (e) => {

@@ -164,7 +164,7 @@
     rec_cam_chunk: () => null,
     rec_cam_end: () => null,
     share_open_with: (_b, o) => log('abrir com', o), reveal_in_folder: (a) => log('mostrar na pasta', a), print_image: () => log('imprimir'),
-    import_clipboard: () => { throw 'A área de transferência não tem nenhuma imagem.'; }, open_privacy_settings: () => log('abrir definições'), restart_app: () => log('reiniciar'),
+    import_clipboard: () => { throw 'A área de transferência não tem nenhuma imagem.'; }, new_blank_image: (a) => { window.__newImage = a; log('imagem nova', JSON.stringify(a)); return 'nova.rcx'; }, open_privacy_settings: () => log('abrir definições'), restart_app: () => log('reiniciar'),
     set_ui_lang: (a) => { window.__lang = a.lang; },
   };
   window.__TAURI__ = {

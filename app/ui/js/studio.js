@@ -102,7 +102,7 @@ async function loadPresets() {
   // O modo passos (STP-01) aparece sempre, mesmo numa lista de predefinições gravada antes dele.
   const steps = presets.some((p) => p.mode === 'steps') ? '' : `<button data-preset="passos"><span>${t('studio.menu.steps')}</span><kbd></kbd></button>`;
   $('#capture-menu').innerHTML = presets.map((p) => `<button data-preset="${p.id}"><span>${p.name}</span><kbd>${hotkeyLabel(p.hotkey)}</kbd></button>`).join('') + steps
-    + `<hr><button data-webcam>${t('studio.menu.webcam')}</button><button data-clipboard>${t('studio.menu.fromClipboard')}</button><button data-import-doc>${t('studio.menu.importDoc')}</button><button data-open-settings>${t('studio.menu.managePresets')}</button>`;
+    + `<hr><button data-newimage>${t('studio.menu.newImage')}</button><button data-webcam>${t('studio.menu.webcam')}</button><button data-clipboard>${t('studio.menu.fromClipboard')}</button><button data-import-doc>${t('studio.menu.importDoc')}</button><button data-open-settings>${t('studio.menu.managePresets')}</button>`;
 }
 $('#capture-btn').addEventListener('click', () => invoke('start_capture', { presetId: 'regiao' }));
 $('#capture-more').addEventListener('click', (e) => { e.stopPropagation(); $('#capture-menu').classList.toggle('open'); });
@@ -112,6 +112,7 @@ $('#capture-menu').addEventListener('click', (e) => {
   if (b.dataset.preset) invoke('start_capture', { presetId: b.dataset.preset });
   if (b.dataset.openSettings !== undefined) settingsDialog.open();
   if (b.dataset.webcam !== undefined) webcam.open();
+  if (b.dataset.newimage !== undefined) newImage();
   if (b.dataset.importDoc !== undefined) importDoc();
   if (b.dataset.clipboard !== undefined) invoke('import_clipboard').catch((err) => toast(String(err), 'err'));
 });
@@ -358,6 +359,23 @@ $('#zoom-in').addEventListener('click', () => editor.zoomBy(1.25));
 $('#zoom-out').addEventListener('click', () => editor.zoomBy(0.8));
 $('#tags').addEventListener('change', () => editor.setTags($('#tags').value.split(',').map((t) => t.trim()).filter(Boolean)));
 
+// ---------- imagem nova em branco (P17) ----------
+function newImage() {
+  const d = $('#newimage');
+  d.innerHTML = `<form method="dialog"><h2>${t('studio.newImage.title')}</h2>
+    <div class="row"><label>${t('studio.newImage.width')} <input type="number" name="w" min="1" max="10000" value="1280" required style="width:6em"></label>
+      <label>${t('studio.newImage.height')} <input type="number" name="h" min="1" max="10000" value="720" required style="width:6em"></label></div>
+    <div class="row"><label>${t('studio.newImage.color')} <input type="color" name="c" value="#ffffff"></label>
+      <label class="check"><input type="checkbox" name="tr"> ${t('studio.newImage.transparent')}</label></div>
+    <footer><button value="cancel">${t('common.cancel')}</button><button value="ok" class="primary">${t('studio.newImage.create')}</button></footer></form>`;
+  d.onclose = async () => {
+    if (d.returnValue !== 'ok') return;
+    const f = d.querySelector('form');
+    const color = f.tr.checked ? '#00000000' : f.c.value.toUpperCase() + 'FF';
+    try { await invoke('new_blank_image', { width: Number(f.w.value), height: Number(f.h.value), color }); } catch (e) { toast(String(e), 'err'); }
+  };
+  d.showModal();
+}
 // ---------- ajuda local (P8): F1 ou o botão «?», sem internet ----------
 function openHelp() {
   const d = $('#help');

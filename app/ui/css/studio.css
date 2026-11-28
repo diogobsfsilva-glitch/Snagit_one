@@ -341,3 +341,10 @@ body > main, .view-editor, .view-library { min-width: 0; }
 .help-wrap header { display: flex; align-items: center; justify-content: space-between; padding: 0 0 8px; }
 .help-wrap h2 { margin: 0; font-size: 16px; }
 .help-wrap iframe { flex: 1; width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #101816; }
+
+/* carimbos próprios e editor de temas (P17) */
+.stamp-own { position: relative; display: inline-block; }
+.stamp-own .icon { position: absolute; top: -4px; right: -4px; padding: 0 5px; font-size: 11px; opacity: 0; }
+.stamp-own:hover .icon, .stamp-own:focus-within .icon { opacity: 1; }
+.stamp-form, .theme-editor { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 8px 0; }
+.theme-editor input[type=color] { width: 28px; height: 28px; padding: 0; }

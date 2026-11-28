@@ -32,6 +32,7 @@ pub fn tr(lang: &str, pt: &str, en: &str) -> String {
 
 /// Mensagens conhecidas (início em pt-PT → texto em en-US).
 const MESSAGES: &[(&str, &str)] = &[
+    ("A imagem nova tem de ter entre 1 e 10 000 px de cada lado.", "The new image must be 1 to 10,000 px on each side."),
     ("Já existe uma captura com esse nome.", "A capture with that name already exists."),
     ("Este tipo de ficheiro não se abre no Recorte.", "Recorte can't open this type of file."),
     ("A gravação de vídeo foi desligada pela sua organização.", "Video recording was turned off by your organization."),

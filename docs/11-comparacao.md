@@ -205,9 +205,9 @@ Só estrutura e metadados do pacote, sem a abrir nem descompilar código: `Info.
 | Efeito **reflexo** (`ReflectionProperties`) | ✅ com altura e opacidade (P16) |
 | **Cor e tamanho da tela** à volta da imagem (`CanvasColorDialog`) | ✅ cor da tela e «Acrescentar margem» (P16) |
 | **Rodar por qualquer ângulo** e redimensionar em píxeis (`RotateDialog`, `ResizeDialog`) | ✅ rodar por qualquer ângulo (as anotações acompanham, direitas) e tamanho de saída em píxeis (P16) |
-| **Imagem nova em branco** (`NewImagePrompt`) | ⬜ (P17) |
-| **Carimbos próprios** com palavras-chave e arquivos de carimbos (`StampKeywordEditor`, `.snagitstamps`) | ⬜ só «Inserir imagem» (P17) |
-| **Editor de temas** (`ThemeEditorV2`) | 🟡 importar e exportar JSON (P17) |
+| **Imagem nova em branco** (`NewImagePrompt`) | ✅ «Imagem nova…» no menu Capturar (P17) |
+| **Carimbos próprios** com palavras-chave e arquivos de carimbos (`StampKeywordEditor`, `.snagitstamps`) | ✅ «Os meus carimbos»: importar imagem ou «Guardar como carimbo» (seleção ou imagem), com nome e palavras-chave (P17); sem arquivos `.snagitstamps` |
+| **Editor de temas** (`ThemeEditorV2`) | ✅ «Editar…»: nome, 8 cores e fonte; temas próprios apagam-se (P17) |
 | **Mudar o nome** de uma captura na biblioteca (`RenameViewController`) | ✅ ✎ no cartão (P18) |
 | **Abrir imagens a partir do Finder/Explorador** (PNG, JPG, HEIF, TIFF, GIF, BMP, WebP, MP4, MOV em `CFBundleDocumentTypes`) | ✅ no macOS: «Abrir com» o Recorte (imagens) e os `.rcx` (P18), ensaiado à mão; no Windows, só pela linha de comandos até haver instância única |
 | **Enviar para Fotografias** (`NSPhotoLibraryUsageDescription`) | ⬜ (P18) |
@@ -254,7 +254,7 @@ Recorte:
 | ✅ P14 | **Seleção de píxeis**: retângulo, oval, polígono, mão livre e varinha mágica; mover, copiar, apagar (com preenchimento ou transparência), recortar à seleção | alto | médio–alto | a ferramenta mais usada que falta |
 | ✅ P15 | **Balde de tinta** (preenchimento contíguo com tolerância) e **borracha** de píxeis | médio | baixo–médio | reaproveita o `pixels.js` |
 | ✅ P16 | **Tela e geometria**: cor e margem da tela, rodar por ângulo, redimensionar em píxeis, efeito reflexo | médio | baixo–médio | |
-| P17 | **Conteúdos próprios**: imagem nova em branco, carimbos próprios com palavras-chave, editor de temas | médio | médio | |
+| ✅ P17 | **Conteúdos próprios**: imagem nova em branco, carimbos próprios com palavras-chave, editor de temas | médio | médio | |
 | ✅ P18 (macOS) | **Integração no sistema**: mudar o nome e duplicar na biblioteca, abrir imagens a partir do Finder/Explorador | médio | baixo–médio | as associações mexem na configuração do Tauri |
 | ✅ P19 | **Objetos**: agrupar, bloquear, alinhar entre si, achatar/desachatar, colar no mesmo lugar, selecionar todos, reverter para a captura original | médio | médio | |
 | ✅ P20 (macOS) | **Partilha do sistema** (macOS: AirDrop, Mensagens, Notas, Fotografias…; Windows: Partilhar) | médio | baixo–médio | `NSSharingServicePicker` / `DataTransferManager` |
