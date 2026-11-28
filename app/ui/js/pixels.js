@@ -231,3 +231,28 @@ export function inpaintRect(d, w, h, r) {
   }
   return d;
 }
+
+/** Varinha mágica (P14): os píxeis ligados ao ponto (x, y) (4 vizinhos) cuja cor difere da dele no
+ *  máximo `tol` em cada canal RGBA. Devolve a caixa e a máscara (1 = dentro), do tamanho da caixa, ou
+ *  `null` com o ponto fora da imagem. */
+export function floodMask(d, w, h, x, y, tol = 32) {
+  x = Math.floor(x); y = Math.floor(y);
+  if (x < 0 || y < 0 || x >= w || y >= h) return null;
+  const i0 = (y * w + x) * 4, r = d[i0], g = d[i0 + 1], b = d[i0 + 2], a = d[i0 + 3];
+  const near = (p) => { const i = p * 4; return Math.abs(d[i] - r) <= tol && Math.abs(d[i + 1] - g) <= tol && Math.abs(d[i + 2] - b) <= tol && Math.abs(d[i + 3] - a) <= tol; };
+  const inside = new Uint8Array(w * h), stack = [y * w + x];
+  inside[y * w + x] = 1;
+  let x0 = x, x1 = x, y0 = y, y1 = y;
+  while (stack.length) {
+    const p = stack.pop(), px = p % w, py = (p - px) / w;
+    if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+    const visit = (q) => { if (!inside[q] && near(q)) { inside[q] = 1; stack.push(q); } };
+    if (px > 0) visit(p - 1);
+    if (px < w - 1) visit(p + 1);
+    if (py > 0) visit(p - w);
+    if (py < h - 1) visit(p + w);
+  }
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1, mask = new Uint8Array(bw * bh);
+  for (let yy = 0; yy < bh; yy++) mask.set(inside.subarray((y0 + yy) * w + x0, (y0 + yy) * w + x0 + bw), yy * bw);
+  return { x: x0, y: y0, w: bw, h: bh, mask };
+}

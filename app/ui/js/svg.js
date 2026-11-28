@@ -9,7 +9,7 @@ import { compose, layoutText } from './render.js';
 import { contentSize } from './model.js';
 
 // `patch` (apagar, mover inteligente): preenchimento calculado dos píxeis, só em raster.
-const RASTER = new Set(['blur', 'magnify', 'image', 'cursor', 'patch']);
+const RASTER = new Set(['blur', 'magnify', 'image', 'cursor', 'patch', 'clear']);
 // O destaque com desfoque mexe nos píxeis de baixo: só existe em raster.
 const isRaster = (o) => RASTER.has(o.type) || (o.type === 'spotlight' && o.blur > 0);
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';

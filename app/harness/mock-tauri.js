@@ -3,6 +3,7 @@
 (() => {
   const listeners = {};
   const SAMPLE = 'assets/' + 'a'.repeat(64) + '.png';
+  const putAssets = new Map(); let putCount = 0;
   const page = {
     id: 'p-demo', size: [1400, 860], pixelScale: 1, dpi: 96,
     background: { asset: SAMPLE, size: [1400, 860], at: [0, 0] }, crop: null,
@@ -64,7 +65,13 @@
     presets_get: () => presets.filter((p) => !(location.hash.includes('politica') && p.mode === 'video')), presets_set: (a) => { presets = a.presets; return presets.filter((p) => p.hotkey).map((p) => [`${p.name}: ${p.hotkey}`, true]); },
     app_info: () => ({ version: '0.2.0', platform: 'windows', selftest: false, screenPermission: !location.hash.includes('sem-permissao'), hotkeys: [['Região: CommandOrControl+Shift+2', true]], configDir: 'C:\\exemplo\\config' }),
     doc_current: () => (location.hash.includes('biblioteca') ? null : doc), doc_open: () => doc,
-    doc_put_asset: (b) => { window.__putBytes = b; return SAMPLE; }, doc_set_thumbnail: () => null, doc_save: (a) => { window.__savedPage = a.page; window.__savedIndex = a.index; if (a.index != null && pages[a.index]) pages[a.index] = a.page; log('doc_save', a.page.objects.length, 'objetos'); },
+    doc_put_asset: (b) => {
+      // Recursos novos (imagens levantadas, máscaras) ficam em memória, com nome próprio, como no núcleo.
+      window.__putBytes = b;
+      const id = (++putCount).toString(16).padStart(64, '0');
+      putAssets.set(id + '.png', URL.createObjectURL(new Blob([b], { type: 'image/png' })));
+      return 'assets/' + id + '.png';
+    }, doc_set_thumbnail: () => null, doc_save: (a) => { window.__savedPage = a.page; window.__savedIndex = a.index; if (a.index != null && pages[a.index]) pages[a.index] = a.page; log('doc_save', a.page.objects.length, 'objetos'); },
     library_query: (a) => {
       window.__lastQuery = a.query;
       const list = items.filter((i) => !a.query.app || i.app === a.query.app).filter((i) => !a.query.tag || i.tags.includes(a.query.tag))
@@ -160,7 +167,7 @@
   window.__TAURI__ = {
     core: {
       invoke: async (cmd, args, opts) => { if (!(cmd in commands)) throw new Error('mock: comando desconhecido ' + cmd); window.__calls = [...(window.__calls || []), cmd]; return commands[cmd](args || {}, opts); },
-      convertFileSrc: (path) => (path.startsWith('thumb') ? '/harness/assets/thumb.png' : path.startsWith('video') ? '/harness/assets/sample.mp4' : '/harness/assets/sample.png'),
+      convertFileSrc: (path) => (path.startsWith('asset/') && putAssets.has(path.slice(6)) ? putAssets.get(path.slice(6)) : path.startsWith('thumb') ? '/harness/assets/thumb.png' : path.startsWith('video') ? '/harness/assets/sample.mp4' : '/harness/assets/sample.png'),
     },
     event: {
       listen: async (name, cb) => { (listeners[name] ??= []).push(cb); return () => {}; },

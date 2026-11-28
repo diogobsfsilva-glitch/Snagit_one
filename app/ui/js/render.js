@@ -18,7 +18,7 @@ const tmp = (i, w, h) => {
 /** Carrega todos os recursos de que a página precisa. */
 export async function ensureAssets(page) {
   const names = new Set([page.background.asset]);
-  for (const o of page.objects) if (o.asset) names.add(o.asset);
+  for (const o of page.objects) { if (o.asset) names.add(o.asset); if (o.mask) names.add(o.mask); }
   const images = new Map();
   await Promise.all([...names].map(async (n) => images.set(n, await loadAsset(n))));
   await ensureDerived(page, images);
@@ -376,6 +376,17 @@ export function drawObject(ctx, o, images, page, k = 1) {
       break;
     case 'blur': drawBlur(ctx, o, images, page); break;
     case 'patch': drawPatch(ctx, o, images, page); break;
+    case 'clear': {
+      // Zona transparente (P14): retira o que já está desenhado; fica no início dos objetos, só tira o fundo.
+      ctx.globalCompositeOperation = 'destination-out';
+      if (o.mask) { const m = images.get(o.mask); if (m) ctx.drawImage(m, o.x, o.y, o.w, o.h); break; }
+      ctx.beginPath();
+      if (o.pts) { o.pts.forEach(([u, v], i) => ctx[i ? 'lineTo' : 'moveTo'](o.x + u * o.w, o.y + v * o.h)); ctx.closePath(); }
+      else if (o.shape === 'ellipse') ctx.ellipse(o.x + o.w / 2, o.y + o.h / 2, o.w / 2, o.h / 2, 0, 0, Math.PI * 2);
+      else ctx.rect(o.x, o.y, o.w, o.h);
+      ctx.fill();
+      break;
+    }
     case 'step': {
       withShadow(ctx, o.shadow, k);
       ctx.fillStyle = o.color; ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2); ctx.fill();
@@ -469,6 +480,15 @@ function drawPatch(ctx, o, images, page) {
     cx.putImageData(img, 0, 0);
     if (patchCache.size > 64) patchCache.clear();
     patchCache.set(key, c);
+  }
+  // Máscara (varinha mágica, P14): só os píxeis marcados dentro da caixa.
+  if (o.mask) {
+    const m = images.get(o.mask); if (!m) return;
+    const t = tmp(12, w, h), tc = t.getContext('2d');
+    tc.drawImage(c, bx - ex0, by - ey0, w, h, 0, 0, w, h);
+    tc.globalCompositeOperation = 'destination-in'; tc.drawImage(m, 0, 0, w, h); tc.globalCompositeOperation = 'source-over';
+    ctx.drawImage(t, x, y);
+    return;
   }
   // Forma da zona apagada: retângulo, elipse ou pontos (polígono ou mão livre) dentro da caixa.
   ctx.save(); ctx.beginPath();

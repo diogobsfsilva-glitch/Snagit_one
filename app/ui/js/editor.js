@@ -1,5 +1,5 @@
 // Editor do Estúdio: tela, ferramentas, seleção, propriedades e autosave.
-import { isNeutral } from './pixels.js';
+import { isNeutral, floodMask } from './pixels.js';
 import { renderSvg } from './svg.js';
 import { invoke, invokeRaw, modKey } from './api.js';
 import {
@@ -16,7 +16,7 @@ const TOOLS = [
   ['step', t('editor.tool.step'), 'S'], ['callout', t('editor.tool.callout'), 'K'], ['magnify', t('editor.tool.magnify'), 'M'], ['pen', t('editor.tool.pen'), 'P'],
   ['spotlight', t('editor.tool.spotlight'), 'D'], ['stamp', t('editor.tool.stamp'), 'G'], ['erase', t('editor.tool.erase'), 'X'],
   ['smartmove', t('editor.tool.smartmove'), 'J'], ['textedit', t('editor.tool.textedit'), 'Y'], ['crop', t('editor.tool.crop'), 'C'],
-  ['cutout', t('editor.tool.cutout'), 'U'],
+  ['cutout', t('editor.tool.cutout'), 'U'], ['pixsel', t('editor.tool.pixsel'), 'Q'],
 ];
 // Nomes dos objetos no painel de propriedades.
 const OBJECT_NAMES = {
@@ -38,6 +38,7 @@ const ICONS = {
   pen: 'M4 20c3-1 4-5 7-8s6-6 9-8', spotlight: 'M3 3h18v18H3zM8 8h8v8H8z', stamp: 'M9 4h6l-1 6h3l1 4H6l1-4h3zM5 18h14v2H5z',
   erase: 'M4 15l7-7 6 6-4 4H8zM13 18h7', smartmove: 'M4 4h8v8H4zM14 14l6 6M20 14v6h-6', textedit: 'M4 7V5h10v2M9 5v12M7 17h4M14 13l6 6M20 13l-6 6',
   cutout: 'M3 8h18M3 16h18M7 4l2 4M15 4l-2 4M7 20l2-4M15 20l-2-4',
+  pixsel: 'M4 7V4h3M10 4h4M17 4h3v3M20 10v4M20 17v3h-3M14 20h-4M7 20H4v-3M4 14v-4',
 };
 const svg = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 
@@ -72,6 +73,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   let cutBand = null, cutStyle = 'none';
   // Forma da ferramenta «Apagar»: retângulo, elipse, polígono ou mão livre.
   let eraseShape = 'rect';
+  // Seleção de píxeis (P14): forma (retângulo, oval, polígono, mão livre ou varinha), tolerância da varinha e
+  // a seleção em curso { x, y, w, h, shape?, pts?, mask? } (mask: Uint8Array w×h, da varinha).
+  let selShape = 'rect', wandTol = 32, pixSel = null;
   let erasedCount = 0; // zonas apagadas desde que a ferramenta Apagar foi escolhida (aviso no painel)
   let zoom = 'fit', dirty = false, saveTimer = 0, renderPending = false, lastOx = 0, lastOy = 0;
   let stamps = null, stampQuery = '';
@@ -132,6 +136,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       uctx.fillStyle = 'rgba(0,0,0,.5)'; uctx.fillRect(0, 0, ui.width, ui.height); uctx.clearRect(x, y, w, h);
       uctx.strokeStyle = '#fff'; uctx.setLineDash([6 * r, 4 * r]); uctx.strokeRect(x, y, w, h); uctx.setLineDash([]);
     }
+    if (pixSel) drawSelection(r);
     if (tool === 'textedit' && ocrLines) {
       uctx.setLineDash([4 * r, 3 * r]);
       for (const l of ocrLines) {
@@ -280,6 +285,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (t !== 'crop') cropRect = null;
     if (t !== 'cutout') cutBand = null;
     if (poly) finishPolygon();
+    if (t !== 'pixsel') pixSel = null;
     tool = t;
     erasedCount = 0;
     root.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
@@ -352,7 +358,10 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     }
     if (tool === 'stamp') return;
     if (tool === 'textedit') { pickedLine = lineAt(p); render(); renderProps(); return; }
-    if (tool === 'polygon' || (tool === 'erase' && eraseShape === 'polygon')) {
+    if (tool === 'pixsel' && selShape === 'wand') return wandAt(p);
+    if (tool === 'pixsel' && selShape !== 'polygon') { pixSel = null; drag = { kind: selShape === 'free' ? 'selfree' : 'selrect', start: p, points: [[...p]] }; drawUi(); return; }
+    if (tool === 'pixsel' && !poly) poly = { obj: null, points: [], sel: true }; // a seleção não é um objeto
+    if (tool === 'polygon' || (tool === 'erase' && eraseShape === 'polygon') || poly?.sel) {
       if (!poly) {
         snapshot();
         poly = { obj: { id: uid(), ...(tool === 'erase' ? { type: 'patch', pts: [] } : defaultsFor('polygon', style.color, style.width)) }, points: [] };
@@ -395,6 +404,18 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       cutBand = { axis, from: Math.max(0, Math.min(drag.start[i], p[i])), to: Math.min(max, Math.max(drag.start[i], p[i])) };
       drawUi(); return;
     }
+    if (drag.kind === 'selrect') {
+      const [a, b] = [drag.start, p];
+      pixSel = { x: Math.min(a[0], b[0]), y: Math.min(a[1], b[1]), w: Math.abs(b[0] - a[0]), h: Math.abs(b[1] - a[1]), shape: selShape };
+      return drawUi();
+    }
+    if (drag.kind === 'selfree') {
+      const last = drag.points[drag.points.length - 1];
+      if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 2 * ratio()) return;
+      drag.points.push([...p]);
+      if (drag.points.length >= 3) pixSel = polygonFrom(drag.points);
+      return drawUi();
+    }
     if (drag.kind === 'free') {
       const last = drag.points[drag.points.length - 1];
       if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 2 * ratio()) return;
@@ -430,6 +451,10 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (!drag) return;
     const d = drag; drag = null;
     if (d.kind === 'cutout') { if (cutBand && cutBand.to - cutBand.from < 4) cutBand = null; drawUi(); return renderProps(); }
+    if (d.kind === 'selrect' || d.kind === 'selfree') {
+      if (pixSel && (pixSel.w < 2 || pixSel.h < 2)) pixSel = null;
+      drawUi(); return renderProps();
+    }
     if (d.kind === 'free') {
       if (!page.objects.includes(d.obj)) return;
       selected = null; erasedCount++; change(); return;
@@ -462,6 +487,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (tool === 'select' && selected?.type === 'step') { const inp = props.querySelector('[data-a="steplabel"]'); inp?.focus(); inp?.select(); }
   });
   function previewPolygon(hover) {
+    if (poly.sel) { pixSel = polygonFrom([...poly.points, hover]); return drawUi(); }
     Object.assign(poly.obj, polygonFrom([...poly.points, hover]));
     render();
   }
@@ -470,7 +496,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     const { obj } = poly;
     // Sem vértices repetidos (o duplo clique final acrescenta o mesmo ponto duas vezes).
     const points = poly.points.filter((p, i, a) => !i || Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) > 3 * ratio());
+    const sel = poly.sel;
     poly = null;
+    if (sel) { pixSel = cancel || points.length < 3 ? null : polygonFrom(points); drawUi(); return renderProps(); }
     if (cancel || points.length < 3) { page.objects = page.objects.filter((x) => x !== obj); render(); return; }
     Object.assign(obj, polygonFrom(points));
     if (obj.type === 'patch') { selected = null; erasedCount++; return change(); } // apagar: como no retângulo
@@ -557,6 +585,11 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (mod && k === 'd' && selected) { e.preventDefault(); return duplicate(); }
     if ((e.key === 'Delete' || e.key === 'Backspace') && selected) { e.preventDefault(); return removeSelected(); }
     if (poly && (e.key === 'Escape' || e.key === 'Enter')) { e.preventDefault(); return finishPolygon(e.key === 'Escape'); }
+    if (pixSel && tool === 'pixsel') {
+      if (e.key === 'Escape') { pixSel = null; drawUi(); return renderProps(); }
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); return eraseSel('fill'); }
+      if (mod && k === 'c') { e.preventDefault(); return copySel(); }
+    }
     if (e.key === 'Escape') { cropRect = null; selected = null; render(); return renderProps(); }
     if (e.key === 'Enter' && cropRect) return applyCrop();
     if (selected && e.key.startsWith('Arrow')) {
@@ -602,7 +635,10 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   function applyCrop() {
     if (!cropRect || cropRect.w < 4 || cropRect.h < 4) return;
     snapshot();
-    const { x, y, w, h } = cropRect;
+    cropTo(cropRect);
+  }
+  /** Recorta a página ao retângulo (conteúdo); sem `snapshot`, para quem chama juntar outras mudanças. */
+  function cropTo({ x, y, w, h }) {
     page.background.at = [page.background.at[0] - x, page.background.at[1] - y];
     for (const o of page.objects) moveBy(o, -x, -y);
     page.size = page.rotation % 180 === 0 ? [Math.round(w), Math.round(h)] : [Math.round(h), Math.round(w)];
@@ -837,6 +873,100 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     const img = { id: uid(), type: 'image', asset, x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) };
     page.objects.push(img); selected = img; setTool('select'); selected = img; change();
   }
+  // ---------- seleção de píxeis (P14) ----------
+  // As ações trabalham sobre os píxeis do fundo (como «Mover inteligente»); as anotações ficam como estão.
+  // O buraco (apagar ou mover) entra no início dos objetos, para mexer só no fundo e não nas anotações.
+  const ellipsePts = (s) => Array.from({ length: 48 }, (_, i) => { const a = (i / 48) * Math.PI * 2; return [s.x + s.w / 2 + Math.cos(a) * s.w / 2, s.y + s.h / 2 + Math.sin(a) * s.h / 2]; });
+  const selOutline = (s) => s.pts ? s.pts.map(([u, v]) => [s.x + u * s.w, s.y + v * s.h]) : s.shape === 'ellipse' ? ellipsePts(s) : [[s.x, s.y], [s.x + s.w, s.y], [s.x + s.w, s.y + s.h], [s.x, s.y + s.h]];
+  /** Máscara da seleção num canvas do tamanho da caixa: branco opaco dentro (`invert`: fora). */
+  function selMask(s, invert = false) {
+    const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(s.w)); c.height = Math.max(1, Math.round(s.h));
+    const cx = c.getContext('2d');
+    if (s.mask) {
+      const im = cx.createImageData(c.width, c.height);
+      for (let i = 0; i < s.mask.length; i++) if (!s.mask[i] !== !invert) im.data.set([255, 255, 255, 255], i * 4);
+      cx.putImageData(im, 0, 0);
+      return c;
+    }
+    cx.fillStyle = '#fff';
+    if (invert) cx.fillRect(0, 0, c.width, c.height);
+    cx.globalCompositeOperation = invert ? 'destination-out' : 'source-over';
+    cx.beginPath(); selOutline(s).forEach(([x, y], i) => cx[i ? 'lineTo' : 'moveTo'](x - s.x, y - s.y)); cx.closePath(); cx.fill();
+    return c;
+  }
+  const pngBytes = async (c) => new Uint8Array(await (await new Promise((ok) => c.toBlob(ok, 'image/png'))).arrayBuffer());
+  /** Os píxeis do fundo dentro da seleção, com transparência fora dela. */
+  function selPixels(s) {
+    const c = bgCanvas(s.x, s.y, s.w, s.h), cx = c.getContext('2d');
+    cx.globalCompositeOperation = 'destination-in'; cx.drawImage(selMask(s), 0, 0);
+    return c;
+  }
+  /** Forma da seleção nos campos de um objeto `patch` ou `clear` (a máscara da varinha vai como recurso). */
+  async function selShapeFields(s, invert = false) {
+    const box = { x: Math.round(s.x), y: Math.round(s.y), w: Math.round(s.w), h: Math.round(s.h) };
+    if (s.mask || invert) return { ...box, mask: await invokeRaw('doc_put_asset', await pngBytes(selMask(s, invert))) };
+    return s.pts ? { ...box, pts: s.pts } : s.shape === 'ellipse' ? { ...box, shape: 'ellipse' } : box;
+  }
+  async function reloadAssets(extra = []) { images = await ensureAssets({ ...page, objects: [...page.objects, ...extra] }); }
+  /** Apagar a seleção: `fill` preenche com o fundo à volta; `clear` deixa transparente. */
+  async function eraseSel(mode) {
+    const s = pixSel; if (!s) return;
+    const o = { id: uid(), type: mode === 'fill' ? 'patch' : 'clear', ...(await selShapeFields(s)) };
+    await reloadAssets([o]);
+    snapshot(); page.objects.unshift(o); pixSel = null; change();
+  }
+  /** Mover (deixa o buraco preenchido) ou duplicar a seleção como imagem móvel por cima. */
+  async function liftSel(keep) {
+    const s = pixSel; if (!s) return;
+    const asset = await invokeRaw('doc_put_asset', await pngBytes(selPixels(s)));
+    const hole = keep ? null : { id: uid(), type: 'patch', ...(await selShapeFields(s)) };
+    const img = { id: uid(), type: 'image', asset, x: Math.round(s.x) + (keep ? 12 : 0), y: Math.round(s.y) + (keep ? 12 : 0), w: Math.round(s.w), h: Math.round(s.h) };
+    await reloadAssets([img, ...(hole ? [hole] : [])]);
+    snapshot(); if (hole) page.objects.unshift(hole); page.objects.push(img);
+    pixSel = null; setTool('select'); selected = img; change();
+  }
+  async function copySel() {
+    if (!pixSel) return;
+    try { await invokeRaw('clipboard_copy', await pngBytes(selPixels(pixSel))); onStatus({ info: t('editor.sel.copied') }); }
+    catch (e) { onStatus({ error: String(e) }); }
+  }
+  /** Recortar à seleção: a página fica com a caixa dela e, fora de um retângulo, transparente (p. ex. redonda). */
+  async function cropSel() {
+    const s = pixSel; if (!s) return;
+    const rect = !s.mask && !s.pts && s.shape !== 'ellipse';
+    const o = rect ? null : { id: uid(), type: 'clear', ...(await selShapeFields(s, true)) };
+    if (o) await reloadAssets([o]);
+    snapshot(); if (o) page.objects.unshift(o);
+    pixSel = null; cropTo({ x: s.x, y: s.y, w: s.w, h: s.h });
+  }
+  /** Varinha mágica: a zona ligada de cor parecida ao ponto clicado, no fundo. */
+  function wandAt(p) {
+    const bg = backgroundOf(page, images); if (!bg) return;
+    const [ax, ay] = page.background.at;
+    const c = document.createElement('canvas'); c.width = bg.width; c.height = bg.height;
+    const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(bg, 0, 0);
+    const m = floodMask(cx.getImageData(0, 0, c.width, c.height).data, c.width, c.height, p[0] - ax, p[1] - ay, wandTol);
+    pixSel = m ? { x: m.x + ax, y: m.y + ay, w: m.w, h: m.h, mask: m.mask } : null;
+    drawUi(); renderProps();
+  }
+  let selTint = null; // cache do desenho da máscara da varinha
+  function drawSelection(r) {
+    const s = pixSel, rot = (page.rotation || 0) % 360;
+    uctx.save();
+    if (s.mask && !rot) {
+      if (selTint?.s !== s) { const c = selMask(s), cx = c.getContext('2d'); cx.globalCompositeOperation = 'source-in'; cx.fillStyle = 'rgba(20,184,166,.45)'; cx.fillRect(0, 0, c.width, c.height); selTint = { s, c }; }
+      const a = toCanvas([s.x, s.y]), b = toCanvas([s.x + s.w, s.y + s.h]);
+      uctx.drawImage(selTint.c, a[0], a[1], b[0] - a[0], b[1] - a[1]);
+    }
+    uctx.beginPath();
+    (s.mask ? [[s.x, s.y], [s.x + s.w, s.y], [s.x + s.w, s.y + s.h], [s.x, s.y + s.h]] : selOutline(s)).forEach((q, i) => { const c = toCanvas(q); uctx[i ? 'lineTo' : 'moveTo'](c[0], c[1]); });
+    uctx.closePath();
+    if (!s.mask) { uctx.fillStyle = 'rgba(20,184,166,.15)'; uctx.fill(); }
+    uctx.lineWidth = 1.5 * r; uctx.setLineDash([5 * r, 4 * r]);
+    uctx.strokeStyle = '#fff'; uctx.stroke(); uctx.lineDashOffset = 5 * r; uctx.strokeStyle = '#14b8a6'; uctx.stroke();
+    uctx.restore();
+  }
+
   /** Cor do texto numa área: o píxel mais distante da cor do fundo (amostrada nas orlas). */
   function textColorIn([x, y, w, h]) {
     const c = bgCanvas(x - 2, y - 2, w + 4, h + 4), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
@@ -932,6 +1062,14 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         <div class="stamps">${stamps ? list.map((s) => `<button class="stamp" data-stamp="${s.id}" title="${stampName(s)}"><img src="${new URL('../stamps/' + s.file, import.meta.url)}" alt="${stampName(s)}"></button>`).join('') || `<p class="hint">${t('editor.stamps.none')}</p>` : `<p class="hint">${t('common.loading')}</p>`}</div>`;
       if (!stamps) fetch(new URL('../stamps/index.json', import.meta.url)).then((r) => r.json()).then((j) => { stamps = j; renderProps(); });
       h += cursorGallery('insert');
+    } else if (tool === 'pixsel' && !selected) {
+      h += `<h3>${t('editor.tool.pixsel')}</h3><p class="hint">${t(pixSel ? 'editor.sel.ready' : 'editor.sel.hint')}</p>
+        <label>${t('editor.props.shape')}</label><div class="seg">${[['rect', t('editor.shape.rect')], ['ellipse', t('editor.shape.ellipse')], ['polygon', t('editor.tool.polygon')], ['free', t('editor.erase.free')], ['wand', t('editor.sel.wand')]].map(([k, l]) => `<button data-sshape="${k}" class="${selShape === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+        ${selShape === 'wand' ? `<label>${t('editor.replace.tolerance')} <output>${wandTol}</output></label><input type="range" min="0" max="128" value="${wandTol}" data-a="wandtol">` : ''}
+        ${selShape === 'polygon' ? `<p class="hint">${t('editor.polygon.hint')}</p>` : ''}
+        ${pixSel ? `<div class="row"><button data-a="selmove" class="primary">${t('editor.sel.move')}</button><button data-a="seldup">${t('editor.sel.duplicate')}</button><button data-a="selcopy">${t('editor.sel.copy')}</button></div>
+          <div class="row"><button data-a="selfill" title="${t('editor.sel.fill.title')}">${t('editor.sel.fill')}</button><button data-a="selclear" title="${t('editor.sel.clear.title')}">${t('editor.sel.clear')}</button></div>
+          <div class="row"><button data-a="selcrop" title="${t('editor.sel.crop.title')}">${t('editor.sel.crop')}</button><button data-a="seldeselect">${t('editor.sel.deselect')}</button></div>` : ''}`;
     } else if (tool === 'cutout' && !selected) {
       h += `<h3>${t('editor.tool.cutout')}</h3>`;
       if ((page.rotation || 0) % 360) h += `<p class="hint">${t('editor.cutout.rotated')}</p>`;
@@ -1122,6 +1260,14 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (b.dataset.stamp) return insertStamp(stamps.find((x) => x.id === b.dataset.stamp));
     if (b.dataset.cursor) return applyCursor(cursors.find((c) => c.id === b.dataset.cursor), b.dataset.cmode);
     if (b.dataset.icon) return insertIcon(icons.find((c) => c.id === b.dataset.icon));
+    if (b.dataset.sshape) { if (poly) finishPolygon(true); selShape = b.dataset.sshape; pixSel = null; drawUi(); return renderProps(); }
+    if (a === 'selmove') return liftSel(false);
+    if (a === 'seldup') return liftSel(true);
+    if (a === 'selcopy') return copySel();
+    if (a === 'selfill') return eraseSel('fill');
+    if (a === 'selclear') return eraseSel('clear');
+    if (a === 'selcrop') return cropSel();
+    if (a === 'seldeselect') { pixSel = null; drawUi(); return renderProps(); }
     if (a === 'simplify') return runSimplify(page.simplify?.detail || 3);
     if (a === 'simpremove') { snapshot(); page.simplify = null; applyScheme(); return change(); }
     if (a === 'palsave') { const list = savedPalettes(); list.push({ name: t('editor.simplify.paletteName', { n: list.length + 1 }), colors: [...page.simplify.palette] }); localStorage.setItem(PALETTES, JSON.stringify(list)); onStatus({ info: t('editor.simplify.paletteSaved') }); return renderProps(); }
@@ -1188,6 +1334,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(save, 700); return render();
       }
       case 'spotblur': return edit((o) => { o.blur = v; });
+      case 'wandtol': wandTol = v; if (out) out.textContent = v; return;
       case 'curl': return setEffect('curl', v, { corner: 'br', size: 18 });
       case 'wm': return setEffect('watermark', v, { text: '© ' + new Date().getFullYear(), position: 'corner', opacity: 0.3 });
       case 'caption': return setEffect('caption', v, { text: captionText(), position: 'bottom' });

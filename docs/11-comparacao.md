@@ -197,8 +197,8 @@ Só estrutura e metadados do pacote, sem a abrir nem descompilar código: `Info.
 
 | Na original (onde se vê) | Recorte |
 |---|---|
-| Ferramenta **Seleção** em retângulo, oval, polígono ou mão livre: mover, copiar ou apagar píxeis, imagem redonda (`ShapeSelectionToolProperties`, `selection-tool`) | ⬜ só «Apagar» e «Mover inteligente» (P14) |
-| **Varinha mágica**: selecionar por cor (`WandSelectionToolProperties`, `magic-wand-tool`) | ⬜ (P14) |
+| Ferramenta **Seleção** em retângulo, oval, polígono ou mão livre: mover, copiar ou apagar píxeis, imagem redonda (`ShapeSelectionToolProperties`, `selection-tool`) | ✅ ferramenta «Seleção» (Q): retângulo, oval, polígono, mão livre; mover, duplicar, copiar, apagar (preencher ou transparente), recortar à seleção (P14) |
+| **Varinha mágica**: selecionar por cor (`WandSelectionToolProperties`, `magic-wand-tool`) | ✅ na «Seleção», com tolerância (P14) |
 | **Balde de tinta**: preencher uma zona contígua (`FillToolProperties`, `fill-tool`) | ⬜ só «Substituir cor» na imagem inteira (P15) |
 | **Borracha** de píxeis, até à transparência (`EraserToolProperties`, `eraser-tool`) | ⬜ (P15) |
 | Filtros numa zona (`FilterToolProperties`) | 🟡 só ocultar numa zona; os ajustes são para a imagem toda |
@@ -251,7 +251,7 @@ Recorte:
 | ✅ P11 | **Destino automático por preset**: além de abrir no Estúdio e copiar, gravar logo num ficheiro (pasta, padrão do nome com data/app, formato PNG/JPG/MP4) ou enviar para um destino FTP/SFTP | médio | médio | respeita `disableSharing` |
 | ✅ P12 | **Opções rápidas na barra de captura**: cursor, copiar, abrir no Estúdio e atraso de 5 s alteráveis antes de capturar, sem abrir as definições | médio | baixo | aplicam-se ao preset escolhido |
 | ✅ P13 | **Atalho global por omissão** para o Tudo-em-um (Print Screen no Windows; ⌃⇧C no macOS), com aviso se estiver ocupado | baixo | baixo | |
-| P14 | **Seleção de píxeis**: retângulo, oval, polígono, mão livre e varinha mágica; mover, copiar, apagar (com preenchimento ou transparência), recortar à seleção | alto | médio–alto | a ferramenta mais usada que falta |
+| ✅ P14 | **Seleção de píxeis**: retângulo, oval, polígono, mão livre e varinha mágica; mover, copiar, apagar (com preenchimento ou transparência), recortar à seleção | alto | médio–alto | a ferramenta mais usada que falta |
 | P15 | **Balde de tinta** (preenchimento contíguo com tolerância) e **borracha** de píxeis | médio | baixo–médio | reaproveita o `pixels.js` |
 | P16 | **Tela e geometria**: cor e margem da tela, rodar por ângulo, redimensionar em píxeis, efeito reflexo | médio | baixo–médio | |
 | P17 | **Conteúdos próprios**: imagem nova em branco, carimbos próprios com palavras-chave, editor de temas | médio | médio | |
