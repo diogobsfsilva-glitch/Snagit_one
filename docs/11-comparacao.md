@@ -215,6 +215,25 @@ Só estrutura e metadados do pacote, sem a abrir nem descompilar código: `Info.
 | Atualizações automáticas (Sparkle) | ⬜ depois de haver versões publicadas e assinadas |
 | Nuvem, contas, link de partilha, iCloud, câmara virtual e fundo da webcam por IA (`TSCAccount`, `TSCSharing`, `GTL`, `NSUbiquitousContainers`, `VirtualDeviceKit`, `TSCAIEngine`) | ⛔ adiados (OUT-07, SHR-01, VID-10; sem modelos de IA) |
 
+### Com a app aberta (menus e janela do editor, novembro de 2026)
+
+Abri o editor sem iniciar sessão nem mexer em nada, li os menus pela Acessibilidade do macOS e
+fotografei só a janela dele. Os menus confirmam a lista acima (Seleção, Varinha mágica, Preenchimento,
+Borracha, Reflexo, Redimensionar tela, Girar imagem, Alterar a cor da tela, Nova imagem, Salvar como
+carimbo, Importar carimbos, Renomear, Personalizar barra de ferramentas) e mostram mais isto, que falta no
+Recorte:
+
+| Na original (menu) | Recorte |
+|---|---|
+| Objetos: agrupar e desagrupar, bloquear, alinhar entre si, «achatar» (fundir as anotações na imagem) e desfazer o achatamento (Imagem) | ⬜ só a ordem (para a frente/para trás) e espelhar (P19) |
+| Colar no mesmo lugar, colar com o mesmo estilo, selecionar todos os objetos, inverter a seleção (Editar) | ⬜ (P19) |
+| Reverter para o guardado e para a captura original (Editar) | ⬜ só desfazer (P19) |
+| Duplicar uma captura (Arquivo) | ⬜ (P18) |
+| Partilha do sistema: AirDrop, Mail, Mensagens, Notas, Fotografias, Lembretes… (Compartilhar) | ⬜ só e-mail e «Abrir com» (P20) |
+| Vídeo: velocidade de reprodução, silenciar e «criar cópia sem som» (Vídeo) | ⬜ (P21) |
+| Texto sublinhado e rasurado, alinhamento vertical (Texto) | ⬜ negrito, itálico e alinhamento horizontal (P21) |
+| Slack, Teams, YouTube, Box, Google Drive, Dropbox, Screencast, Camtasia (Compartilhar); «Assets» online; ligar um telemóvel | ⛔ serviços externos e nuvem, adiados |
+
 ## 5. Propostas, por valor e esforço
 
 | # | Proposta | Valor | Esforço | Notas |
@@ -236,7 +255,10 @@ Só estrutura e metadados do pacote, sem a abrir nem descompilar código: `Info.
 | P15 | **Balde de tinta** (preenchimento contíguo com tolerância) e **borracha** de píxeis | médio | baixo–médio | reaproveita o `pixels.js` |
 | P16 | **Tela e geometria**: cor e margem da tela, rodar por ângulo, redimensionar em píxeis, efeito reflexo | médio | baixo–médio | |
 | P17 | **Conteúdos próprios**: imagem nova em branco, carimbos próprios com palavras-chave, editor de temas | médio | médio | |
-| P18 | **Integração no sistema**: mudar o nome na biblioteca, abrir imagens a partir do Finder/Explorador, enviar para Fotografias (macOS) | médio | baixo–médio | as associações mexem na configuração do Tauri |
+| P18 | **Integração no sistema**: mudar o nome e duplicar na biblioteca, abrir imagens a partir do Finder/Explorador | médio | baixo–médio | as associações mexem na configuração do Tauri |
+| P19 | **Objetos**: agrupar, bloquear, alinhar entre si, achatar/desachatar, colar no mesmo lugar, selecionar todos, reverter para a captura original | médio | médio | |
+| P20 | **Partilha do sistema** (macOS: AirDrop, Mensagens, Notas, Fotografias…; Windows: Partilhar) | médio | baixo–médio | `NSSharingServicePicker` / `DataTransferManager` |
+| P21 | **Pormenores**: velocidade e silêncio no vídeo, cópia sem som; texto sublinhado e rasurado, alinhamento vertical | baixo | baixo | |
 
 **Fora de âmbito (decisões em vigor):** link de partilha com comentários e coleções (SHR-01), serviços
 na nuvem (OUT-07), legendas e capítulos com IA, fundo da webcam (VID-10), recursos online e a ligação
