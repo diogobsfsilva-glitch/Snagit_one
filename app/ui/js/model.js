@@ -48,10 +48,25 @@ export function stepLabel(seq, n) {
   }
   return String(n);
 }
-/** Renumera os passos de cada sequência pela ordem em que aparecem (ao apagar ou reordenar). */
+/** O inverso de `stepLabel` («12» → 12, «c» → 3, «aa» → 27); 0 se o texto não pertencer à sequência. */
+export function stepValue(seq, label) {
+  const s = String(label ?? '').trim();
+  if (seq === 'lower' || seq === 'upper') {
+    if (!/^[a-z]+$/i.test(s)) return 0;
+    let n = 0;
+    for (const c of s.toLowerCase()) n = n * 26 + (c.charCodeAt(0) - 96);
+    return n;
+  }
+  return /^\d+$/.test(s) ? parseInt(s, 10) : 0;
+}
+/** Renumera os passos de cada sequência pela ordem em que aparecem (ao apagar ou reordenar). Um passo com
+ *  valor escrito à mão (`fixed`) fica como está, e os seguintes continuam a partir dele. */
 export function renumberSteps(page) {
   const n = { numeric: 0, lower: 0, upper: 0 };
-  for (const o of page.objects) if (o.type === 'step') o.label = stepLabel(o.seq, ++n[o.seq]);
+  for (const o of page.objects) {
+    if (o.type !== 'step') continue;
+    if (o.fixed) { const v = stepValue(o.seq, o.label); if (v) n[o.seq] = v; } else o.label = stepLabel(o.seq, ++n[o.seq]);
+  }
   page.counters = { 'step.numeric': n.numeric + 1, 'step.lower': n.lower + 1, 'step.upper': n.upper + 1 };
 }
 

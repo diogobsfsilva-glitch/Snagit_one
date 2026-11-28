@@ -470,7 +470,14 @@ function drawPatch(ctx, o, images, page) {
     if (patchCache.size > 64) patchCache.clear();
     patchCache.set(key, c);
   }
+  // Forma da zona apagada: retângulo, elipse ou pontos (polígono ou mão livre) dentro da caixa.
+  ctx.save(); ctx.beginPath();
+  if (o.pts) { o.pts.forEach(([u, v], i) => ctx[i ? 'lineTo' : 'moveTo'](o.x + u * o.w, o.y + v * o.h)); ctx.closePath(); }
+  else if (o.shape === 'ellipse') ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2);
+  else ctx.rect(x, y, w, h);
+  ctx.clip();
   ctx.drawImage(c, bx - ex0, by - ey0, w, h, x, y, w, h);
+  ctx.restore();
 }
 
 function drawBlur(ctx, o, images, page) {

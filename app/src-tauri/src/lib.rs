@@ -203,6 +203,8 @@ struct OverlayPayload {
     selftest: bool,
     /// Tamanho fixo da seleção em píxeis da imagem (CAP-13), nos modos região e vídeo.
     fixed: Option<[u32; 2]>,
+    /// Tudo-em-um: sem o botão «Vídeo» quando a organização desligou o vídeo (P7).
+    no_video: bool,
 }
 
 /// Inicia uma captura com um preset. Corre numa thread própria (não bloqueia o ciclo de eventos).
@@ -264,7 +266,7 @@ fn run_capture(app: &AppHandle, preset: Preset) -> Result<(), String> {
         ..Default::default()
     };
     let mode = preset.mode;
-    let fixed = preset.fixed_size.filter(|_| matches!(preset.mode, Mode::Region | Mode::Video));
+    let fixed = preset.fixed_size.filter(|_| matches!(preset.mode, Mode::Region | Mode::Video | Mode::AllInOne));
     let payload = OverlayPayload {
         seq,
         mode,
@@ -273,6 +275,7 @@ fn run_capture(app: &AppHandle, preset: Preset) -> Result<(), String> {
         windows: frozen.windows.clone(),
         selftest: st.selftest,
         fixed,
+        no_video: st.policy.video().is_err(),
     };
     let (w, h) = (frozen.frame.width as i32, frozen.frame.height as i32);
     if mode == Mode::Menu {
@@ -295,7 +298,7 @@ fn run_capture(app: &AppHandle, preset: Preset) -> Result<(), String> {
     *st.session.lock() = Some(Session { frozen, preset, cursor: cursor_img, source, started, url_rx });
 
     if direct {
-        return finish_selection_inner(app, 0, 0, w, h);
+        return finish_selection_inner(app, 0, 0, w, h, None);
     }
     app.emit_to("overlay", "overlay:frame", payload).map_err(|e| e.to_string())
 }
@@ -387,10 +390,21 @@ fn hide_overlay(app: &AppHandle) {
     }
 }
 
-fn finish_selection_inner(app: &AppHandle, x: i32, y: i32, w: i32, h: i32) -> Result<(), String> {
+/// `as_mode`: no tudo-em-um, o tipo escolhido depois de selecionar (imagem = região, vídeo ou rolagem).
+fn finish_selection_inner(app: &AppHandle, x: i32, y: i32, w: i32, h: i32, as_mode: Option<Mode>) -> Result<(), String> {
     let st = state(app);
-    let session = st.session.lock().take().ok_or("não há captura em curso")?;
+    let mut session = st.session.lock().take().ok_or("não há captura em curso")?;
     hide_overlay(app);
+    if session.preset.mode == Mode::AllInOne {
+        let m = match as_mode {
+            Some(m @ (Mode::Video | Mode::Scrolling)) => m,
+            _ => Mode::Region,
+        };
+        if m == Mode::Video {
+            st.policy.video()?;
+        }
+        session.preset.mode = m;
+    }
     if session.preset.mode == Mode::Video {
         return prepare_video(app, session, x, y, w, h);
     }
@@ -2221,13 +2235,13 @@ fn overlay_ready(app: AppHandle, fetch_ms: f64) {
 }
 
 #[tauri::command]
-async fn finish_selection(app: AppHandle, x: i32, y: i32, w: i32, h: i32) -> Result<(), String> {
+async fn finish_selection(app: AppHandle, x: i32, y: i32, w: i32, h: i32, as_mode: Option<Mode>) -> Result<(), String> {
     // Sem captura em curso (confirmação repetida): não mexer no estado da captura que já está a ser
     // processada — libertar `busy` aqui deixaria começar outra captura ao mesmo tempo.
     if state(&app).session.lock().is_none() {
         return Err("não há captura em curso".into());
     }
-    let r = finish_selection_inner(&app, x, y, w, h);
+    let r = finish_selection_inner(&app, x, y, w, h, as_mode);
     if r.is_err() {
         state(&app).busy.store(false, Ordering::SeqCst);
     }

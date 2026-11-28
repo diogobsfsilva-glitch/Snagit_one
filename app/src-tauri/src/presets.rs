@@ -24,6 +24,8 @@ pub enum Mode {
     Multi,
     /// Panorâmica manual: o utilizador desloca o conteúdo (SCR-03).
     Panorama,
+    /// Tudo-em-um: seleciona-se a área e só depois se escolhe imagem, vídeo ou rolagem.
+    AllInOne,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -142,6 +144,7 @@ impl Default for Settings {
 /// Nomes em inglês das predefinições de origem (por id). Os nomes gravados ficam sempre em pt-PT; só
 /// se mostram traduzidos quando o utilizador não os mudou.
 const DEFAULT_NAMES_EN: &[(&str, &str)] = &[
+    ("tudo", "All-in-one"),
     ("regiao", "Region"),
     ("janela", "Window"),
     ("ecra", "Full screen"),
@@ -196,7 +199,7 @@ pub fn delocalized(list: &[Preset], lang: &str) -> Vec<Preset> {
 }
 
 /// Modos acrescentados na v2: entram nas listas de predefinições gravadas antes deles.
-const NEWER_MODES: [Mode; 4] = [Mode::Steps, Mode::Menu, Mode::Multi, Mode::Panorama];
+const NEWER_MODES: [Mode; 5] = [Mode::Steps, Mode::Menu, Mode::Multi, Mode::Panorama, Mode::AllInOne];
 
 pub fn default_presets() -> Vec<Preset> {
     let p = |id: &str, name: &str, mode, hotkey: Option<&str>, copy, open| Preset {
@@ -225,6 +228,7 @@ pub fn default_presets() -> Vec<Preset> {
         p("areas", "Várias áreas", Mode::Multi, None, false, true),
         p("panoramica", "Panorâmica manual", Mode::Panorama, None, false, true),
         p("todos", "Todos os ecrãs", Mode::AllScreens, None, false, true),
+        p("tudo", "Tudo-em-um", Mode::AllInOne, None, false, true),
     ]
 }
 

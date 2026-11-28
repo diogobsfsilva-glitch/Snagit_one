@@ -23,12 +23,21 @@
     #tut footer { display: flex; gap: 8px; justify-content: flex-end; }
     #tut button { font: inherit; color: inherit; background: #1b2725; border: 1px solid #273733; border-radius: 8px; padding: 6px 12px; cursor: pointer; }
     #tut button.primary { background: #14b8a6; border-color: #14b8a6; color: #032621; font-weight: 600; }
+    /* Tudo-em-um: escolher o tipo de captura depois de selecionar a área */
+    #aio { position: absolute; display: flex; gap: 6px; background: rgba(10, 20, 18, .94); border: 1px solid #14b8a6; border-radius: 10px; padding: 6px; cursor: default;
+      font: 13px system-ui, -apple-system, "Segoe UI", sans-serif; box-shadow: 0 10px 30px rgba(0,0,0,.5); }
+    #aio[hidden] { display: none; }
+    #aio button { font: inherit; color: #e8f2f0; background: #1b2725; border: 1px solid #273733; border-radius: 7px; padding: 6px 12px; cursor: pointer; }
+    #aio button:hover, #aio button:focus-visible { border-color: #14b8a6; outline: none; }
+    #aio button[hidden] { display: none; }
+    #aio kbd { opacity: .6; margin-left: 6px; font: 11px ui-monospace, monospace; }
   </style>
 </head>
 <body>
   <canvas id="base"></canvas>
   <canvas id="top"></canvas>
   <div id="help"></div>
+  <div id="aio" hidden role="toolbar"><button type="button" data-as="region"><span data-i18n="overlay.aio.image">Imagem</span><kbd>I</kbd></button><button type="button" data-as="video"><span data-i18n="overlay.aio.video">Vídeo</span><kbd>V</kbd></button><button type="button" data-as="scrolling"><span data-i18n="overlay.aio.scrolling">Rolagem</span><kbd>R</kbd></button></div>
   <div id="tut" hidden role="dialog" aria-modal="false"><h2></h2><ul></ul><footer><button type="button" data-tut="never" data-i18n="overlay.tut.never">Não mostrar mais tutoriais</button><button type="button" class="primary" data-tut="ok" data-i18n="overlay.tut.ok">Percebi</button></footer></div>
   <script>
     const { invoke, convertFileSrc } = window.__TAURI__.core;
@@ -100,6 +109,7 @@
 
     listen('overlay:frame', async ({ payload }) => {
       await i18nReady;
+      aio.hidden = true; aioRect = null;
       info = payload; confirmed = false; drag = null; sel = null; elements = []; level = 0; lastKey = ''; areas = [];
       // A imagem chega em PNG rápido (≈6× menos dados do que RGBA em bruto — docs/05).
       const t0 = performance.now();
@@ -120,8 +130,10 @@
         ? t('overlay.help.multi')
         : info.mode === 'panorama'
         ? t('overlay.help.panorama')
+        : info.mode === 'allinone'
+        ? t('overlay.help.allinone')
         : t('overlay.help.region');
-      if (info.mode === 'region' || info.mode === 'window') help.innerHTML += ' · ' + t('overlay.help.levels');
+      if (info.mode === 'region' || info.mode === 'window' || info.mode === 'allinone') help.innerHTML += ' · ' + t('overlay.help.levels');
       if (info.fixed) help.innerHTML = t('overlay.help.fixed', { w: info.fixed[0], h: info.fixed[1] });
       showTutorial(info.mode);
       mouse = { x: info.width / 2, y: info.height / 2, inside: false };
@@ -199,12 +211,30 @@
       const w = Math.min(info.fixed[0], info.width), h = Math.min(info.fixed[1], info.height);
       return { x: Math.max(0, Math.min(info.width - w, Math.round(m.x - w / 2))), y: Math.max(0, Math.min(info.height - h, Math.round(m.y - h / 2))), w, h };
     }
-    async function confirm(r) {
+    // `as`: no modo tudo-em-um, o tipo escolhido na barra (imagem, vídeo ou rolagem).
+    async function confirm(r, as) {
       if (!r || r.w < 2 || r.h < 2 || confirmed) return;
-      confirmed = true;
+      if (info.mode === 'allinone' && !as) return showChooser(r);
+      confirmed = true; aio.hidden = true;
       const s = { ...r }; info = { ...info, windows: [] };
-      try { await invoke('finish_selection', { x: s.x, y: s.y, w: s.w, h: s.h }); } catch (x) { confirmed = false; throw x; }
+      try { await invoke('finish_selection', { x: s.x, y: s.y, w: s.w, h: s.h, asMode: as || null }); } catch (x) { confirmed = false; throw x; }
     }
+    const aio = document.getElementById('aio');
+    let aioRect = null;
+    function showChooser(r) {
+      aioRect = r; sel = r; schedule();
+      const kx = top_.clientWidth / info.width, ky = top_.clientHeight / info.height;
+      aio.querySelector('[data-as="video"]').hidden = !!info.noVideo; // vídeo desligado pela organização
+      aio.hidden = false;
+      const bw = aio.offsetWidth, bh = aio.offsetHeight;
+      let y = (r.y + r.h) * ky + 8;
+      if (y + bh > innerHeight - 8) y = r.y * ky - bh - 8;
+      aio.style.left = Math.max(8, Math.min(innerWidth - bw - 8, (r.x + r.w) * kx - bw)) + 'px';
+      aio.style.top = Math.max(8, Math.min(innerHeight - bh - 8, y)) + 'px';
+      aio.querySelector('button').focus({ preventScroll: true });
+    }
+    aio.addEventListener('mousedown', (e) => e.stopPropagation());
+    aio.addEventListener('click', (e) => { const b = e.target.closest('[data-as]'); if (b && aioRect) confirm(aioRect, b.dataset.as); });
     async function cancel() { info = null; await invoke('cancel_selection'); }
     async function confirmAreas() {
       if (!areas.length || confirmed) return;
@@ -225,6 +255,7 @@
       if (!info || e.button !== 0) return;
       const p = toImg(e);
       if (!tut.hidden) { closeTutorial(false); return; }
+      if (!aio.hidden) { aio.hidden = true; aioRect = null; } // nova seleção
       if (info.mode === 'window') return confirm(pick(p));
       if (info.fixed) return confirm(fixedRect(p));
       drag = p; sel = null; schedule();
@@ -272,6 +303,10 @@
     window.addEventListener('keydown', (e) => {
       if (!info) return;
       const step = e.shiftKey ? 10 : 1;
+      if (!aio.hidden && aioRect) {
+        const as = { i: 'region', enter: 'region', v: info.noVideo ? null : 'video', r: 'scrolling' }[e.key.toLowerCase()];
+        if (as) { e.preventDefault(); return confirm(aioRect, as); }
+      }
       switch (e.key) {
         case 'Escape': return cancel();
         case 'Enter': return info.mode === 'multi' ? (areas.length ? confirmAreas() : addArea(pick(mouse))) : confirm(info.fixed ? fixedRect(mouse) : sel || pick(mouse));

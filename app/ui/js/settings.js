@@ -5,7 +5,7 @@ import { t, lang, resolveLang } from './i18n.js';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const MODES = {
   region: t('settings.mode.region'), window: t('settings.mode.window'), fullscreen: t('settings.mode.fullscreen'),
-  allscreens: t('settings.mode.allscreens'), scrolling: t('settings.mode.scrolling'), video: t('settings.mode.video'), steps: t('settings.mode.steps'), menu: t('settings.mode.menu'), multi: t('settings.mode.multi'), panorama: t('settings.mode.panorama'),
+  allscreens: t('settings.mode.allscreens'), scrolling: t('settings.mode.scrolling'), video: t('settings.mode.video'), steps: t('settings.mode.steps'), menu: t('settings.mode.menu'), multi: t('settings.mode.multi'), panorama: t('settings.mode.panorama'), allinone: t('settings.mode.allinone'),
 };
 // Idiomas da interface (NF-06); os nomes das línguas aparecem sempre na própria língua.
 const LANG_OPTIONS = [['auto', t('settings.lang.auto')], ['pt-PT', t('settings.lang.ptPT')], ['en-US', t('settings.lang.enUS')]];

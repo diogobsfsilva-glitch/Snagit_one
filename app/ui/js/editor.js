@@ -70,6 +70,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   let poly = null;
   // Cortar fora (RS-03): faixa a tirar { axis: 'x'|'y', from, to } e estilo da junção.
   let cutBand = null, cutStyle = 'none';
+  // Forma da ferramenta «Apagar»: retângulo, elipse, polígono ou mão livre.
+  let eraseShape = 'rect';
   let erasedCount = 0; // zonas apagadas desde que a ferramenta Apagar foi escolhida (aviso no painel)
   let zoom = 'fit', dirty = false, saveTimer = 0, renderPending = false, lastOx = 0, lastOy = 0;
   let stamps = null, stampQuery = '';
@@ -350,16 +352,17 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     }
     if (tool === 'stamp') return;
     if (tool === 'textedit') { pickedLine = lineAt(p); render(); renderProps(); return; }
-    if (tool === 'polygon') {
+    if (tool === 'polygon' || (tool === 'erase' && eraseShape === 'polygon')) {
       if (!poly) {
         snapshot();
-        poly = { obj: { id: uid(), ...defaultsFor('polygon', style.color, style.width) }, points: [] };
+        poly = { obj: { id: uid(), ...(tool === 'erase' ? { type: 'patch', pts: [] } : defaultsFor('polygon', style.color, style.width)) }, points: [] };
         page.objects.push(poly.obj);
       }
       const first = poly.points[0];
       if (e.detail === 2 || (poly.points.length >= 3 && Math.hypot(p[0] - first[0], p[1] - first[1]) <= 8 * ratio())) return finishPolygon();
       poly.points.push([...p]); return previewPolygon(p);
     }
+    if (tool === 'erase' && eraseShape === 'free') { drag = { kind: 'free', obj: { id: uid(), type: 'patch', pts: [] }, points: [[...p]] }; return; }
     if (tool === 'pen') {
       const o = { id: uid(), ...defaultsFor('pen', style.color, style.width), points: [[...p]] };
       drag = { kind: 'pen', obj: o };
@@ -367,6 +370,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     }
     const base = defaultsFor(tool, style.color, style.width);
     const o = { id: uid(), ...base };
+    if (tool === 'erase' && eraseShape === 'ellipse') o.shape = 'ellipse';
     if (o.type === 'arrow' || o.type === 'line') { o.a = [...p]; o.b = [...p]; } else { o.x = p[0]; o.y = p[1]; o.w = 0; o.h = 0; }
     drag = { kind: 'create', obj: o, start: p };
   });
@@ -390,6 +394,14 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       const axis = dy >= dx ? 'y' : 'x', i = axis === 'y' ? 1 : 0, max = page.size[i];
       cutBand = { axis, from: Math.max(0, Math.min(drag.start[i], p[i])), to: Math.min(max, Math.max(drag.start[i], p[i])) };
       drawUi(); return;
+    }
+    if (drag.kind === 'free') {
+      const last = drag.points[drag.points.length - 1];
+      if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 2 * ratio()) return;
+      drag.points.push([...p]);
+      if (drag.points.length < 3) return;
+      if (!page.objects.includes(drag.obj)) { snapshot(); page.objects.push(drag.obj); }
+      Object.assign(drag.obj, polygonFrom(drag.points)); render(); return;
     }
     if (drag.kind === 'pen') {
       const o = drag.obj, last = o.points[o.points.length - 1];
@@ -418,6 +430,10 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (!drag) return;
     const d = drag; drag = null;
     if (d.kind === 'cutout') { if (cutBand && cutBand.to - cutBand.from < 4) cutBand = null; drawUi(); return renderProps(); }
+    if (d.kind === 'free') {
+      if (!page.objects.includes(d.obj)) return;
+      selected = null; erasedCount++; change(); return;
+    }
     if (d.kind === 'pen') {
       const o = d.obj;
       if (!page.objects.includes(o) || o.points.length < 2) { page.objects = page.objects.filter((x) => x !== o); render(); return; }
@@ -439,15 +455,26 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (d.snap) change();
   });
 
+  // Duplo clique (evento próprio: o `detail` do pointerdown não conta cliques em todos os motores):
+  // termina o polígono, ou abre o campo do valor do passo selecionado.
+  ui.addEventListener('dblclick', () => {
+    if (poly) return finishPolygon();
+    if (tool === 'select' && selected?.type === 'step') { const inp = props.querySelector('[data-a="steplabel"]'); inp?.focus(); inp?.select(); }
+  });
   function previewPolygon(hover) {
     Object.assign(poly.obj, polygonFrom([...poly.points, hover]));
     render();
   }
   /** Fecha o polígono em curso (com menos de 3 vértices, desiste). `cancel`: retira-o. */
   function finishPolygon(cancel = false) {
-    const { obj, points } = poly; poly = null;
+    const { obj } = poly;
+    // Sem vértices repetidos (o duplo clique final acrescenta o mesmo ponto duas vezes).
+    const points = poly.points.filter((p, i, a) => !i || Math.hypot(p[0] - a[i - 1][0], p[1] - a[i - 1][1]) > 3 * ratio());
+    poly = null;
     if (cancel || points.length < 3) { page.objects = page.objects.filter((x) => x !== obj); render(); return; }
-    Object.assign(obj, polygonFrom(points)); selected = obj; change();
+    Object.assign(obj, polygonFrom(points));
+    if (obj.type === 'patch') { selected = null; erasedCount++; return change(); } // apagar: como no retângulo
+    selected = obj; change();
   }
 
   const snap45 = (a, p) => {
@@ -917,7 +944,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         <div class="row"><button data-a="crop-apply" class="primary">${t('editor.crop.apply')}</button><button data-a="crop-cancel">${t('common.cancel')}</button></div>`;
     } else if (o && o.type === 'patch' && (!o._tool || tool === 'erase')) {
       if (o._tool) {
-        h += `<h3>${t('editor.tool.erase')}</h3><p class="hint">${t('editor.erase.hint')}</p>`;
+        h += `<h3>${t('editor.tool.erase')}</h3><p class="hint">${t('editor.erase.hint')}</p>
+          <label>${t('editor.props.shape')}</label><div class="seg">${[['rect', t('editor.shape.rect')], ['ellipse', t('editor.shape.ellipse')], ['polygon', t('editor.tool.polygon')], ['free', t('editor.erase.free')]].map(([k, l]) => `<button data-eshape="${k}" class="${eraseShape === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+          ${eraseShape === 'polygon' ? `<p class="hint">${t('editor.polygon.hint')}</p>` : ''}`;
         if (erasedCount) h += `<p class="hint ok">${t('editor.erase.done', { n: erasedCount })}</p>`;
       } else {
         h += `<h3>${t('editor.erase.selected')}</h3><p class="hint">${t('editor.erase.selectedHint')}</p>
@@ -976,7 +1005,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
             <label>${t('editor.props.blurAround')} <output>${o.blur || 0}</output></label><input type="range" min="0" max="30" value="${o.blur || 0}" data-a="spotblur">`;
       }
       if (o.type === 'step' && !o._tool) {
-        h += `<label>${t('editor.props.sequence')}</label><div class="seg">${['numeric', 'upper', 'lower'].map((s) => `<button data-seq="${s}" class="${o.seq === s ? 'on' : ''}">${{ numeric: '1 2 3', upper: 'A B C', lower: 'a b c' }[s]}</button>`).join('')}</div>`;
+        h += `<label>${t('editor.props.sequence')}</label><div class="seg">${['numeric', 'upper', 'lower'].map((s) => `<button data-seq="${s}" class="${o.seq === s ? 'on' : ''}">${{ numeric: '1 2 3', upper: 'A B C', lower: 'a b c' }[s]}</button>`).join('')}</div>
+          <label>${t('editor.step.value')}</label><input data-a="steplabel" value="${escAttr(o.fixed ? o.label : '')}" placeholder="${escAttr(o.label)}" maxlength="4" style="width:100%">
+          <small class="hint">${t('editor.step.valueHint')}</small>`;
       }
       if (['arrow', 'line', 'rect', 'ellipse', 'step', 'callout', 'magnify'].includes(o.type) && !o._tool) {
         h += `<label class="check"><input type="checkbox" data-a="shadow" ${o.shadow ? 'checked' : ''}> ${t('editor.props.shadow')}</label>`;
@@ -1085,6 +1116,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (b.dataset.align) return edit((o) => { o.align = b.dataset.align; });
     if (b.dataset.mode) return edit((o) => { o.mode = b.dataset.mode; });
     if (b.dataset.seq) return edit((o) => { o.seq = b.dataset.seq; });
+    if (b.dataset.eshape) { if (poly) finishPolygon(true); eraseShape = b.dataset.eshape; return renderProps(); }
     if (b.dataset.shape) return edit((o) => { o.shape = b.dataset.shape; });
     if (b.dataset.ptshape) return edit((o) => { o.pts = structuredClone(SHAPE_PTS[b.dataset.ptshape]); });
     if (b.dataset.stamp) return insertStamp(stamps.find((x) => x.id === b.dataset.stamp));
@@ -1148,6 +1180,13 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       case 'color': return edit((o) => { setColor(o, v.toUpperCase() + 'FF'); });
       case 'magscale': return edit((o) => { o.scale = v; });
       case 'dim': return edit((o) => { o.dim = v / 100; });
+      case 'steplabel': {
+        // Sem voltar a desenhar o painel (perderia o foco): uma entrada no histórico por edição.
+        const o = selected; if (!o || o.type !== 'step') return;
+        if (!el.dataset.snap) { snapshot(); el.dataset.snap = '1'; }
+        o.label = String(v).trim(); o.fixed = !!o.label; renumberSteps(page);
+        dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(save, 700); return render();
+      }
       case 'spotblur': return edit((o) => { o.blur = v; });
       case 'curl': return setEffect('curl', v, { corner: 'br', size: 18 });
       case 'wm': return setEffect('watermark', v, { text: '© ' + new Date().getFullYear(), position: 'corner', opacity: 0.3 });

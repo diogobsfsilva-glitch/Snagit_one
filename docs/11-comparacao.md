@@ -176,6 +176,16 @@ partilha SHR-01, IA). Completado: a biblioteca filtra por período (hoje, 7 dias
 e por site (anfitrião do URL guardado), e ordena por data ou por nome. Não se exporta `.snagx` (só se
 importa): o `.rcx` já serve os dois sistemas.
 
+### Tutoriais «Capture, Edit & Share an Image» e «Capture Your Screen»
+
+Completados: preset **Tudo-em-um** (seleciona-se a área e só depois se escolhe Imagem, Vídeo ou
+Rolagem, teclas I/V/R; sem Vídeo quando a política o desliga); **valor do passo escrito à mão** (duplo
+clique ou campo «Valor»; os passos seguintes continuam a partir dele); **«Apagar»** em retângulo, oval,
+polígono ou mão livre. Corrigido de caminho: as zonas apagadas desapareciam na exportação SVG.
+
+Por fazer (propostas P11–P13, abaixo): destino automático depois da captura, opções rápidas na barra de
+captura e um atalho global por omissão.
+
 ## 5. Propostas, por valor e esforço
 
 | # | Proposta | Valor | Esforço | Notas |
@@ -190,6 +200,9 @@ importa): o `.rcx` já serve os dois sistemas.
 | P8 | **Acessibilidade e ajuda local**: nomes acessíveis em todos os botões e separadores, navegação por teclado e uma ajuda em HTML local | médio | baixo–médio | |
 | P9 | **Moldura da webcam** (cor e espessura) na gravação e na multipista | baixo | baixo | |
 | P10 | Formatos ICO e PSD (uma camada) | baixo | baixo | só se alguém pedir |
+| P11 | **Destino automático por preset**: além de abrir no Estúdio e copiar, gravar logo num ficheiro (pasta, padrão do nome com data/app, formato PNG/JPG/MP4) ou enviar para um destino FTP/SFTP | médio | médio | respeita `disableSharing` |
+| P12 | **Opções rápidas na barra de captura**: cursor, copiar, abrir no Estúdio e atraso de 5 s alteráveis antes de capturar, sem abrir as definições | médio | baixo | aplicam-se ao preset escolhido |
+| P13 | **Atalho global por omissão** para o Tudo-em-um (Print Screen no Windows; ⌃⇧C no macOS), com aviso se estiver ocupado | baixo | baixo | |
 
 **Fora de âmbito (decisões em vigor):** link de partilha com comentários e coleções (SHR-01), serviços
 na nuvem (OUT-07), legendas e capítulos com IA, fundo da webcam (VID-10), recursos online e a ligação
