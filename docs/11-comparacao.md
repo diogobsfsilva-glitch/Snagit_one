@@ -229,7 +229,7 @@ Recorte:
 | Colar no mesmo lugar, colar com o mesmo estilo, selecionar todos os objetos, inverter a seleção (Editar) | ✅ copiar/colar objetos, colar no mesmo lugar, selecionar todos (P19); sem «colar com o mesmo estilo» nem inverter |
 | Reverter para o guardado e para a captura original (Editar) | ✅ reverter para o original (P19); o guardado é o próprio desfazer |
 | Duplicar uma captura (Arquivo) | ⬜ (P18) |
-| Partilha do sistema: AirDrop, Mail, Mensagens, Notas, Fotografias, Lembretes… (Compartilhar) | ✅ «Partilhar com o sistema…» no macOS (`NSSharingServicePicker`); no Windows falta, por compilar e ensaiar no CI (P20) |
+| Partilha do sistema: AirDrop, Mail, Mensagens, Notas, Fotografias, Lembretes… (Compartilhar) | ✅ «Partilhar com o sistema…» no macOS (`NSSharingServicePicker`), ensaiada à mão; no Windows falta, por compilar e ensaiar no CI (P20) |
 | Vídeo: velocidade de reprodução, silenciar e «criar cópia sem som» (Vídeo) | ⬜ (P21) |
 | Texto sublinhado e rasurado, alinhamento vertical (Texto) | ⬜ negrito, itálico e alinhamento horizontal (P21) |
 | Slack, Teams, YouTube, Box, Google Drive, Dropbox, Screencast, Camtasia (Compartilhar); «Assets» online; ligar um telemóvel | ⛔ serviços externos e nuvem, adiados |
