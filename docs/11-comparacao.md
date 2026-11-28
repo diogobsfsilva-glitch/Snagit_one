@@ -209,7 +209,7 @@ Só estrutura e metadados do pacote, sem a abrir nem descompilar código: `Info.
 | **Carimbos próprios** com palavras-chave e arquivos de carimbos (`StampKeywordEditor`, `.snagitstamps`) | ⬜ só «Inserir imagem» (P17) |
 | **Editor de temas** (`ThemeEditorV2`) | 🟡 importar e exportar JSON (P17) |
 | **Mudar o nome** de uma captura na biblioteca (`RenameViewController`) | ✅ ✎ no cartão (P18) |
-| **Abrir imagens a partir do Finder/Explorador** (PNG, JPG, HEIF, TIFF, GIF, BMP, WebP, MP4, MOV em `CFBundleDocumentTypes`) | ✅ no macOS: «Abrir com» o Recorte (imagens) e os `.rcx` (P18); no Windows, só pela linha de comandos até haver instância única |
+| **Abrir imagens a partir do Finder/Explorador** (PNG, JPG, HEIF, TIFF, GIF, BMP, WebP, MP4, MOV em `CFBundleDocumentTypes`) | ✅ no macOS: «Abrir com» o Recorte (imagens) e os `.rcx` (P18), ensaiado à mão; no Windows, só pela linha de comandos até haver instância única |
 | **Enviar para Fotografias** (`NSPhotoLibraryUsageDescription`) | ⬜ (P18) |
 | Barra de ferramentas personalizável (`ToolbarCustomizeHeaderView`) | ⬜ pouco valor |
 | Atualizações automáticas (Sparkle) | ⬜ depois de haver versões publicadas e assinadas |
