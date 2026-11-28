@@ -98,9 +98,9 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
           <div class="row"><button type="button" class="primary" data-dsave>${t('settings.dest.save')}</button><button type="button" data-dcancel>${t('common.cancel')}</button></div>
         </div>
         <small class="hint" data-dmsg></small>
-        ${info.platform === 'windows' ? `<h3>${t('settings.printer')}</h3><p class="hint">${t('settings.printer.hint')}</p>
-          <div class="row"><span data-printer-state>…</span><span class="grow"></span><button type="button" data-printer>…</button></div>
-          <h3>${t('settings.thumbs')}</h3>
+        ${['windows', 'macos'].includes(info.platform) ? `<h3>${t('settings.printer')}</h3><p class="hint">${t(info.platform === 'macos' ? 'settings.printer.hintMac' : 'settings.printer.hint')}</p>
+          <div class="row"><span data-printer-state>…</span><span class="grow"></span><button type="button" data-printer>…</button></div>` : ''}
+        ${info.platform === 'windows' ? `<h3>${t('settings.thumbs')}</h3>
           <label class="check"><input type="checkbox" data-thumbs disabled> ${t('settings.thumbs.on')}</label><small class="hint" data-thumbs-msg></small>` : `<p class="hint">${t('settings.sharing.macLater')}</p>`}
       </section>
       <p class="err" data-err></p>
@@ -128,7 +128,7 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
     q('[data-dhelp]').textContent = kind === 'ftp' ? t('settings.dest.ftpWarn') : t('settings.dest.sftpHelp');
   }
   async function refreshSystem() {
-    if (info.platform !== 'windows') return;
+    if (!['windows', 'macos'].includes(info.platform)) return;
     const [printer, thumbs] = await Promise.all([invoke('printer_status').catch(() => false), invoke('thumbs_status').catch(() => ({ available: false, enabled: false }))]);
     if (q('[data-printer-state]')) {
       q('[data-printer-state]').textContent = printer ? t('settings.printer.installed') : t('settings.printer.notInstalled');

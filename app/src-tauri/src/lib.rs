@@ -2935,10 +2935,10 @@ fn selftest_thumbs(app: &AppHandle) -> Value {
     run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
 }
 
-/// Autoteste do caminho da impressora (Windows): um PDF de duas páginas feito pela app é convertido
+/// Autoteste do caminho da impressora (Windows e macOS): um PDF de duas páginas feito pela app é convertido
 /// pelo processo filho, como numa impressão real (sem instalar a impressora).
 fn selftest_printer(app: &AppHandle) -> Value {
-    if !cfg!(windows) {
+    if !cfg!(any(windows, target_os = "macos")) {
         return json!({ "skipped": "só Windows" });
     }
     let run = || -> Result<Value, String> {
@@ -2990,15 +2990,15 @@ fn printer_status() -> bool {
     printer::installed()
 }
 
-/// Instala ou remove a impressora virtual (pede autorização de administrador ao Windows).
+/// Instala ou remove a impressora virtual (Windows: pede autorização de administrador; macOS: o serviço
+/// de PDF na pasta pessoal).
 #[tauri::command]
 async fn printer_setup(app: AppHandle, install: bool) -> Result<bool, String> {
     let data_dir = state(&app).data_dir.clone();
     let port = printer::port_file(&data_dir);
     std::fs::create_dir_all(port.parent().unwrap_or(&data_dir)).map_err(|e| e.to_string())?;
-    let script = if install { printer::install_script(&port) } else { printer::uninstall_script(&port) };
     let scratch = data_dir.join("tmp");
-    tauri::async_runtime::spawn_blocking(move || printer::run_elevated(&script, &scratch)).await.map_err(|e| e.to_string())?.map_err(|e| loc(&app, &e))?;
+    tauri::async_runtime::spawn_blocking(move || printer::setup(install, &port, &scratch)).await.map_err(|e| e.to_string())?.map_err(|e| loc(&app, &e))?;
     let now = printer::installed();
     if now {
         start_printer_watch(&app);
