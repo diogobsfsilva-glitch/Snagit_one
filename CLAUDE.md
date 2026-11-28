@@ -57,6 +57,8 @@ OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
 - Zonas que só mexem no fundo (`clear`, `fill`, `patch` da seleção, borracha) entram no **início** de
   `page.objects`; «Para trás» põe as anotações por cima delas (`leadingBg`).
 - Os textos usados com `t()` têm de ter chaves estáticas (o `locales/check.mjs` não segue chaves compostas).
+- Cada opção nova de um objeto desenha-se em dois sítios: `render.js` (ecrã) e `svg.js` (exportação). A
+  geometria comum vai para o `model.js` (p. ex. `arrowGeom`).
 
 ## macOS: o que falta (M6-B, ver `docs/08` §9)
 
