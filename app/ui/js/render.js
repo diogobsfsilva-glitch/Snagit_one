@@ -376,9 +376,25 @@ export function drawObject(ctx, o, images, page, k = 1) {
       break;
     case 'blur': drawBlur(ctx, o, images, page); break;
     case 'patch': drawPatch(ctx, o, images, page); break;
+    case 'fill': {
+      // Balde de tinta (P15): a máscara da zona pintada com a cor.
+      const m = images.get(o.mask); if (!m) break;
+      const t = tmp(13, Math.max(1, Math.round(o.w)), Math.max(1, Math.round(o.h))), tc = t.getContext('2d');
+      tc.drawImage(m, 0, 0, t.width, t.height);
+      tc.globalCompositeOperation = 'source-in'; tc.fillStyle = o.color; tc.fillRect(0, 0, t.width, t.height); tc.globalCompositeOperation = 'source-over';
+      ctx.drawImage(t, o.x, o.y);
+      break;
+    }
     case 'clear': {
       // Zona transparente (P14): retira o que já está desenhado; fica no início dos objetos, só tira o fundo.
       ctx.globalCompositeOperation = 'destination-out';
+      if (o.points) {
+        // Borracha (P15): o traço, com pontas redondas (um clique só apaga um círculo).
+        ctx.lineCap = ctx.lineJoin = 'round'; ctx.lineWidth = o.width; ctx.strokeStyle = '#000';
+        ctx.beginPath(); o.points.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo'](x, y));
+        if (o.points.length === 1) ctx.lineTo(o.points[0][0] + 0.01, o.points[0][1]);
+        ctx.stroke(); break;
+      }
       if (o.mask) { const m = images.get(o.mask); if (m) ctx.drawImage(m, o.x, o.y, o.w, o.h); break; }
       ctx.beginPath();
       if (o.pts) { o.pts.forEach(([u, v], i) => ctx[i ? 'lineTo' : 'moveTo'](o.x + u * o.w, o.y + v * o.h)); ctx.closePath(); }

@@ -17,6 +17,7 @@ const TOOLS = [
   ['spotlight', t('editor.tool.spotlight'), 'D'], ['stamp', t('editor.tool.stamp'), 'G'], ['erase', t('editor.tool.erase'), 'X'],
   ['smartmove', t('editor.tool.smartmove'), 'J'], ['textedit', t('editor.tool.textedit'), 'Y'], ['crop', t('editor.tool.crop'), 'C'],
   ['cutout', t('editor.tool.cutout'), 'U'], ['pixsel', t('editor.tool.pixsel'), 'Q'],
+  ['fill', t('editor.tool.fill'), 'F'], ['eraser', t('editor.tool.eraser'), 'W'],
 ];
 // Nomes dos objetos no painel de propriedades.
 const OBJECT_NAMES = {
@@ -39,6 +40,7 @@ const ICONS = {
   erase: 'M4 15l7-7 6 6-4 4H8zM13 18h7', smartmove: 'M4 4h8v8H4zM14 14l6 6M20 14v6h-6', textedit: 'M4 7V5h10v2M9 5v12M7 17h4M14 13l6 6M20 13l-6 6',
   cutout: 'M3 8h18M3 16h18M7 4l2 4M15 4l-2 4M7 20l2-4M15 20l-2-4',
   pixsel: 'M4 7V4h3M10 4h4M17 4h3v3M20 10v4M20 17v3h-3M14 20h-4M7 20H4v-3M4 14v-4',
+  fill: 'M5 11l7-7 7 7-7 7zM5 11h14M20 15c0 1.6 1 3 1 3.5a1 1 0 0 1-2 0c0-.5 1-1.9 1-3.5', eraser: 'M3 16l8-8 6 6-5 5H6zM13 19h8',
 };
 const svg = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 
@@ -76,6 +78,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   // Seleção de píxeis (P14): forma (retângulo, oval, polígono, mão livre ou varinha), tolerância da varinha e
   // a seleção em curso { x, y, w, h, shape?, pts?, mask? } (mask: Uint8Array w×h, da varinha).
   let selShape = 'rect', wandTol = 32, pixSel = null;
+  // Borracha (P15): espessura do traço, em píxeis da captura.
+  let eraserWidth = 24;
   let erasedCount = 0; // zonas apagadas desde que a ferramenta Apagar foi escolhida (aviso no painel)
   let zoom = 'fit', dirty = false, saveTimer = 0, renderPending = false, lastOx = 0, lastOy = 0;
   let stamps = null, stampQuery = '';
@@ -358,6 +362,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     }
     if (tool === 'stamp') return;
     if (tool === 'textedit') { pickedLine = lineAt(p); render(); renderProps(); return; }
+    if (tool === 'fill') return bucketAt(p);
+    if (tool === 'eraser') { drag = { kind: 'eraserbrush', obj: { id: uid(), type: 'clear', points: [[...p]], width: eraserWidth } }; return; }
     if (tool === 'pixsel' && selShape === 'wand') return wandAt(p);
     if (tool === 'pixsel' && selShape !== 'polygon') { pixSel = null; drag = { kind: selShape === 'free' ? 'selfree' : 'selrect', start: p, points: [[...p]] }; drawUi(); return; }
     if (tool === 'pixsel' && !poly) poly = { obj: null, points: [], sel: true }; // a seleção não é um objeto
@@ -403,6 +409,12 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       const axis = dy >= dx ? 'y' : 'x', i = axis === 'y' ? 1 : 0, max = page.size[i];
       cutBand = { axis, from: Math.max(0, Math.min(drag.start[i], p[i])), to: Math.min(max, Math.max(drag.start[i], p[i])) };
       drawUi(); return;
+    }
+    if (drag.kind === 'eraserbrush') {
+      const o = drag.obj, last = o.points[o.points.length - 1];
+      if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 2 * ratio()) return;
+      if (!page.objects.includes(o)) { snapshot(); page.objects.unshift(o); } // só o fundo, como a seleção
+      o.points.push([...p]); eraserBounds(o); return render();
     }
     if (drag.kind === 'selrect') {
       const [a, b] = [drag.start, p];
@@ -451,6 +463,10 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (!drag) return;
     const d = drag; drag = null;
     if (d.kind === 'cutout') { if (cutBand && cutBand.to - cutBand.from < 4) cutBand = null; drawUi(); return renderProps(); }
+    if (d.kind === 'eraserbrush') {
+      if (!page.objects.includes(d.obj)) { snapshot(); page.objects.unshift(d.obj); } // um clique: um ponto
+      eraserBounds(d.obj); return change();
+    }
     if (d.kind === 'selrect' || d.kind === 'selfree') {
       if (pixSel && (pixSel.w < 2 || pixSel.h < 2)) pixSel = null;
       drawUi(); return renderProps();
@@ -939,14 +955,30 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     snapshot(); if (o) page.objects.unshift(o);
     pixSel = null; cropTo({ x: s.x, y: s.y, w: s.w, h: s.h });
   }
-  /** Varinha mágica: a zona ligada de cor parecida ao ponto clicado, no fundo. */
-  function wandAt(p) {
-    const bg = backgroundOf(page, images); if (!bg) return;
+  /** Caixa do traço da borracha (para o objeto ter x, y, w, h como os outros). */
+  function eraserBounds(o) {
+    const xs = o.points.map((q) => q[0]), ys = o.points.map((q) => q[1]), r = o.width / 2;
+    Object.assign(o, { x: Math.min(...xs) - r, y: Math.min(...ys) - r, w: Math.max(...xs) - Math.min(...xs) + o.width, h: Math.max(...ys) - Math.min(...ys) + o.width });
+  }
+  /** Balde de tinta (P15): pinta a zona ligada de cor parecida ao ponto (como a varinha) com a cor atual. */
+  async function bucketAt(p) {
+    const s = floodAt(p); if (!s) return;
+    const o = { id: uid(), type: 'fill', color: style.color, ...(await selShapeFields(s)) };
+    await reloadAssets([o]);
+    snapshot(); page.objects.unshift(o); change();
+  }
+  /** A zona ligada de cor parecida ao ponto, no fundo, como seleção { x, y, w, h, mask }. */
+  function floodAt(p) {
+    const bg = backgroundOf(page, images); if (!bg) return null;
     const [ax, ay] = page.background.at;
     const c = document.createElement('canvas'); c.width = bg.width; c.height = bg.height;
     const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(bg, 0, 0);
     const m = floodMask(cx.getImageData(0, 0, c.width, c.height).data, c.width, c.height, p[0] - ax, p[1] - ay, wandTol);
-    pixSel = m ? { x: m.x + ax, y: m.y + ay, w: m.w, h: m.h, mask: m.mask } : null;
+    return m ? { x: m.x + ax, y: m.y + ay, w: m.w, h: m.h, mask: m.mask } : null;
+  }
+  /** Varinha mágica: a zona ligada de cor parecida ao ponto clicado, no fundo. */
+  function wandAt(p) {
+    pixSel = floodAt(p);
     drawUi(); renderProps();
   }
   let selTint = null; // cache do desenho da máscara da varinha
@@ -1062,6 +1094,13 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         <div class="stamps">${stamps ? list.map((s) => `<button class="stamp" data-stamp="${s.id}" title="${stampName(s)}"><img src="${new URL('../stamps/' + s.file, import.meta.url)}" alt="${stampName(s)}"></button>`).join('') || `<p class="hint">${t('editor.stamps.none')}</p>` : `<p class="hint">${t('common.loading')}</p>`}</div>`;
       if (!stamps) fetch(new URL('../stamps/index.json', import.meta.url)).then((r) => r.json()).then((j) => { stamps = j; renderProps(); });
       h += cursorGallery('insert');
+    } else if ((tool === 'fill' || tool === 'eraser') && !selected) {
+      h += `<h3>${t(tool === 'fill' ? 'editor.tool.fill' : 'editor.tool.eraser')}</h3><p class="hint">${t(tool === 'fill' ? 'editor.fill.hint' : 'editor.eraser.hint')}</p>`;
+      if (tool === 'fill') {
+        h += `<label>${t('editor.props.color')}</label><div class="swatches">${currentTheme().colors.map((c) => `<button class="sw${c === style.color ? ' on' : ''}" data-color="${c}" style="--c:${c}" aria-label="${c}"></button>`).join('')}
+            <input type="color" data-a="color" value="${style.color.slice(0, 7)}" title="${t('editor.props.otherColor')}"></div>
+          <label>${t('editor.replace.tolerance')} <output>${wandTol}</output></label><input type="range" min="0" max="128" value="${wandTol}" data-a="wandtol">`;
+      } else h += `<label>${t('editor.props.width')} <output>${eraserWidth}</output></label><input type="range" min="2" max="200" value="${eraserWidth}" data-a="erasewidth">`;
     } else if (tool === 'pixsel' && !selected) {
       h += `<h3>${t('editor.tool.pixsel')}</h3><p class="hint">${t(pixSel ? 'editor.sel.ready' : 'editor.sel.hint')}</p>
         <label>${t('editor.props.shape')}</label><div class="seg">${[['rect', t('editor.shape.rect')], ['ellipse', t('editor.shape.ellipse')], ['polygon', t('editor.tool.polygon')], ['free', t('editor.erase.free')], ['wand', t('editor.sel.wand')]].map(([k, l]) => `<button data-sshape="${k}" class="${selShape === k ? 'on' : ''}">${l}</button>`).join('')}</div>
@@ -1335,6 +1374,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       }
       case 'spotblur': return edit((o) => { o.blur = v; });
       case 'wandtol': wandTol = v; if (out) out.textContent = v; return;
+      case 'erasewidth': eraserWidth = v; if (out) out.textContent = v; return;
       case 'curl': return setEffect('curl', v, { corner: 'br', size: 18 });
       case 'wm': return setEffect('watermark', v, { text: '© ' + new Date().getFullYear(), position: 'corner', opacity: 0.3 });
       case 'caption': return setEffect('caption', v, { text: captionText(), position: 'bottom' });
