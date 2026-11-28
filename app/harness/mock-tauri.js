@@ -58,7 +58,9 @@
   }
   const commands = {
     settings_get: () => settings, settings_set: (a) => { settings = a.settings; },
-    presets_get: () => presets, presets_set: (a) => { presets = a.presets; return presets.filter((p) => p.hotkey).map((p) => [`${p.name}: ${p.hotkey}`, true]); },
+    // Regras da organização (P7): `#politica` no endereço simula um policy.json com tudo fixado.
+    policy_get: () => (location.hash.includes('politica') ? { disableVideo: true, disableSharing: true, autoOcr: false, libraryDir: 'C:\\Capturas' } : {}),
+    presets_get: () => presets.filter((p) => !(location.hash.includes('politica') && p.mode === 'video')), presets_set: (a) => { presets = a.presets; return presets.filter((p) => p.hotkey).map((p) => [`${p.name}: ${p.hotkey}`, true]); },
     app_info: () => ({ version: '0.2.0', platform: 'windows', selftest: false, screenPermission: !location.hash.includes('sem-permissao'), hotkeys: [['Região: CommandOrControl+Shift+2', true]], configDir: 'C:\\exemplo\\config' }),
     doc_current: () => (location.hash.includes('biblioteca') ? null : doc), doc_open: () => doc,
     doc_put_asset: (b) => { window.__putBytes = b; return SAMPLE; }, doc_set_thumbnail: () => null, doc_save: (a) => { window.__savedPage = a.page; window.__savedIndex = a.index; if (a.index != null && pages[a.index]) pages[a.index] = a.page; log('doc_save', a.page.objects.length, 'objetos'); },

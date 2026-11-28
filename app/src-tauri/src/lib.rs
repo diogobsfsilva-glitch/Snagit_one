@@ -38,6 +38,7 @@ mod steps;
 pub mod document;
 pub mod export;
 mod office;
+mod policy;
 pub mod library;
 pub mod presets;
 
@@ -112,6 +113,8 @@ enum WriteJob {
 pub struct AppState {
     store: Store,
     settings: Mutex<Settings>,
+    /// Regras da organização (P7), lidas no arranque.
+    policy: policy::Policy,
     presets: Mutex<Vec<Preset>>,
     hotkeys: Mutex<Vec<(Shortcut, String)>>,
     library: Mutex<Option<Library>>,
@@ -208,6 +211,12 @@ pub fn begin_capture(app: &AppHandle, preset_id: &str) {
     // As predefinições novas (ex.: «passos») ficam disponíveis mesmo com uma lista gravada antiga.
     let found = st.presets.lock().iter().find(|p| p.id == preset_id).cloned();
     let Some(preset) = found.or_else(|| presets::default_presets().into_iter().find(|p| p.id == preset_id)) else { return };
+    if preset.mode == Mode::Video {
+        if let Err(e) = st.policy.video() {
+            let _ = app.emit("capture:error", loc(app, &e));
+            return;
+        }
+    }
     if st.busy.swap(true, Ordering::SeqCst) {
         return;
     }
@@ -992,6 +1001,7 @@ fn rec_info(app: AppHandle) -> Result<RecInfo, String> {
 fn rec_start(app: AppHandle, mic: bool, system: bool, highlight: bool, clicks: bool, denoise: bool, multitrack: Option<bool>) -> Result<(), String> {
     let multitrack = multitrack.unwrap_or(false);
     let st = state(&app);
+    st.policy.video().map_err(|e| loc(&app, &e))?;
     {
         let mut s = st.settings.lock();
         s.video_mic = mic;
@@ -2144,7 +2154,7 @@ fn register_hotkeys(app: &AppHandle) -> Vec<(String, bool)> {
     let _ = gs.unregister_all();
     let mut map = Vec::new();
     let mut report = Vec::new();
-    for p in presets::localized(&st.presets.lock(), &lang(app)).iter() {
+    for p in allowed_presets(app).iter() {
         let Some(k) = &p.hotkey else { continue };
         match k.parse::<Shortcut>() {
             Ok(sc) => {
@@ -2857,6 +2867,7 @@ async fn share_open_with(app: AppHandle, request: tauri::ipc::Request<'_>) -> Re
 async fn share_email(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
     let InvokeBody::Raw(png) = request.body() else { return Err("corpo binário esperado".into()) };
     let name = request.headers().get("x-name").and_then(|v| v.to_str().ok()).map(percent_decode).unwrap_or_else(|| "recorte".into());
+    state(&app).policy.sharing().map_err(|e| loc(&app, &e))?;
     let path = share_file(&app, png, &name)?;
     let subject = if state(&app).lang.lock().as_str() == "en-US" { format!("Capture: {name}") } else { format!("Captura: {name}") };
     let out = tauri::async_runtime::spawn_blocking(move || email::compose(&path, &subject)).await.map_err(|e| e.to_string())?.map_err(|e| loc(&app, &e))?;
@@ -2874,6 +2885,7 @@ async fn share_email(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result
 /// definições; `None` mantém a que já lá estava.
 #[tauri::command]
 fn dest_save(app: AppHandle, dest: upload::Destination, password: Option<String>) -> Result<upload::Destination, String> {
+    state(&app).policy.sharing().map_err(|e| loc(&app, &e))?;
     let mut d = dest;
     upload::validate(&d).map_err(|e| loc(&app, &e))?;
     if d.id.trim().is_empty() {
@@ -2908,6 +2920,7 @@ fn dest_delete(app: AppHandle, id: String) -> Result<(), String> {
 }
 
 fn find_dest(app: &AppHandle, id: &str) -> Result<upload::Destination, String> {
+    state(app).policy.sharing().map_err(|e| loc(app, &e))?; // teste e envio passam por aqui
     state(app).settings.lock().destinations.iter().find(|d| d.id == id).cloned().ok_or_else(|| "destino desconhecido".to_string())
 }
 
@@ -3031,7 +3044,7 @@ struct AppInfo {
 #[tauri::command]
 fn app_info(app: AppHandle) -> AppInfo {
     let st = state(&app);
-    let names: Vec<(String, bool)> = presets::localized(&st.presets.lock(), &lang(&app))
+    let names: Vec<(String, bool)> = allowed_presets(&app)
         .iter()
         .filter_map(|p| p.hotkey.as_ref().map(|k| (format!("{}: {k}", p.name), st.hotkeys.lock().iter().any(|(_, id)| id == &p.id))))
         .collect();
@@ -3343,15 +3356,33 @@ fn log_js(window: tauri::Window, message: String) {
     eprintln!("[js:{}] {}", window.label(), message.chars().take(2000).collect::<String>());
 }
 
+/// Presets que a política deixa usar (sem os de vídeo, se o vídeo estiver desligado).
+fn allowed_presets(app: &AppHandle) -> Vec<Preset> {
+    let st = state(app);
+    let mut list = presets::localized(&st.presets.lock(), &lang(app));
+    list.retain(|p| p.mode != Mode::Video || st.policy.video().is_ok());
+    list
+}
+
 #[tauri::command]
 fn presets_get(app: AppHandle) -> Vec<Preset> {
-    presets::localized(&state(&app).presets.lock(), &lang(&app))
+    allowed_presets(&app)
+}
+
+/// Regras da organização, para a interface fixar as opções e esconder o que não está disponível.
+#[tauri::command]
+fn policy_get(app: AppHandle) -> policy::Policy {
+    state(&app).policy.clone()
 }
 
 #[tauri::command]
 fn presets_set(app: AppHandle, presets: Vec<Preset>) -> Result<Vec<(String, bool)>, String> {
-    let presets = presets::delocalized(&presets, &lang(&app));
+    let mut presets = presets::delocalized(&presets, &lang(&app));
     let st = state(&app);
+    // Os presets de vídeo escondidos pela política continuam guardados.
+    if st.policy.video().is_err() {
+        presets.extend(st.presets.lock().iter().filter(|p| p.mode == Mode::Video).cloned());
+    }
     st.store.save_presets(&presets)?;
     *st.presets.lock() = presets;
     let report = register_hotkeys(&app);
@@ -3367,6 +3398,8 @@ fn settings_get(state: State<'_, AppState>) -> Settings {
 #[tauri::command]
 async fn settings_set(app: AppHandle, settings: Settings) -> Result<(), String> {
     let st = state(&app);
+    let mut settings = settings;
+    st.policy.apply(&mut settings); // os valores fixados pela organização não mudam
     st.store.save_settings(&settings)?;
     let lib_changed = st.settings.lock().library_dir != settings.library_dir;
     *st.settings.lock() = settings.clone();
@@ -3724,6 +3757,12 @@ pub fn run() {
     };
     let store = Store::new(config_dir);
     let mut settings = store.settings();
+    // O autoteste corre sem regras da organização (pasta e opções próprias).
+    let policy = if selftest { policy::Policy::default() } else { policy::load(&policy::path()).unwrap_or_else(|e| {
+        eprintln!("[recorte] política da organização ignorada: {e}");
+        policy::Policy::default()
+    }) };
+    policy.apply(&mut settings);
     if selftest {
         settings.library_dir = data_dir.join("biblioteca");
     }
@@ -3734,6 +3773,7 @@ pub fn run() {
         presets: Mutex::new(store.presets()),
         store,
         settings: Mutex::new(settings.clone()),
+        policy,
         hotkeys: Mutex::new(Vec::new()),
         library: Mutex::new(library),
         session: Mutex::new(None),
@@ -3850,6 +3890,7 @@ pub fn run() {
             clipboard_copy,
             app_info,
             presets_get,
+            policy_get,
             presets_set,
             settings_get,
             settings_set,

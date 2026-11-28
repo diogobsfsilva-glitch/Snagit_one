@@ -32,6 +32,8 @@ pub fn tr(lang: &str, pt: &str, en: &str) -> String {
 
 /// Mensagens conhecidas (início em pt-PT → texto em en-US).
 const MESSAGES: &[(&str, &str)] = &[
+    ("A gravação de vídeo foi desligada pela sua organização.", "Video recording was turned off by your organization."),
+    ("O envio foi desligado pela sua organização.", "Sending was turned off by your organization."),
     ("esta gravação não tem pistas", "this recording has no tracks"),
     ("a biblioteca das miniaturas não foi encontrada", "the thumbnail library wasn't found"),
     ("este ficheiro não é um documento .snagx válido", "this file isn't a valid .snagx document"),

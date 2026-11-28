@@ -833,6 +833,8 @@ export default {
   'settings.tab.sharing': "Sharing",
   'settings.dest': "Upload destinations (FTP/SFTP)",
   'settings.dest.hint': "Send captures to a server from “Share”. Passwords are kept in the system vault, never in the settings.",
+  'settings.dest.managed': 'Sending by email and to servers was turned off by your organization.',
+  'settings.managed': 'Set by your organization.',
   'settings.dest.none': "No destinations yet.",
   'settings.dest.add': "+ Destination",
   'settings.dest.test': "Test",

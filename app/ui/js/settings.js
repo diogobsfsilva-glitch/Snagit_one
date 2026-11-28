@@ -31,15 +31,18 @@ export function shortcutFromEvent(e) {
 }
 
 export function openSettings(dialog, { onSaved, ask = async (title, detail) => window.confirm(`${title}\n\n${detail}`) }) {
-  let presets = [], settings = null, info = null;
+  let presets = [], settings = null, info = null, policy = {};
 
   async function load() {
-    [presets, settings, info] = await Promise.all([invoke('presets_get'), invoke('settings_get'), invoke('app_info')]);
+    [presets, settings, info, policy] = await Promise.all([invoke('presets_get'), invoke('settings_get'), invoke('app_info'), invoke('policy_get').catch(() => ({}))]);
     render();
     dialog.showModal();
   }
 
   function render() {
+    // Regras da organização (P7): opções fixadas desativadas, com a nota; o núcleo impõe-nas na mesma.
+    const managed = `<small class="hint">${t('settings.managed')}</small>`;
+    const modes = Object.entries(MODES).filter(([k]) => !(policy.disableVideo && k === 'video'));
     dialog.innerHTML = `<form method="dialog" class="settings">
       <header><h2>${t('settings.title')}</h2><button value="cancel" class="icon" aria-label="${t('common.close')}">✕</button></header>
       <div class="tabs"><button type="button" data-tab="presets" class="on">${t('settings.tab.presets')}</button><button type="button" data-tab="geral">${t('settings.tab.general')}</button><button type="button" data-tab="partilha">${t('settings.tab.sharing')}</button></div>
@@ -47,7 +50,7 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
         <table class="presets"><thead><tr><th>${t('settings.col.name')}</th><th>${t('settings.col.mode')}</th><th>${t('settings.col.delay')}</th><th>${t('settings.col.cursor')}</th><th>${t('settings.col.copy')}</th><th>${t('settings.col.openInStudio')}</th><th>${t('settings.col.effects')}</th><th>${t('settings.col.options')}</th><th>${t('settings.col.hotkey')}</th><th></th></tr></thead>
         <tbody>${presets.map((p, i) => `<tr data-i="${i}">
           <td><input data-f="name" value="${esc(p.name)}" required maxlength="40"></td>
-          <td><select data-f="mode">${Object.entries(MODES).map(([k, v]) => `<option value="${k}" ${p.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
+          <td><select data-f="mode">${modes.map(([k, v]) => `<option value="${k}" ${p.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
           <td><input data-f="delaySec" type="number" min="0" max="60" value="${p.delaySec}" style="width:4.5em"> s</td>
           <td><input data-f="captureCursor" type="checkbox" ${p.captureCursor ? 'checked' : ''}></td>
           <td><input data-f="copyToClipboard" type="checkbox" ${p.copyToClipboard ? 'checked' : ''}></td>
@@ -66,12 +69,12 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
         <label>${t('settings.lang')}</label>
         <select data-s="lang">${LANG_OPTIONS.map(([v, l]) => `<option value="${v}" ${(settings.lang || 'auto') === v ? 'selected' : ''}>${l}</option>`).join('')}</select>
         <label>${t('settings.libraryDir')}</label>
-        <div class="row"><input data-s="libraryDir" value="${esc(settings.libraryDir)}" readonly><button type="button" data-pick>${t('settings.libraryDir.pick')}</button></div>
+        <div class="row"><input data-s="libraryDir" value="${esc(settings.libraryDir)}" readonly><button type="button" data-pick ${policy.libraryDir ? 'disabled' : ''}>${t('settings.libraryDir.pick')}</button></div>${policy.libraryDir ? managed : ''}
         <div class="row"><button type="button" data-archive>${t('settings.library.archive')}</button><button type="button" data-restore>${t('settings.library.restore')}</button></div>
         <small data-archive-msg class="hint"></small>
         <label>${t('settings.trayMax')}</label><input data-s="trayMaxItems" type="number" min="5" max="100" value="${settings.trayMaxItems}">
         <label class="check"><input data-s="showCaptureBar" type="checkbox" ${settings.showCaptureBar ? 'checked' : ''}> ${t('settings.showCaptureBar')}</label>
-        <label class="check"><input data-s="autoOcr" type="checkbox" ${settings.autoOcr ? 'checked' : ''} ${['windows', 'macos'].includes(info.platform) ? '' : 'disabled'}> ${t('settings.autoOcr')} <small>${t('settings.autoOcr.detail', { engine: t({ windows: 'settings.autoOcr.windows', macos: 'settings.autoOcr.macos' }[info.platform] || 'settings.autoOcr.unavailable') })}</small></label>
+        <label class="check"><input data-s="autoOcr" type="checkbox" ${settings.autoOcr ? 'checked' : ''} ${['windows', 'macos'].includes(info.platform) && policy.autoOcr == null ? '' : 'disabled'}> ${t('settings.autoOcr')}${policy.autoOcr != null ? ' ' + managed : ''} <small>${t('settings.autoOcr.detail', { engine: t({ windows: 'settings.autoOcr.windows', macos: 'settings.autoOcr.macos' }[info.platform] || 'settings.autoOcr.unavailable') })}</small></label>
         <label>${t('settings.programs')} <small>${t('settings.programs.detail')}</small></label>
         <textarea data-s="programs" rows="3" placeholder="${isMac ? t('settings.programs.placeholderMac') : 'Paint = mspaint.exe'}">${esc((settings.programs || []).map((p) => `${p.name} = ${p.path}`).join('\n'))}</textarea>
         <h3>${t('settings.metadata')}</h3>
@@ -84,7 +87,7 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
       </section>
       <section data-pane="partilha" hidden>
         <h3>${t('settings.dest')}</h3>
-        <p class="hint">${t('settings.dest.hint')}</p>
+        ${policy.disableSharing ? `<p class="hint">${t('settings.dest.managed')}</p>` : `<p class="hint">${t('settings.dest.hint')}</p>
         <ul class="dest-list">${(settings.destinations || []).map((d) => `<li data-id="${esc(d.id)}"><b>${esc(d.name)}</b> <small>${d.kind.toUpperCase()} · ${esc(d.user)}@${esc(d.host)}${d.dir ? '/' + esc(d.dir) : ''}</small>
           <span class="grow"></span><button type="button" data-dtest="${esc(d.id)}">${t('settings.dest.test')}</button><button type="button" data-dedit="${esc(d.id)}">${t('settings.dest.edit')}</button><button type="button" data-ddel="${esc(d.id)}" class="danger">✕</button></li>`).join('') || `<li class="hint">${t('settings.dest.none')}</li>`}</ul>
         <button type="button" data-dnew>${t('settings.dest.add')}</button>
@@ -99,7 +102,7 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
           <input data-d="urlBase" placeholder="${t('settings.dest.urlBase')}">
           <div class="row"><button type="button" class="primary" data-dsave>${t('settings.dest.save')}</button><button type="button" data-dcancel>${t('common.cancel')}</button></div>
         </div>
-        <small class="hint" data-dmsg></small>
+        <small class="hint" data-dmsg></small>`}
         ${['windows', 'macos'].includes(info.platform) ? `<h3>${t('settings.printer')}</h3><p class="hint">${t(info.platform === 'macos' ? 'settings.printer.hintMac' : 'settings.printer.hint')}</p>
           <div class="row"><span data-printer-state>…</span><span class="grow"></span><button type="button" data-printer>…</button></div>` : ''}
         ${info.platform === 'windows' ? `<h3>${t('settings.thumbs')}</h3>

@@ -16,7 +16,7 @@ applyI18n();
 const $ = (s) => document.querySelector(s);
 const FORMATS = [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP'], ['pdf', 'PDF'], ['pdfs', t('studio.export.searchablePdf')], ['html', t('studio.export.htmlDoc')], ['docx', 'Word (.docx)'], ['pptx', 'PowerPoint (.pptx)'], ['md', 'Markdown (.md)'], ['heif', 'HEIF'], ['svg', 'SVG'], ['tiff', 'TIFF'], ['bmp', 'BMP'], ['gif', 'GIF']];
 
-let view = 'library', currentPath = null, settings = null;
+let view = 'library', currentPath = null, settings = null, policy = {};
 
 function toast(msg, kind = '') {
   const el = $('#toast');
@@ -203,8 +203,8 @@ $('#share-btn').addEventListener('click', (e) => {
   $('#share-menu').innerHTML = `<button data-share="print"><span>${t('studio.share.print')}</span><kbd>${hotkeyLabel('CmdOrCtrl+P')}</kbd></button>
     <button data-share="openwith">${t('studio.share.openWith')}</button>
     ${progs.map((p, i) => `<button data-share="prog" data-i="${i}">${t('studio.share.openIn', { name: escHtml(p.name) })}</button>`).join('')}
-    <button data-share="email">${t('studio.share.email')}</button>
-    ${(settings?.destinations || []).map((d) => `<button data-share="upload" data-dest="${escHtml(d.id)}">${t('studio.share.upload', { name: escHtml(d.name) })}</button>`).join('')}
+    ${policy.disableSharing ? '' : `<button data-share="email">${t('studio.share.email')}</button>`}
+    ${(policy.disableSharing ? [] : settings?.destinations || []).map((d) => `<button data-share="upload" data-dest="${escHtml(d.id)}">${t('studio.share.upload', { name: escHtml(d.name) })}</button>`).join('')}
     <hr><button data-share="reveal">${t('common.reveal')}</button>
     <button data-share="ocr">${t('studio.share.copyText')}</button>
     <hr><button data-share="history">${t('studio.share.history')}</button>`;
@@ -404,6 +404,7 @@ $('#permission').addEventListener('click', (e) => {
 // ---------- arranque ----------
 (async () => {
   settings = await invoke('settings_get');
+  policy = await invoke('policy_get').catch(() => ({}));
   tray.setMax(settings.trayMaxItems);
   await loadPresets();
   checkPermission();

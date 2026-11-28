@@ -835,6 +835,8 @@ export default {
   'settings.tab.sharing': "Partilha",
   'settings.dest': "Destinos de envio (FTP/SFTP)",
   'settings.dest.hint': "Envie capturas para um servidor a partir de «Partilhar». As palavras-passe ficam no cofre do sistema, nunca nas definições.",
+  'settings.dest.managed': 'O envio por e-mail e para servidores foi desligado pela sua organização.',
+  'settings.managed': 'Definido pela sua organização.',
   'settings.dest.none': "Ainda não há destinos.",
   'settings.dest.add': "+ Destino",
   'settings.dest.test': "Testar",
