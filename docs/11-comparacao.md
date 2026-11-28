@@ -189,6 +189,32 @@ de {data}, {hora} e {app}, e/ou envio FTP/SFTP; a imagem vai sem os efeitos do p
 principal, que passa a ser o Tudo-em-um; atalho do Tudo-em-um por omissão (Print Screen / ⌃⇧C), que fica sem
 atalho se esse já estiver noutro preset.
 
+### Análise da app instalada (versão 2027.0.1, macOS, novembro de 2026)
+
+Só estrutura e metadados do pacote, sem a abrir nem descompilar código: `Info.plist`, `Frameworks/`,
+`PlugIns/`, os nomes dos painéis em `Resources/Base.lproj/` e as dicas por ferramenta em
+`Resources/VideoTooltipHTML/`. Nada foi copiado. O que **falta** no Recorte (o resto já existe):
+
+| Na original (onde se vê) | Recorte |
+|---|---|
+| Ferramenta **Seleção** em retângulo, oval, polígono ou mão livre: mover, copiar ou apagar píxeis, imagem redonda (`ShapeSelectionToolProperties`, `selection-tool`) | ⬜ só «Apagar» e «Mover inteligente» (P14) |
+| **Varinha mágica**: selecionar por cor (`WandSelectionToolProperties`, `magic-wand-tool`) | ⬜ (P14) |
+| **Balde de tinta**: preencher uma zona contígua (`FillToolProperties`, `fill-tool`) | ⬜ só «Substituir cor» na imagem inteira (P15) |
+| **Borracha** de píxeis, até à transparência (`EraserToolProperties`, `eraser-tool`) | ⬜ (P15) |
+| Filtros numa zona (`FilterToolProperties`) | 🟡 só ocultar numa zona; os ajustes são para a imagem toda |
+| Efeito **reflexo** (`ReflectionProperties`) | ⬜ (P16) |
+| **Cor e tamanho da tela** à volta da imagem (`CanvasColorDialog`) | ⬜ o modelo já tem `canvas.fill`/`padding`, falta a interface (P16) |
+| **Rodar por qualquer ângulo** e redimensionar em píxeis (`RotateDialog`, `ResizeDialog`) | 🟡 só 90° e escala em % (P16) |
+| **Imagem nova em branco** (`NewImagePrompt`) | ⬜ (P17) |
+| **Carimbos próprios** com palavras-chave e arquivos de carimbos (`StampKeywordEditor`, `.snagitstamps`) | ⬜ só «Inserir imagem» (P17) |
+| **Editor de temas** (`ThemeEditorV2`) | 🟡 importar e exportar JSON (P17) |
+| **Mudar o nome** de uma captura na biblioteca (`RenameViewController`) | ⬜ (P18) |
+| **Abrir imagens a partir do Finder/Explorador** (PNG, JPG, HEIF, TIFF, GIF, BMP, WebP, MP4, MOV em `CFBundleDocumentTypes`) | ⬜ sem associações de ficheiros (P18) |
+| **Enviar para Fotografias** (`NSPhotoLibraryUsageDescription`) | ⬜ (P18) |
+| Barra de ferramentas personalizável (`ToolbarCustomizeHeaderView`) | ⬜ pouco valor |
+| Atualizações automáticas (Sparkle) | ⬜ depois de haver versões publicadas e assinadas |
+| Nuvem, contas, link de partilha, iCloud, câmara virtual e fundo da webcam por IA (`TSCAccount`, `TSCSharing`, `GTL`, `NSUbiquitousContainers`, `VirtualDeviceKit`, `TSCAIEngine`) | ⛔ adiados (OUT-07, SHR-01, VID-10; sem modelos de IA) |
+
 ## 5. Propostas, por valor e esforço
 
 | # | Proposta | Valor | Esforço | Notas |
@@ -206,6 +232,11 @@ atalho se esse já estiver noutro preset.
 | ✅ P11 | **Destino automático por preset**: além de abrir no Estúdio e copiar, gravar logo num ficheiro (pasta, padrão do nome com data/app, formato PNG/JPG/MP4) ou enviar para um destino FTP/SFTP | médio | médio | respeita `disableSharing` |
 | ✅ P12 | **Opções rápidas na barra de captura**: cursor, copiar, abrir no Estúdio e atraso de 5 s alteráveis antes de capturar, sem abrir as definições | médio | baixo | aplicam-se ao preset escolhido |
 | ✅ P13 | **Atalho global por omissão** para o Tudo-em-um (Print Screen no Windows; ⌃⇧C no macOS), com aviso se estiver ocupado | baixo | baixo | |
+| P14 | **Seleção de píxeis**: retângulo, oval, polígono, mão livre e varinha mágica; mover, copiar, apagar (com preenchimento ou transparência), recortar à seleção | alto | médio–alto | a ferramenta mais usada que falta |
+| P15 | **Balde de tinta** (preenchimento contíguo com tolerância) e **borracha** de píxeis | médio | baixo–médio | reaproveita o `pixels.js` |
+| P16 | **Tela e geometria**: cor e margem da tela, rodar por ângulo, redimensionar em píxeis, efeito reflexo | médio | baixo–médio | |
+| P17 | **Conteúdos próprios**: imagem nova em branco, carimbos próprios com palavras-chave, editor de temas | médio | médio | |
+| P18 | **Integração no sistema**: mudar o nome na biblioteca, abrir imagens a partir do Finder/Explorador, enviar para Fotografias (macOS) | médio | baixo–médio | as associações mexem na configuração do Tauri |
 
 **Fora de âmbito (decisões em vigor):** link de partilha com comentários e coleções (SHR-01), serviços
 na nuvem (OUT-07), legendas e capítulos com IA, fundo da webcam (VID-10), recursos online e a ligação
