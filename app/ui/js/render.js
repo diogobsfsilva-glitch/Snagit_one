@@ -5,7 +5,7 @@
 //   página    — conteúdo rodado (page.rotation ∈ {0,90,180,270}); tamanho = page.size
 //   composto  — página + efeitos não destrutivos (borda, sombra), deslocada por `pad`
 import { processPixels, isNeutral, inpaintRect } from './pixels.js';
-import { contentSize } from './model.js';
+import { arrowGeom, contentSize } from './model.js';
 import { loadAsset } from './api.js';
 
 const pool = [];
@@ -354,23 +354,17 @@ export function drawObject(ctx, o, images, page, k = 1) {
   ctx.lineCap = 'round'; ctx.lineJoin = 'round';
   switch (o.type) {
     case 'arrow': case 'line': {
-      const s = o.stroke, [x1, y1] = o.a, [x2, y2] = o.b;
-      const ang = Math.atan2(y2 - y1, x2 - x1), head = Math.max(10 * k, s.width * 3.2);
+      const s = o.stroke, g = arrowGeom(o, k), [sx, sy, ex, ey] = g.line;
       withShadow(ctx, o.shadow, k);
       ctx.strokeStyle = ctx.fillStyle = s.color; ctx.lineWidth = s.width; dash(ctx, s);
-      const end = o.heads?.end === 'arrow', start = o.heads?.start === 'arrow';
-      const ex = end ? x2 - Math.cos(ang) * head * .75 : x2, ey = end ? y2 - Math.sin(ang) * head * .75 : y2;
-      const sx = start ? x1 + Math.cos(ang) * head * .75 : x1, sy = start ? y1 + Math.sin(ang) * head * .75 : y1;
       ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(ex, ey); ctx.stroke();
       ctx.setLineDash([]);
-      const headAt = (px, py, a) => {
-        ctx.beginPath(); ctx.moveTo(px, py);
-        ctx.lineTo(px - head * Math.cos(a - .42), py - head * Math.sin(a - .42));
-        ctx.lineTo(px - head * Math.cos(a + .42), py - head * Math.sin(a + .42));
-        ctx.closePath(); ctx.fill();
-      };
-      if (end) headAt(x2, y2, ang);
-      if (start) headAt(x1, y1, ang + Math.PI);
+      for (const hd of g.heads) {
+        ctx.beginPath();
+        if (hd.kind === 'dot') { ctx.arc(hd.x, hd.y, hd.r, 0, Math.PI * 2); ctx.fill(); continue; }
+        hd.pts.forEach(([px, py], i) => ctx[i ? 'lineTo' : 'moveTo'](px, py));
+        if (hd.kind === 'open') ctx.stroke(); else { ctx.closePath(); ctx.fill(); }
+      }
       break;
     }
     case 'rect': case 'ellipse': {
@@ -420,7 +414,9 @@ export function drawObject(ctx, o, images, page, k = 1) {
     }
     case 'step': {
       withShadow(ctx, o.shadow, k);
-      ctx.fillStyle = o.color; ctx.beginPath(); ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = o.color; ctx.beginPath();
+      if (o.shape === 'square') ctx.roundRect(o.x - o.r, o.y - o.r, o.r * 2, o.r * 2, o.r * .25); else ctx.arc(o.x, o.y, o.r, 0, Math.PI * 2);
+      ctx.fill();
       ctx.shadowColor = 'transparent';
       ctx.fillStyle = o.textColor; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.font = `700 ${o.r * (o.label.length > 2 ? .8 : 1.05)}px system-ui, -apple-system, "Segoe UI", sans-serif`;
@@ -473,7 +469,7 @@ export function drawObject(ctx, o, images, page, k = 1) {
         ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true; ctx.drawImage(small, 0, 0, c.width, c.height);
         ctx.restore();
       }
-      if ((o.dim ?? 0.55) > 0) { ctx.fillStyle = `rgba(0,0,0,${o.dim ?? 0.55})`; outside(); ctx.fill('evenodd'); }
+      if ((o.dim ?? 0.55) > 0) { ctx.fillStyle = (o.dimColor || '#000000').slice(0, 7); ctx.globalAlpha = o.dim ?? 0.55; outside(); ctx.fill('evenodd'); }
       break;
     }
     case 'text': drawText(ctx, o, k); break;
@@ -601,7 +597,7 @@ function drawText(ctx, o, k) {
   const top = o.y + (o.background ? o.font.size * .15 : 0);
   lines.forEach((l, i) => {
     const y = top + i * lh + (lh - o.font.size) / 2;
-    if (o.outline) { ctx.lineWidth = Math.max(2 * k, o.font.size / 7); ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(l, ax, y); }
+    if (o.outline) { ctx.lineWidth = o.outlineWidth || Math.max(2 * k, o.font.size / 7); ctx.strokeStyle = o.outlineColor || 'rgba(0,0,0,.8)'; ctx.strokeText(l, ax, y); }
     ctx.fillStyle = o.color; ctx.fillText(l, ax, y);
     decorate(ctx, o, l, ax, y);
   });
@@ -617,7 +613,7 @@ function shapePath(ctx, shape, x, y, w, h, keep = false) {
 /** Balão (TL-05): corpo + cauda até ao ponto `tail` + texto centrado com quebra de linha. */
 function drawCallout(ctx, o, k) {
   const { x, y, w, h } = o, [tx, ty] = o.tail, cx = x + w / 2, cy = y + h / 2;
-  const ang = Math.atan2(ty - cy, tx - cx), base = Math.max(10 * k, Math.min(w, h) * 0.22);
+  const ang = Math.atan2(ty - cy, tx - cx), base = Math.max(10 * k, Math.min(w, h) * 0.22) * (o.tailWidth ?? 1);
   const bx = Math.cos(ang + Math.PI / 2) * base / 2, by = Math.sin(ang + Math.PI / 2) * base / 2;
   ctx.save();
   withShadow(ctx, o.shadow, k);

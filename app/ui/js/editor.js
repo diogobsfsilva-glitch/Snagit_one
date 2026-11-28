@@ -1435,9 +1435,11 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         h += `<label>${t('editor.props.dash')}</label><div class="seg">${['solid', 'dash', 'dot'].map((d) => `<button data-dash="${d}" class="${o.stroke.dash === d ? 'on' : ''}">${{ solid: t('editor.dash.solid'), dash: t('editor.dash.dash'), dot: t('editor.dash.dot') }[d]}</button>`).join('')}</div>`;
       }
       if ((o.type === 'arrow' || o.type === 'line') && !o._tool) {
-        h += `<label>${t('editor.props.heads')}</label><div class="seg"><button data-heads="none,arrow" title="${t('editor.heads.end')}" class="${o.heads.start === 'none' && o.heads.end === 'arrow' ? 'on' : ''}">→</button>
-          <button data-heads="arrow,arrow" title="${t('editor.heads.both')}" class="${o.heads.start === 'arrow' && o.heads.end === 'arrow' ? 'on' : ''}">↔</button>
-          <button data-heads="none,none" title="${t('editor.heads.none')}" class="${o.heads.end === 'none' && o.heads.start === 'none' ? 'on' : ''}">—</button></div>`;
+        // Pontas (P24): tipo de cada ponta e tamanho.
+        const kinds = [['none', t('editor.heads.none')], ['arrow', t('editor.heads.arrow')], ['open', t('editor.heads.open')], ['dot', t('editor.heads.dot')]];
+        const sym = { start: { none: '—', arrow: '◀', open: '‹', dot: '●' }, end: { none: '—', arrow: '▶', open: '›', dot: '●' } };
+        for (const w of ['start', 'end']) h += `<label>${w === 'start' ? t('editor.heads.startLabel') : t('editor.heads.endLabel')}</label><div class="seg">${kinds.map(([kd, tip]) => `<button data-head="${w}:${kd}" title="${tip}" class="${(o.heads[w] || 'none') === kd ? 'on' : ''}">${sym[w][kd]}</button>`).join('')}</div>`;
+        if (o.heads.start !== 'none' || o.heads.end !== 'none') h += `<label>${t('editor.heads.size')} <output>${Math.round((o.headSize ?? 1) * 100)}%</output></label><input type="range" min="50" max="300" step="10" value="${Math.round((o.headSize ?? 1) * 100)}" data-a="headsize">`;
       }
       if ((o.type === 'rect' || o.type === 'ellipse') && !o._tool) {
         h += `<label class="check"><input type="checkbox" data-a="fill" ${o.fill ? 'checked' : ''}> ${t('editor.props.fill')}</label>
@@ -1454,6 +1456,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
           ${['left', 'center', 'right'].map((a) => `<button data-align="${a}" title="${{ left: t('editor.align.left'), center: t('editor.align.center'), right: t('editor.align.right') }[a]}" class="${o.align === a ? 'on' : ''}">${{ left: '⯇', center: '≡', right: '⯈' }[a]}</button>`).join('')}</div>
           <label class="check"><input type="checkbox" data-a="textbg" ${o.background ? 'checked' : ''}> ${t('editor.props.background')}</label>
           <label class="check"><input type="checkbox" data-a="outline" ${o.outline ? 'checked' : ''}> ${t('editor.props.outline')}</label>
+          ${o.outline ? `<div class="row"><input type="color" data-a="outlinecolor" value="${(o.outlineColor || '#000000').slice(0, 7)}" aria-label="${t('editor.props.outlineColor')}"><span class="hint">${t('editor.props.outlineColor')}</span></div>
+            <label>${t('editor.props.outlineWidth')} <output>${Math.round(o.outlineWidth || o.font.size / 7)}</output></label><input type="range" min="1" max="24" value="${Math.round(o.outlineWidth || o.font.size / 7)}" data-a="outlinewidth">` : ''}
           <button data-a="edittext">${t('editor.props.editText')}</button>`;
       }
       if (o.type === 'blur' && !o._tool) {
@@ -1464,6 +1468,10 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         h += `<label>${t('editor.props.shape')}</label>${iconSeg(['rounded', 'ellipse', 'rect'].map((f) => [f, SHAPES[f]]), 'shape', o.shape)}
           ${fontSelect(o)}<label>${t('editor.props.textSize')} <output>${o.font.size}</output></label><input type="range" min="8" max="120" value="${o.font.size}" data-a="fontsize">
           <div class="seg"><button data-a="bold" class="${o.font.bold ? 'on' : ''}"><b>${t('editor.props.boldShort')}</b></button><button data-a="underline" class="${o.font.underline ? 'on' : ''}" title="${t('editor.props.underline')}"><u>S</u></button><button data-a="strike" class="${o.font.strike ? 'on' : ''}" title="${t('editor.props.strike')}"><s>S</s></button>${['left', 'center', 'right'].map((a) => `<button data-align="${a}" title="${{ left: t('editor.align.left'), center: t('editor.align.center'), right: t('editor.align.right') }[a]}" class="${o.align === a ? 'on' : ''}">${{ left: '⯇', center: '≡', right: '⯈' }[a]}</button>`).join('')}</div>
+          <div class="row"><input type="color" data-a="textcolor" value="${o.color.slice(0, 7)}" aria-label="${t('editor.props.textColor')}"><span class="hint">${t('editor.props.textColor')}</span></div>
+          <div class="row"><input type="color" data-a="bordercolor" value="${(o.stroke?.width > 0 ? o.stroke.color : '#000000').slice(0, 7)}" aria-label="${t('editor.props.borderColor')}"><span class="hint">${t('editor.props.borderColor')}</span></div>
+          <label>${t('editor.props.borderWidth')} <output>${o.stroke?.width || 0}</output></label><input type="range" min="0" max="20" value="${o.stroke?.width || 0}" data-a="borderwidth">
+          <label>${t('editor.props.tailWidth')} <output>${Math.round((o.tailWidth ?? 1) * 100)}%</output></label><input type="range" min="30" max="300" step="10" value="${Math.round((o.tailWidth ?? 1) * 100)}" data-a="tailwidth">
           <label>${t('editor.props.valign')}</label><div class="seg">${[['top', '⤒', t('editor.obj.align.top')], ['middle', '↕', t('editor.obj.align.middle')], ['bottom', '⤓', t('editor.obj.align.bottom')]].map(([k, sym, tip]) => `<button data-valign="${k}" title="${tip}" class="${(o.valign || 'middle') === k ? 'on' : ''}">${sym}</button>`).join('')}</div>
           <button data-a="edittext">${t('editor.props.editText')}</button>`;
       }
@@ -1472,12 +1480,16 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         h += o.type === 'magnify'
           ? `<label>${t('editor.props.magnification')} <output>${o.scale.toFixed(1)}×</output></label><input type="range" min="1.2" max="5" step="0.1" value="${o.scale}" data-a="magscale">`
           : `<label>${t('editor.props.dim')} <output>${Math.round(o.dim * 100)}%</output></label><input type="range" min="0" max="90" value="${Math.round(o.dim * 100)}" data-a="dim">
+            <div class="row"><input type="color" data-a="dimcolor" value="${(o.dimColor || '#000000').slice(0, 7)}" aria-label="${t('editor.props.dimColor')}"><span class="hint">${t('editor.props.dimColor')}</span></div>
             <label>${t('editor.props.blurAround')} <output>${o.blur || 0}</output></label><input type="range" min="0" max="30" value="${o.blur || 0}" data-a="spotblur">`;
       }
       if (o.type === 'step' && !o._tool) {
         h += `<label>${t('editor.props.sequence')}</label><div class="seg">${['numeric', 'upper', 'lower'].map((s) => `<button data-seq="${s}" class="${o.seq === s ? 'on' : ''}">${{ numeric: '1 2 3', upper: 'A B C', lower: 'a b c' }[s]}</button>`).join('')}</div>
+          <label>${t('editor.props.shape')}</label>${iconSeg([['ellipse', t('editor.step.circle')], ['rect', t('editor.step.square')]], 'stepshape', o.shape === 'square' ? 'rect' : 'ellipse')}
+          <div class="row"><input type="color" data-a="textcolor" value="${o.textColor.slice(0, 7)}" aria-label="${t('editor.props.textColor')}"><span class="hint">${t('editor.props.textColor')}</span></div>
           <label>${t('editor.step.value')}</label><input data-a="steplabel" value="${escAttr(o.fixed ? o.label : '')}" placeholder="${escAttr(o.label)}" maxlength="4" style="width:100%">
-          <small class="hint">${t('editor.step.valueHint')}</small>`;
+          <small class="hint">${t('editor.step.valueHint')}</small>
+          <div class="row"><button data-a="steprestart" title="${t('editor.step.restart.title')}">${t('editor.step.restart')}</button></div>`;
       }
       if (['arrow', 'line', 'rect', 'ellipse', 'step', 'callout', 'magnify'].includes(o.type) && !o._tool) {
         h += `<label class="check"><input type="checkbox" data-a="shadow" ${o.shadow ? 'checked' : ''}> ${t('editor.props.shadow')}</label>`;
@@ -1622,7 +1634,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     const a = b.dataset.a;
     if (b.dataset.color) return edit((o) => { setColor(o, b.dataset.color); });
     if (b.dataset.dash) return edit((o) => { o.stroke.dash = b.dataset.dash; });
-    if (b.dataset.heads) return edit((o) => { const [s, en] = b.dataset.heads.split(','); o.heads = { start: s, end: en }; });
+    if (b.dataset.head) return edit((o) => { const [w, kd] = b.dataset.head.split(':'); o.heads = { ...o.heads, [w]: kd }; });
+    if (b.dataset.stepshape) return edit((o) => { o.shape = b.dataset.stepshape === 'rect' ? 'square' : 'circle'; });
+    if (a === 'steprestart') return edit((o) => { o.label = stepLabel(o.seq, 1); o.fixed = true; });
     if (b.dataset.align) return edit((o) => { o.align = b.dataset.align; });
     if (b.dataset.valign) return edit((o) => { o.valign = b.dataset.valign; });
     if (b.dataset.mode) return edit((o) => { o.mode = b.dataset.mode; });
@@ -1754,6 +1768,14 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       case 'fontsize': return edit((o) => { o.font.size = v; });
       case 'textbg': return edit((o) => { o.background = v ? '#1C2024E6' : null; });
       case 'outline': return edit((o) => { o.outline = v; });
+      case 'outlinecolor': return edit((o) => { o.outlineColor = v.toUpperCase() + 'CC'; });
+      case 'outlinewidth': if (out) out.textContent = v; return edit((o) => { o.outlineWidth = v; });
+      case 'headsize': if (out) out.textContent = v + '%'; return edit((o) => { o.headSize = v / 100; });
+      case 'textcolor': return edit((o) => { if (o.type === 'step') o.textColor = v.toUpperCase() + 'FF'; else o.color = v.toUpperCase() + 'FF'; });
+      case 'bordercolor': return edit((o) => { o.stroke = { dash: 'solid', ...o.stroke, color: v.toUpperCase() + 'FF', width: o.stroke?.width || 2 }; });
+      case 'borderwidth': if (out) out.textContent = v; return edit((o) => { o.stroke = { dash: 'solid', color: '#000000FF', ...o.stroke, width: v }; if (v && o.stroke.color.endsWith('00')) o.stroke.color = '#000000FF'; });
+      case 'tailwidth': if (out) out.textContent = v + '%'; return edit((o) => { o.tailWidth = v / 100; });
+      case 'dimcolor': return edit((o) => { o.dimColor = v.toUpperCase(); });
       case 'strength': return edit((o) => { o.strength = v; });
       case 'shadow': return edit((o) => { o.shadow = v; });
       case 'opacity': return edit((o) => { o.opacity = v / 100; });

@@ -218,6 +218,20 @@ export function defaultsFor(tool, color, width) {
   }
 }
 
+/** Geometria de uma seta (P24): cada ponta tem um tipo (`arrow` cheia, `open` aberta, `dot` círculo,
+ *  `none`) e todas um tamanho relativo (`headSize`). Comum ao desenho no ecrã e à exportação em SVG. */
+export function arrowGeom(o, k = 1) {
+  const [x1, y1] = o.a, [x2, y2] = o.b, ang = Math.atan2(y2 - y1, x2 - x1), c = Math.cos(ang), s = Math.sin(ang);
+  const head = Math.max(10 * k, o.stroke.width * 3.2) * (o.headSize ?? 1);
+  const end = (kind, x, y, a) => ({ kind, x, y, r: head * 0.4,
+    pts: [[x - head * Math.cos(a - 0.42), y - head * Math.sin(a - 0.42)], [x, y], [x - head * Math.cos(a + 0.42), y - head * Math.sin(a + 0.42)]] });
+  const ks = o.heads?.start || 'none', ke = o.heads?.end || 'none', inset = (kd) => (kd === 'arrow' ? head * 0.75 : 0);
+  return {
+    line: [x1 + c * inset(ks), y1 + s * inset(ks), x2 - c * inset(ke), y2 - s * inset(ke)],
+    heads: [end(ks, x1, y1, ang + Math.PI), end(ke, x2, y2, ang)].filter((h) => h.kind !== 'none'),
+  };
+}
+
 /** Cor de texto legível (preto ou branco) sobre um fundo #RRGGBBAA. */
 export function contrastOn(hex) {
   const n = parseInt(hex.slice(1, 7), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;

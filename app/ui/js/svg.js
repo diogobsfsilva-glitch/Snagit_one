@@ -6,7 +6,7 @@
 // esbatida), a perspetiva e a dobra de página não têm equivalente vetorial simples: nesse caso a
 // página inteira vai em raster.
 import { compose, layoutText } from './render.js';
-import { contentSize } from './model.js';
+import { arrowGeom, contentSize } from './model.js';
 
 // `patch` (apagar, mover inteligente): preenchimento calculado dos píxeis, só em raster.
 const RASTER = new Set(['blur', 'magnify', 'image', 'cursor', 'patch', 'clear', 'fill']);
@@ -44,7 +44,8 @@ function shapePathD(sh, x, y, w, h) {
 }
 
 function textLines(lines, x, y0, lh, size, anchor, fill, outline, k) {
-  const stroke = outline ? ` stroke="#000000" stroke-opacity="0.8" stroke-width="${n(Math.max(2 * k, size / 7))}" paint-order="stroke" stroke-linejoin="round"` : '';
+  // `outline`: falso, verdadeiro (preto a 80 %) ou o próprio texto, com `outlineColor` e `outlineWidth` (P24).
+  const stroke = outline ? ` ${paint(outline.outlineColor || '#000000CC', 'stroke')} stroke-width="${n(outline.outlineWidth || Math.max(2 * k, size / 7))}" paint-order="stroke" stroke-linejoin="round"` : '';
   return lines.map((l, i) => `<text x="${n(x)}" y="${n(y0 + i * lh + (lh - size) / 2)}" dominant-baseline="text-before-edge" text-anchor="${anchor}" ${fill}${stroke} xml:space="preserve">${esc(l)}</text>`).join('');
 }
 
@@ -53,14 +54,11 @@ function objectSvg(o, page, ctx) {
   const g = (inner, shadow = false) => `<g${op < 1 ? ` opacity="${n(op)}"` : ''}${shadow ? ' filter="url(#sombra)"' : ''}>${inner}</g>`;
   switch (o.type) {
     case 'arrow': case 'line': {
-      const s = o.stroke, [x1, y1] = o.a, [x2, y2] = o.b;
-      const ang = Math.atan2(y2 - y1, x2 - x1), head = Math.max(10 * k, s.width * 3.2);
-      const end = o.heads?.end === 'arrow', start = o.heads?.start === 'arrow';
-      const ex = end ? x2 - Math.cos(ang) * head * 0.75 : x2, ey = end ? y2 - Math.sin(ang) * head * 0.75 : y2;
-      const sx = start ? x1 + Math.cos(ang) * head * 0.75 : x1, sy = start ? y1 + Math.sin(ang) * head * 0.75 : y1;
-      const tri = (px, py, a) => `<path d="M${n(px)} ${n(py)}L${n(px - head * Math.cos(a - 0.42))} ${n(py - head * Math.sin(a - 0.42))}L${n(px - head * Math.cos(a + 0.42))} ${n(py - head * Math.sin(a + 0.42))}Z" ${paint(s.color, 'fill')}/>`;
+      const s = o.stroke, ag = arrowGeom(o, k), [sx, sy, ex, ey] = ag.line;
+      const tip = (hd) => hd.kind === 'dot' ? `<circle cx="${n(hd.x)}" cy="${n(hd.y)}" r="${n(hd.r)}" ${paint(s.color, 'fill')}/>`
+        : `<path d="M${hd.pts.map(([px, py]) => `${n(px)} ${n(py)}`).join('L')}${hd.kind === 'open' ? `" fill="none" ${paint(s.color, 'stroke')} stroke-width="${n(s.width)}" stroke-linecap="round" stroke-linejoin="round"` : `Z" ${paint(s.color, 'fill')}`}/>`;
       return g(`<line x1="${n(sx)}" y1="${n(sy)}" x2="${n(ex)}" y2="${n(ey)}" ${paint(s.color, 'stroke')} stroke-width="${n(s.width)}" stroke-linecap="round"${dashArr(s)}/>`
-        + (end ? tri(x2, y2, ang) : '') + (start ? tri(x1, y1, ang + Math.PI) : ''), o.shadow);
+        + ag.heads.map(tip).join(''), o.shadow);
     }
     case 'rect': case 'ellipse': {
       const s = o.stroke, sh = o.type === 'ellipse' ? 'ellipse' : 'rect';
@@ -76,7 +74,7 @@ function objectSvg(o, page, ctx) {
       return `<rect x="${n(o.x)}" y="${n(o.y)}" width="${n(o.w)}" height="${n(o.h)}" ${paint(o.color, 'fill')} opacity="${n(o.opacity ?? 0.5)}" style="mix-blend-mode:multiply"/>`;
     case 'step': {
       const size = o.r * (o.label.length > 2 ? 0.8 : 1.05);
-      return g(`<circle cx="${n(o.x)}" cy="${n(o.y)}" r="${n(o.r)}" ${paint(o.color, 'fill')}/>`, o.shadow)
+      return g(o.shape === 'square' ? `<rect x="${n(o.x - o.r)}" y="${n(o.y - o.r)}" width="${n(o.r * 2)}" height="${n(o.r * 2)}" rx="${n(o.r * 0.25)}" ${paint(o.color, 'fill')}/>` : `<circle cx="${n(o.x)}" cy="${n(o.y)}" r="${n(o.r)}" ${paint(o.color, 'fill')}/>`, o.shadow)
         + `<text x="${n(o.x)}" y="${n(o.y + o.r * 0.05)}" text-anchor="middle" dominant-baseline="central" font-family='${FONT}' font-weight="700" font-size="${n(size)}" ${paint(o.textColor, 'fill')}>${esc(o.label)}</text>`;
     }
     case 'pen': {
@@ -89,11 +87,11 @@ function objectSvg(o, page, ctx) {
     }
     case 'spotlight': {
       const [cw, ch] = contentSize(page);
-      return `<path d="M${-cw} ${-ch}h${cw * 3}v${ch * 3}h${-cw * 3}Z${shapePathD(o.shape, o.x, o.y, o.w, o.h)}" fill="#000000" fill-opacity="${n(o.dim ?? 0.55)}" fill-rule="evenodd"/>`;
+      return `<path d="M${-cw} ${-ch}h${cw * 3}v${ch * 3}h${-cw * 3}Z${shapePathD(o.shape, o.x, o.y, o.w, o.h)}" fill="${(o.dimColor || '#000000').slice(0, 7)}" fill-opacity="${n(o.dim ?? 0.55)}" fill-rule="evenodd"/>`;
     }
     case 'callout': {
       const { x, y, w, h } = o, [tx, ty] = o.tail, cx = x + w / 2, cy = y + h / 2;
-      const ang = Math.atan2(ty - cy, tx - cx), base = Math.max(10 * k, Math.min(w, h) * 0.22);
+      const ang = Math.atan2(ty - cy, tx - cx), base = Math.max(10 * k, Math.min(w, h) * 0.22) * (o.tailWidth ?? 1);
       const bx = Math.cos(ang + Math.PI / 2) * base / 2, by = Math.sin(ang + Math.PI / 2) * base / 2;
       let out = g(shape(o.shape, x, y, w, h, paint(o.fill, 'fill')) + `<path d="M${n(cx + bx)} ${n(cy + by)}L${n(tx)} ${n(ty)}L${n(cx - bx)} ${n(cy - by)}Z" ${paint(o.fill, 'fill')}/>`, o.shadow);
       if (o.stroke?.width > 0) out += shape(o.shape, x, y, w, h, `fill="none" ${paint(o.stroke.color, 'stroke')} stroke-width="${n(o.stroke.width)}"`);
@@ -114,7 +112,7 @@ function objectSvg(o, page, ctx) {
       const top = o.y + (o.background ? o.font.size * 0.15 : 0);
       const bg = o.background ? `<rect x="${n(o.x)}" y="${n(o.y)}" width="${n(o._mw)}" height="${n(o._mh)}" rx="${n(o.font.size * 0.25)}" ${paint(o.background, 'fill')}/>` : '';
       return g(bg + `<g font-family='${esc(o.font.family)}, ${FONT}' font-size="${n(o.font.size)}" font-weight="${o.font.bold ? 700 : 400}"${o.font.italic ? ' font-style="italic"' : ''}${deco(o.font)}>`
-        + textLines(lines, ax, top, lh, o.font.size, anchor, paint(o.color, 'fill'), o.outline, k) + '</g>');
+        + textLines(lines, ax, top, lh, o.font.size, anchor, paint(o.color, 'fill'), o.outline && o, k) + '</g>');
     }
     default: return '';
   }
