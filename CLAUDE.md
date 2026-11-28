@@ -45,6 +45,19 @@ permissão de Gravação do ecrã); o relatório fica em
 `$TMPDIR/recorte-selftest.json`. Vários testes com o motor real estão marcados `#[ignore]` (impressora,
 OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
 
+## Banco de ensaio e editor: cuidados
+
+- `app/harness/harness.html` tem uma **cópia própria** do HTML do Estúdio: um botão ou `<dialog>` novo no
+  `ui/studio.html` também tem de ir para lá, senão o `studio.js` falha a meio e o resto não carrega.
+- Servir com `python3 -m http.server <porta> --bind 127.0.0.1 --directory app` numa **porta nova** depois de
+  mudar módulos JS: o navegador guarda-os em cache e mostra a versão antiga.
+- O `mock-tauri.js` guarda em memória os recursos de `doc_put_asset` (nome próprio, servidos pelo
+  `convertFileSrc`); `#politica`, `#biblioteca` e `?presets=default` mudam o cenário simulado.
+- No Chromium, o `detail` do `pointerdown` não conta cliques: para duplo clique, usar o evento `dblclick`.
+- Zonas que só mexem no fundo (`clear`, `fill`, `patch` da seleção, borracha) entram no **início** de
+  `page.objects`; «Para trás» põe as anotações por cima delas (`leadingBg`).
+- Os textos usados com `t()` têm de ter chaves estáticas (o `locales/check.mjs` não segue chaves compostas).
+
 ## macOS: o que falta (M6-B, ver `docs/08` §9)
 
 - ~~Captura com ScreenCaptureKit e cursor~~ (feitos: `src/sck.rs`, `src/cursor.rs`; sRGB, mínimo macOS 14;
