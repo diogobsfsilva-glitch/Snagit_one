@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="pt-PT">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Recorte — ajuda</title>
+  <!-- Ajuda local (P8): funciona sem internet. Mostra o artigo da língua pedida em `?lang=`. -->
+  <style>
+    :root { --bg: #101816; --panel: #16211f; --fg: #e8f2f0; --muted: #8aa39f; --accent: #2dd4bf; --line: #24332f; }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+    article { max-width: 760px; margin: 0 auto; padding: 20px 24px 48px; }
+    article[hidden] { display: none; }
+    h1 { font-size: 22px; margin: 0 0 4px; }
+    h2 { font-size: 16px; margin: 26px 0 8px; color: var(--accent); }
+    p, li { color: #d4e2df; }
+    nav { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 12px 0 0; padding: 10px 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
+    nav a { color: var(--fg); }
+    a { color: var(--accent); }
+    a:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    kbd { font: 12px ui-monospace, monospace; background: var(--panel); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+    table { border-collapse: collapse; width: 100%; margin: 6px 0; }
+    th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+    th { color: var(--muted); font-weight: 600; }
+    code { font: 12px ui-monospace, monospace; color: #c7f3ea; }
+  </style>
+</head>
+<body>
+<article lang="pt-PT" id="pt-PT" hidden>
+  <h1>Ajuda do Recorte</h1>
+  <p>Capturar, anotar e partilhar o ecrã. Esta ajuda está dentro da app e não precisa de internet. Nos atalhos, <kbd>⌘</kbd> é no macOS e <kbd>Ctrl</kbd> no Windows.</p>
+  <nav aria-label="Secções"><a href="#pt-capturar">Capturar</a><a href="#pt-selecionar">Selecionar a área</a><a href="#pt-editor">Editor</a><a href="#pt-biblioteca">Biblioteca</a><a href="#pt-video">Vídeo</a><a href="#pt-passos">Passos</a><a href="#pt-ocultar">Dados pessoais</a><a href="#pt-partilhar">Partilhar e exportar</a><a href="#pt-presets">Presets</a><a href="#pt-permissoes">Permissões (macOS)</a><a href="#pt-empresa">Definições geridas</a></nav>
+
+  <h2 id="pt-capturar">Capturar</h2>
+  <p>Use a <b>barra de captura</b>, o menu do ícone do Recorte (bandeja ou barra de menus) ou um atalho. O botão principal da barra é o <b>Tudo-em-um</b>: seleciona a área e só depois escolhe Imagem, Vídeo ou Rolagem. Ao lado ficam as opções rápidas desse botão: <i>Cursor</i>, <i>Copiar</i>, <i>Estúdio</i> (abrir no editor) e <i>5 s</i> (atraso).</p>
+  <table><thead><tr><th>Atalho por omissão</th><th>Captura</th></tr></thead><tbody>
+    <tr><td><kbd>Print Screen</kbd> (Windows) · <kbd>⌃⇧C</kbd> (macOS)</td><td>Tudo-em-um</td></tr>
+    <tr><td><kbd>⌘/Ctrl+Shift+2</kbd></td><td>Região</td></tr>
+    <tr><td><kbd>⌘/Ctrl+Shift+1</kbd></td><td>Janela</td></tr>
+    <tr><td><kbd>⌘/Ctrl+Shift+9</kbd></td><td>Ecrã inteiro</td></tr>
+    <tr><td><kbd>⌘/Ctrl+Shift+8</kbd></td><td>Região para a área de transferência</td></tr>
+    <tr><td><kbd>⌘/Ctrl+Shift+7</kbd></td><td>Rolagem (página longa)</td></tr>
+    <tr><td><kbd>⌘/Ctrl+Shift+6</kbd></td><td>Vídeo</td></tr>
+  </tbody></table>
+  <p>Há também presets para passos, menus em cascata, várias áreas, panorâmica manual e todos os ecrãs. No Estúdio, o menu ao lado de «Capturar» tem ainda a imagem da webcam, a área de transferência e a importação de documentos.</p>
+
+  <h2 id="pt-selecionar">Selecionar a área</h2>
+  <ul>
+    <li>Arraste para desenhar a área; um clique simples escolhe o controlo ou a janela por baixo do cursor. A <b>roda</b> sobe e desce de nível (controlo → painel → janela).</li>
+    <li><kbd>Enter</kbd> confirma, <kbd>Esc</kbd> cancela, <kbd>F</kbd> escolhe o ecrã inteiro, <kbd>M</kbd> liga e desliga a lupa, as setas afinam o retângulo (<kbd>Shift</kbd> = 10 píxeis).</li>
+    <li>No Tudo-em-um, depois de selecionar: <kbd>I</kbd> imagem, <kbd>V</kbd> vídeo, <kbd>R</kbd> rolagem.</li>
+  </ul>
+
+  <h2 id="pt-editor">Editor</h2>
+  <p>Cada ferramenta tem uma tecla. As propriedades (cor, espessura, forma…) ficam no painel da direita; «Guardar estilo» guarda a combinação nos estilos favoritos.</p>
+  <table><thead><tr><th>Tecla</th><th>Ferramenta</th><th>Tecla</th><th>Ferramenta</th></tr></thead><tbody>
+    <tr><td><kbd>V</kbd></td><td>Selecionar</td><td><kbd>S</kbd></td><td>Passo (duplo clique para escrever o valor)</td></tr>
+    <tr><td><kbd>A</kbd></td><td>Seta</td><td><kbd>K</kbd></td><td>Balão</td></tr>
+    <tr><td><kbd>L</kbd></td><td>Linha</td><td><kbd>M</kbd></td><td>Lupa</td></tr>
+    <tr><td><kbd>R</kbd></td><td>Retângulo (também triângulo e estrela)</td><td><kbd>P</kbd></td><td>Caneta</td></tr>
+    <tr><td><kbd>E</kbd></td><td>Elipse</td><td><kbd>D</kbd></td><td>Destaque (escurecer ou desfocar à volta)</td></tr>
+    <tr><td><kbd>O</kbd></td><td>Polígono (um clique por vértice; duplo clique ou <kbd>Enter</kbd> termina)</td><td><kbd>G</kbd></td><td>Carimbo</td></tr>
+    <tr><td><kbd>T</kbd></td><td>Texto</td><td><kbd>X</kbd></td><td>Apagar (preenche com o fundo à volta)</td></tr>
+    <tr><td><kbd>H</kbd></td><td>Realce</td><td><kbd>J</kbd></td><td>Mover inteligente</td></tr>
+    <tr><td><kbd>B</kbd></td><td>Ocultar (pixelizar, desfocar, tapar)</td><td><kbd>Y</kbd></td><td>Editar texto da imagem</td></tr>
+    <tr><td><kbd>C</kbd></td><td>Recortar</td><td><kbd>U</kbd></td><td>Cortar fora</td></tr>
+  </tbody></table>
+  <p><kbd>⌘/Ctrl+Z</kbd> desfaz, <kbd>⌘/Ctrl+Shift+Z</kbd> refaz, <kbd>⌘/Ctrl+D</kbd> duplica, <kbd>Delete</kbd> apaga o objeto, as setas movem-no. <kbd>⌘/Ctrl+0</kbd> ajusta à janela, <kbd>⌘/Ctrl+1</kbd> mostra em tamanho real. Os efeitos da página (moldura, sombra, arestas, legenda com as informações da captura, marca de água) estão no painel quando nada está selecionado.</p>
+
+  <h2 id="pt-biblioteca">Biblioteca</h2>
+  <p>Todas as capturas ficam na pasta da biblioteca (Definições → Geral). Pesquise pelo nome, app, título, URL, etiquetas ou texto reconhecido. Filtre por período, app, site e etiqueta, e escolha a ordem. Selecione várias capturas (<kbd>⌘/Ctrl</kbd> ou <kbd>Shift</kbd> + clique) para combinar, processar em lote, fazer um vídeo com narração, ocultar dados pessoais ou juntar vídeos.</p>
+
+  <h2 id="pt-video">Vídeo</h2>
+  <p>Escolha a área, ligue o microfone e o áudio do sistema se quiser, e carregue em «Gravar». Durante a gravação pode pausar, desenhar por cima, mostrar a webcam (forma e tamanho) e trocar entre o ecrã e a câmara. No Estúdio corta, junta, tira fotogramas e faz GIFs. Com «Pistas», o ecrã, o cursor, a câmara e o áudio ficam separados e ajustam-se depois.</p>
+
+  <h2 id="pt-passos">Passos</h2>
+  <p>O preset «Passos» cria um guia: cada clique numa janela gera uma página com o marcador numerado e um texto automático («Clicar em …»). «Concluir» abre o guia no Estúdio, de onde se exporta para Word, PowerPoint, PDF ou Markdown.</p>
+
+  <h2 id="pt-ocultar">Dados pessoais</h2>
+  <p>«Procurar dados pessoais» encontra e-mails, telefones, NIF, NISS, IBAN, cartões, IP, URL, datas, moradas e rostos, tudo no próprio computador. Escolha como ocultar (pixelizar, desfocar ou tapar a preto). Na biblioteca, aplica-se a várias capturas de uma vez.</p>
+
+  <h2 id="pt-partilhar">Partilhar e exportar</h2>
+  <p>«Copiar» põe a imagem na área de transferência. «Partilhar» imprime, abre noutro programa, envia por e-mail ou para um servidor FTP/SFTP (Definições → Partilha). «Exportar» grava em PNG, JPG, WebP, HEIF, TIFF, GIF, BMP, PDF (também com texto pesquisável), SVG, HTML, Word, PowerPoint ou Markdown.</p>
+
+  <h2 id="pt-presets">Presets</h2>
+  <p>Em Definições → Presets: modo, atraso, cursor, copiar, abrir no Estúdio, efeitos, tamanho fixo, repetição periódica e atalho. «Gravar em» grava logo uma cópia numa pasta (nome com <code>{data}</code>, <code>{hora}</code> e <code>{app}</code>); «Enviar para» manda-a para um destino FTP/SFTP.</p>
+
+  <h2 id="pt-permissoes">Permissões (macOS)</h2>
+  <p>Em Definições do Sistema → Privacidade e segurança, dê ao Recorte a <b>Gravação do ecrã</b> (capturas e vídeo), a <b>Acessibilidade</b> (passos, menus, elementos e rolagem), a <b>Câmara</b> e o <b>Microfone</b>. Depois de dar a Gravação do ecrã, feche e volte a abrir o Recorte.</p>
+
+  <h2 id="pt-empresa">Definições geridas</h2>
+  <p>Numa organização, o administrador pode fixar regras num <code>policy.json</code> (Windows: <code>%ProgramData%\Recorte\</code>; macOS: <code>/Library/Application Support/Recorte/</code>): desligar o vídeo ou o envio, fixar o OCR automático e a pasta da biblioteca. As opções fixadas aparecem como «Definido pela sua organização».</p>
+</article>
+
+<article lang="en-US" id="en-US" hidden>
+  <h1>Recorte help</h1>
+  <p>Capture, annotate and share your screen. This help is built into the app and works offline. In shortcuts, <kbd>⌘</kbd> is on macOS and <kbd>Ctrl</kbd> on Windows.</p>
+  <nav aria-label="Sections"><a href="#en-capture">Capture</a><a href="#en-select">Selecting the area</a><a href="#en-editor">Editor</a><a href="#en-library">Library</a><a href="#en-video">Video</a><a href="#en-steps">Steps</a><a href="#en-redact">Personal data</a><a href="#en-share">Share and export</a><a href="#en-presets">Presets</a><a href="#en-permissions">Permissions (macOS)</a><a href="#en-managed">Managed settings</a></nav>
+
+  <h2 id="en-capture">Capture</h2>
+  <p>Use the <b>capture bar</b>, the Recorte icon menu (tray or menu bar) or a shortcut. The bar's main button is <b>All-in-one</b>: select the area first, then choose Image, Video or Scrolling. Next to it are that button's quick options: <i>Cursor</i>, <i>Copy</i>, <i>Studio</i> (open in the editor) and <i>5 s</i> (delay).</p>
+  <table><thead><tr><th>Default shortcut</th><th>Capture</th></tr></thead><tbody>
+    <tr><td><kbd>Print Screen</kbd> (Windows) · <kbd>⌃⇧C</kbd> (macOS)</td><td>All-in-one</td></tr>
+    <tr><td><kbd>⌘/Ctrl+Shift+2</kbd></td><td>Region</td></tr>
+    <tr><td><kbd>⌘/Ctrl+Shift+1</kbd></td><td>Window</td></tr>
+    <tr><td><kbd>⌘/Ctrl+Shift+9</kbd></td><td>Full screen</td></tr>
+    <tr><td><kbd>⌘/Ctrl+Shift+8</kbd></td><td>Region to clipboard</td></tr>
+    <tr><td><kbd>⌘/Ctrl+Shift+7</kbd></td><td>Scrolling (long page)</td></tr>
+    <tr><td><kbd>⌘/Ctrl+Shift+6</kbd></td><td>Video</td></tr>
+  </tbody></table>
+  <p>There are also presets for steps, cascading menus, multiple areas, manual panorama and all screens. In the Studio, the menu next to “Capture” also has the webcam image, the clipboard and document import.</p>
+
+  <h2 id="en-select">Selecting the area</h2>
+  <ul>
+    <li>Drag to draw the area; a single click picks the control or window under the cursor. The <b>wheel</b> moves up and down a level (control → panel → window).</li>
+    <li><kbd>Enter</kbd> confirms, <kbd>Esc</kbd> cancels, <kbd>F</kbd> picks the whole screen, <kbd>M</kbd> toggles the magnifier, the arrow keys fine-tune the rectangle (<kbd>Shift</kbd> = 10 pixels).</li>
+    <li>In All-in-one, after selecting: <kbd>I</kbd> image, <kbd>V</kbd> video, <kbd>R</kbd> scrolling.</li>
+  </ul>
+
+  <h2 id="en-editor">Editor</h2>
+  <p>Each tool has a key. Properties (color, width, shape…) are in the right panel; “Save style” keeps the combination in your favorite styles.</p>
+  <table><thead><tr><th>Key</th><th>Tool</th><th>Key</th><th>Tool</th></tr></thead><tbody>
+    <tr><td><kbd>V</kbd></td><td>Select</td><td><kbd>S</kbd></td><td>Step (double-click to type the value)</td></tr>
+    <tr><td><kbd>A</kbd></td><td>Arrow</td><td><kbd>K</kbd></td><td>Callout</td></tr>
+    <tr><td><kbd>L</kbd></td><td>Line</td><td><kbd>M</kbd></td><td>Magnifier</td></tr>
+    <tr><td><kbd>R</kbd></td><td>Rectangle (also triangle and star)</td><td><kbd>P</kbd></td><td>Pen</td></tr>
+    <tr><td><kbd>E</kbd></td><td>Ellipse</td><td><kbd>D</kbd></td><td>Spotlight (dim or blur around)</td></tr>
+    <tr><td><kbd>O</kbd></td><td>Polygon (one click per corner; double-click or <kbd>Enter</kbd> finishes)</td><td><kbd>G</kbd></td><td>Stamp</td></tr>
+    <tr><td><kbd>T</kbd></td><td>Text</td><td><kbd>X</kbd></td><td>Erase (fills with the surrounding background)</td></tr>
+    <tr><td><kbd>H</kbd></td><td>Highlight</td><td><kbd>J</kbd></td><td>Smart move</td></tr>
+    <tr><td><kbd>B</kbd></td><td>Hide (pixelate, blur, solid)</td><td><kbd>Y</kbd></td><td>Edit text in the image</td></tr>
+    <tr><td><kbd>C</kbd></td><td>Crop</td><td><kbd>U</kbd></td><td>Cut out</td></tr>
+  </tbody></table>
+  <p><kbd>⌘/Ctrl+Z</kbd> undoes, <kbd>⌘/Ctrl+Shift+Z</kbd> redoes, <kbd>⌘/Ctrl+D</kbd> duplicates, <kbd>Delete</kbd> removes the object, the arrow keys move it. <kbd>⌘/Ctrl+0</kbd> fits the window, <kbd>⌘/Ctrl+1</kbd> shows actual size. Page effects (border, shadow, edges, caption with the capture info, watermark) are in the panel when nothing is selected.</p>
+
+  <h2 id="en-library">Library</h2>
+  <p>All captures go to the library folder (Settings → General). Search by name, app, title, URL, tags or recognized text. Filter by period, app, site and tag, and choose the order. Select several captures (<kbd>⌘/Ctrl</kbd> or <kbd>Shift</kbd> + click) to combine, batch process, make a narrated video, hide personal data or join videos.</p>
+
+  <h2 id="en-video">Video</h2>
+  <p>Choose the area, turn on the microphone and system audio if you want, and press “Record”. While recording you can pause, draw on top, show the webcam (shape and size) and switch between screen and camera. In the Studio you trim, join, take frames and make GIFs. With “Tracks”, screen, cursor, camera and audio stay separate and can be adjusted later.</p>
+
+  <h2 id="en-steps">Steps</h2>
+  <p>The “Steps” preset builds a guide: each click in a window makes a page with the numbered marker and automatic text (“Click …”). “Finish” opens the guide in the Studio, where you export it to Word, PowerPoint, PDF or Markdown.</p>
+
+  <h2 id="en-redact">Personal data</h2>
+  <p>“Find personal data” detects emails, phone numbers, tax and social security numbers, IBANs, cards, IP addresses, URLs, dates, addresses and faces, all on your computer. Choose how to hide them (pixelate, blur or solid black). In the library it works on several captures at once.</p>
+
+  <h2 id="en-share">Share and export</h2>
+  <p>“Copy” puts the image on the clipboard. “Share” prints, opens in another program, sends by email or to an FTP/SFTP server (Settings → Sharing). “Export” saves as PNG, JPG, WebP, HEIF, TIFF, GIF, BMP, PDF (also with searchable text), SVG, HTML, Word, PowerPoint or Markdown.</p>
+
+  <h2 id="en-presets">Presets</h2>
+  <p>In Settings → Presets: mode, delay, cursor, copy, open in Studio, effects, fixed size, periodic repeat and shortcut. “Save to” saves a copy to a folder right away (name with <code>{data}</code>, <code>{hora}</code> and <code>{app}</code>); “Send to” uploads it to an FTP/SFTP destination.</p>
+
+  <h2 id="en-permissions">Permissions (macOS)</h2>
+  <p>In System Settings → Privacy &amp; Security, give Recorte <b>Screen Recording</b> (captures and video), <b>Accessibility</b> (steps, menus, elements and scrolling), <b>Camera</b> and <b>Microphone</b>. After granting Screen Recording, quit and reopen Recorte.</p>
+
+  <h2 id="en-managed">Managed settings</h2>
+  <p>In an organization, the administrator can set rules in a <code>policy.json</code> (Windows: <code>%ProgramData%\Recorte\</code>; macOS: <code>/Library/Application Support/Recorte/</code>): turn off video or sending, fix automatic OCR and the library folder. Fixed options show as “Set by your organization”.</p>
+</article>
+<script>
+  // Língua da janela que abriu a ajuda (`?lang=`); por omissão a do sistema.
+  const want = new URLSearchParams(location.search).get('lang') || navigator.language;
+  const id = /^en/i.test(want) ? 'en-US' : 'pt-PT';
+  const art = document.getElementById(id);
+  art.hidden = false;
+  document.documentElement.lang = id;
+  document.title = art.querySelector('h1').textContent;
+</script>
+</body>
+</html>

@@ -137,7 +137,7 @@ Legenda: ✅ igual ou melhor · 🟡 parcial · ⬜ em falta · ⛔ fora de âmb
 | Windows | 10 22H2+, 11 (também ARM), Server 2016–2025; requer .NET e WebView2 | 10/11 x64 (WebView2); ARM64 previsto na especificação, mas o CI só compila x64 |
 | macOS | 15 Sequoia ou posterior | **14 Sonoma ou posterior** (mais largo) |
 | Ferramenta de implementação (desligar vídeo, partilhas, opções de instalação) | ✅ | ✅ `policy.json` (P7, `docs/08` §11); sem MDM nem GPO |
-| Acessibilidade (nomes para leitores de ecrã) e ajuda sem internet | melhorados em 2025.3 | 🟡 por auditar (P8) |
+| Acessibilidade (nomes para leitores de ecrã) e ajuda sem internet | melhorados em 2025.3 | ✅ nomes e estados em todas as janelas (`ui/js/a11y.js`), ajuda local em pt-PT e en-US (`ui/help.html`, F1) (P8) |
 
 ## 4. Novidades da original desde a versão analisada
 
@@ -200,7 +200,7 @@ atalho se esse já estiver noutro preset.
 | P5 ✅ | Requisitos v1 em falta (**feitos**, `docs/08` §10): **intervalo** (CAP-05), **dimensões exatas** (CAP-13: campos L×A e tamanhos guardados) e **cortar fora** (RS-03, com as arestas que já existem) | médio | baixo cada | Fecham a v1 |
 | ✅ P6 | **Ensaios de robustez** sugeridos pelas correções da original: biblioteca em pasta sincronizada (OneDrive, Dropbox, iCloud), sair durante a gravação automática, passos sem cursor, monitores HDR | médio | baixo | Acrescentar ao autoteste onde der |
 | ✅ P7 | **Definições geridas para empresas**: um ficheiro de política (desligar vídeo, partilhas, OCR automático; fixar a pasta da biblioteca) lido no arranque | médio | médio | Útil antes de distribuir numa organização |
-| P8 | **Acessibilidade e ajuda local**: nomes acessíveis em todos os botões e separadores, navegação por teclado e uma ajuda em HTML local | médio | baixo–médio | |
+| ✅ P8 | **Acessibilidade e ajuda local**: nomes acessíveis em todos os botões e separadores, navegação por teclado e uma ajuda em HTML local | médio | baixo–médio | |
 | P9 | **Moldura da webcam** (cor e espessura) na gravação e na multipista | baixo | baixo | |
 | P10 | Formatos ICO e PSD (uma camada) | baixo | baixo | só se alguém pedir |
 | ✅ P11 | **Destino automático por preset**: além de abrir no Estúdio e copiar, gravar logo num ficheiro (pasta, padrão do nome com data/app, formato PNG/JPG/MP4) ou enviar para um destino FTP/SFTP | médio | médio | respeita `disableSharing` |

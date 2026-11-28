@@ -5,6 +5,8 @@
 // Mudar de língua exige reiniciar a app (as janelas não são retraduzidas em tempo real).
 import ptPT from '../locales/pt-PT.js';
 import enUS from '../locales/en-US.js';
+// Nomes e estados para leitores de ecrã (P8), em todas as páginas que usam as traduções.
+import './a11y.js';
 
 export const LANGS = ['pt-PT', 'en-US'];
 const DICTS = { 'pt-PT': ptPT, 'en-US': enUS };

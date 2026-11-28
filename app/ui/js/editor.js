@@ -967,9 +967,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         h += `<label>${t('editor.props.dash')}</label><div class="seg">${['solid', 'dash', 'dot'].map((d) => `<button data-dash="${d}" class="${o.stroke.dash === d ? 'on' : ''}">${{ solid: t('editor.dash.solid'), dash: t('editor.dash.dash'), dot: t('editor.dash.dot') }[d]}</button>`).join('')}</div>`;
       }
       if ((o.type === 'arrow' || o.type === 'line') && !o._tool) {
-        h += `<label>${t('editor.props.heads')}</label><div class="seg"><button data-heads="none,arrow" class="${o.heads.start === 'none' && o.heads.end === 'arrow' ? 'on' : ''}">→</button>
-          <button data-heads="arrow,arrow" class="${o.heads.start === 'arrow' && o.heads.end === 'arrow' ? 'on' : ''}">↔</button>
-          <button data-heads="none,none" class="${o.heads.end === 'none' && o.heads.start === 'none' ? 'on' : ''}">—</button></div>`;
+        h += `<label>${t('editor.props.heads')}</label><div class="seg"><button data-heads="none,arrow" title="${t('editor.heads.end')}" class="${o.heads.start === 'none' && o.heads.end === 'arrow' ? 'on' : ''}">→</button>
+          <button data-heads="arrow,arrow" title="${t('editor.heads.both')}" class="${o.heads.start === 'arrow' && o.heads.end === 'arrow' ? 'on' : ''}">↔</button>
+          <button data-heads="none,none" title="${t('editor.heads.none')}" class="${o.heads.end === 'none' && o.heads.start === 'none' ? 'on' : ''}">—</button></div>`;
       }
       if ((o.type === 'rect' || o.type === 'ellipse') && !o._tool) {
         h += `<label class="check"><input type="checkbox" data-a="fill" ${o.fill ? 'checked' : ''}> ${t('editor.props.fill')}</label>`;
@@ -982,7 +982,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       if (o.type === 'text' && !o._tool) {
         h += `<label>${t('editor.props.size')} <output>${o.font.size}</output></label><input type="range" min="8" max="160" value="${o.font.size}" data-a="fontsize">
           <div class="seg"><button data-a="bold" class="${o.font.bold ? 'on' : ''}"><b>${t('editor.props.boldShort')}</b></button><button data-a="italic" class="${o.font.italic ? 'on' : ''}"><i>${t('editor.props.italicShort')}</i></button>
-          ${['left', 'center', 'right'].map((a) => `<button data-align="${a}" class="${o.align === a ? 'on' : ''}">${{ left: '⯇', center: '≡', right: '⯈' }[a]}</button>`).join('')}</div>
+          ${['left', 'center', 'right'].map((a) => `<button data-align="${a}" title="${{ left: t('editor.align.left'), center: t('editor.align.center'), right: t('editor.align.right') }[a]}" class="${o.align === a ? 'on' : ''}">${{ left: '⯇', center: '≡', right: '⯈' }[a]}</button>`).join('')}</div>
           <label class="check"><input type="checkbox" data-a="textbg" ${o.background ? 'checked' : ''}> ${t('editor.props.background')}</label>
           <label class="check"><input type="checkbox" data-a="outline" ${o.outline ? 'checked' : ''}> ${t('editor.props.outline')}</label>
           <button data-a="edittext">${t('editor.props.editText')}</button>`;
@@ -994,7 +994,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       if (o.type === 'callout' && !o._tool) {
         h += `<label>${t('editor.props.shape')}</label><div class="seg">${['rounded', 'ellipse', 'rect'].map((f) => `<button data-shape="${f}" class="${o.shape === f ? 'on' : ''}">${SHAPES[f]}</button>`).join('')}</div>
           <label>${t('editor.props.textSize')} <output>${o.font.size}</output></label><input type="range" min="8" max="120" value="${o.font.size}" data-a="fontsize">
-          <div class="seg"><button data-a="bold" class="${o.font.bold ? 'on' : ''}"><b>${t('editor.props.boldShort')}</b></button>${['left', 'center', 'right'].map((a) => `<button data-align="${a}" class="${o.align === a ? 'on' : ''}">${{ left: '⯇', center: '≡', right: '⯈' }[a]}</button>`).join('')}</div>
+          <div class="seg"><button data-a="bold" class="${o.font.bold ? 'on' : ''}"><b>${t('editor.props.boldShort')}</b></button>${['left', 'center', 'right'].map((a) => `<button data-align="${a}" title="${{ left: t('editor.align.left'), center: t('editor.align.center'), right: t('editor.align.right') }[a]}" class="${o.align === a ? 'on' : ''}">${{ left: '⯇', center: '≡', right: '⯈' }[a]}</button>`).join('')}</div>
           <button data-a="edittext">${t('editor.props.editText')}</button>`;
       }
       if ((o.type === 'magnify' || o.type === 'spotlight') && !o._tool) {
@@ -1065,7 +1065,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       <details ${replaceDraft.from || adj.replace.length ? 'open' : ''}><summary>${t('editor.replace')}</summary>
         <div class="row"><button data-a="pickcolor" class="${picking ? 'on' : ''}" title="${t('editor.replace.pick.title')}">${t('editor.replace.pick')}</button>
           ${replaceDraft.from ? `<span class="swatch-mini" style="--c:${replaceDraft.from}" title="${replaceDraft.from}"></span> →` : ''}
-          <input type="color" data-c="rep:to" value="${replaceDraft.to.slice(0, 7)}" ${replaceDraft.transparent ? 'disabled' : ''}></div>
+          <input type="color" data-c="rep:to" aria-label="${t('editor.replace.to')}" value="${replaceDraft.to.slice(0, 7)}" ${replaceDraft.transparent ? 'disabled' : ''}></div>
         <label class="check"><input type="checkbox" data-c="rep:transparent" ${replaceDraft.transparent ? 'checked' : ''}> ${t('editor.replace.transparent')}</label>
         <label>${t('editor.replace.tolerance')} <output>${replaceDraft.tol}%</output></label><input type="range" min="0" max="60" value="${replaceDraft.tol}" data-c="rep:tol">
         <button data-a="repadd" ${replaceDraft.from ? '' : 'disabled'}>${t('editor.replace.apply')}</button>
@@ -1082,7 +1082,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       <details><summary>${t('editor.icons')}</summary>${iconGallery()}</details>
       <h3>${t('editor.effects')}</h3>
       <label class="check"><input type="checkbox" data-a="border" ${border ? 'checked' : ''}> ${t('editor.effects.border')}</label>
-      ${border ? `<div class="row"><input type="color" data-a="bordercolor" value="${border.color.slice(0, 7)}"><input type="range" min="1" max="40" value="${border.width}" data-a="borderwidth"></div>` : ''}
+      ${border ? `<div class="row"><input type="color" data-a="bordercolor" aria-label="${t('editor.effects.border')}: ${t('editor.props.color')}" value="${border.color.slice(0, 7)}"><input type="range" min="1" max="40" value="${border.width}" data-a="borderwidth" aria-label="${t('editor.effects.border')}: ${t('editor.props.width')}"></div>` : ''}
       <label class="check"><input type="checkbox" data-a="shadowfx" ${shadow ? 'checked' : ''}> ${t('editor.effects.shadow')}</label>
       ${shadow ? `<input type="range" min="4" max="80" value="${shadow.blur}" data-a="shadowblur">` : ''}
       <label>${t('editor.effects.edges')}</label><div class="seg">${['none', 'torn', 'wave', 'fade'].map((st) => `<button data-edge="${st}" class="${(edge?.style || 'none') === st ? 'on' : ''}">${{ none: t('editor.edge.none'), torn: t('editor.edge.torn'), wave: t('editor.edge.wave'), fade: t('editor.edge.fade') }[st]}</button>`).join('')}</div>

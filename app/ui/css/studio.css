@@ -331,3 +331,9 @@ body > main, .view-editor, .view-library { min-width: 0; }
 .presets input:not([type]) { min-width: 90px; }
 .presets input.hotkey { width: 130px; }
 .presets td.fx { white-space: normal; }
+
+/* ajuda local (P8) */
+.help-wrap { display: flex; flex-direction: column; height: 100%; }
+.help-wrap header { display: flex; align-items: center; justify-content: space-between; padding: 0 0 8px; }
+.help-wrap h2 { margin: 0; font-size: 16px; }
+.help-wrap iframe { flex: 1; width: 100%; border: 1px solid var(--line); border-radius: 8px; background: #101816; }

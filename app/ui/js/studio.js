@@ -352,7 +352,16 @@ $('#zoom-in').addEventListener('click', () => editor.zoomBy(1.25));
 $('#zoom-out').addEventListener('click', () => editor.zoomBy(0.8));
 $('#tags').addEventListener('change', () => editor.setTags($('#tags').value.split(',').map((t) => t.trim()).filter(Boolean)));
 
+// ---------- ajuda local (P8): F1 ou o botão «?», sem internet ----------
+function openHelp() {
+  const d = $('#help');
+  d.innerHTML = `<form method="dialog" class="help-wrap"><header><h2>${t('studio.help')}</h2><button value="close" class="icon" aria-label="${t('common.close')}">✕</button></header>
+    <iframe src="${new URL('../help.html', import.meta.url).href}?lang=${encodeURIComponent(lang)}" title="${t('studio.help')}"></iframe></form>`;
+  d.showModal();
+}
+$('#help-btn').addEventListener('click', openHelp);
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'F1') { e.preventDefault(); return openHelp(); }
   if (e.target.closest('input, textarea, dialog')) return;
   const k = e.key.toLowerCase();
   if (modKey(e) && k === 's') { e.preventDefault(); return exportAs('png'); }

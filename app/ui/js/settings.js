@@ -45,7 +45,7 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
     const modes = Object.entries(MODES).filter(([k]) => !(policy.disableVideo && k === 'video'));
     dialog.innerHTML = `<form method="dialog" class="settings">
       <header><h2>${t('settings.title')}</h2><button value="cancel" class="icon" aria-label="${t('common.close')}">✕</button></header>
-      <div class="tabs"><button type="button" data-tab="presets" class="on">${t('settings.tab.presets')}</button><button type="button" data-tab="geral">${t('settings.tab.general')}</button><button type="button" data-tab="partilha">${t('settings.tab.sharing')}</button></div>
+      <div class="tabs" role="tablist"><button type="button" role="tab" data-tab="presets" class="on">${t('settings.tab.presets')}</button><button type="button" role="tab" data-tab="geral">${t('settings.tab.general')}</button><button type="button" role="tab" data-tab="partilha">${t('settings.tab.sharing')}</button></div>
       <section data-pane="presets">
         <table class="presets"><thead><tr><th>${t('settings.col.name')}</th><th>${t('settings.col.mode')}</th><th>${t('settings.col.delay')}</th><th>${t('settings.col.cursor')}</th><th>${t('settings.col.copy')}</th><th>${t('settings.col.openInStudio')}</th><th>${t('settings.col.effects')}</th><th>${t('settings.col.options')}</th><th>${t('settings.col.hotkey')}</th><th></th></tr></thead>
         <tbody>${presets.map((p, i) => `<tr data-i="${i}">
