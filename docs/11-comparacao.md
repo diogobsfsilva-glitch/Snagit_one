@@ -82,9 +82,9 @@ Legenda: ✅ igual ou melhor · 🟡 parcial · ⬜ em falta · ⛔ fora de âmb
 | Anotações presas à secção, acompanham reordenar/apagar | sim (2025.2, Windows) | 🟡 cada passo é uma página; as anotações ficam na página, não há reordenação entre secções do guia |
 | Exportar PDF | sim | ✅ (também pesquisável) |
 | Exportar HTML | sim | ✅ autónomo, imagens embutidas |
-| Exportar Markdown | sim | ⬜ (P2) |
-| Exportar Word / Pages editável | sim | ⬜ (P2) |
-| Exportar PowerPoint / Keynote, um diapositivo por passo | sim (2026.1) | ⬜ (P2) |
+| Exportar Markdown | sim | ✅ (P2) |
+| Exportar Word / Pages editável | sim | ✅ Word (P2); o Pages abre o mesmo ficheiro (não ensaiado) |
+| Exportar PowerPoint / Keynote, um diapositivo por passo | sim (2026.1) | ✅ PowerPoint (P2); o Keynote abre o mesmo ficheiro (não ensaiado) |
 | Guia → vídeo | sim (editor de vídeo do fabricante) | 🟡 «vídeo a partir de imagens» existe; falta o atalho a partir do guia |
 
 ### Edição e anotação
@@ -160,7 +160,7 @@ cursor» desligado, falhas com monitores HDR e o cursor capturado com um bocado 
 | # | Proposta | Valor | Esforço | Notas |
 |---|---|---|---|---|
 | **P1** | **Modo passos e menus em cascata no macOS** | alto | médio | Cliques globais por `CGEventTap` (pede Acessibilidade, já tratada); janela sob o clique pelo `ax.rs`/xcap; captura pelo ScreenCaptureKit. Menus: janelas de menu na camada de menus do ScreenCaptureKit. Fecha o M6-B de verdade |
-| **P2** | **Saídas editáveis do guia**: Markdown, Word (`.docx`) e PowerPoint (`.pptx`), um diapositivo por passo | alto | médio | Os três são ZIP + XML ou texto: dá com o `zip` que já existe, sem dependências novas. O Keynote e o Pages abrem `.pptx`/`.docx` |
+| **P2** ✅ | **Saídas editáveis do guia**: Markdown, Word (`.docx`) e PowerPoint (`.pptx`), um diapositivo por passo — **feito** (`office.rs`; validado com o `textutil` e o Quick Look do macOS) | alto | médio | Os três são ZIP + XML ou texto: dá com o `zip` que já existe, sem dependências novas. O Keynote e o Pages abrem `.pptx`/`.docx` |
 | **P3** | **Texto automático do passo** a partir do elemento clicado (p. ex. «Clicar em "Guardar"») | alto | médio | O nome e o papel do elemento já vêm da UI Automation / Acessibilidade (`uia.rs`, `ax.rs`); texto em pt-PT e en-US |
 | P4 | Ocultação: escolher **ocultar a preto, desfocar ou pixelizar**; **moradas** (códigos postais portugueses, «Rua», «Av.», números de porta); **aplicar a várias capturas** escolhidas na biblioteca | médio | baixo–médio | Tudo local, sem IA |
 | P5 | Requisitos v1 em falta: **intervalo** (CAP-05), **dimensões exatas** (CAP-13: campos L×A e tamanhos guardados) e **cortar fora** (RS-03, com as arestas que já existem) | médio | baixo cada | Fecham a v1 |

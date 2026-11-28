@@ -72,6 +72,7 @@
     clipboard_text: (a) => { window.__lastClipboardText = a.text; log('texto copiado', a.text.length); },
     doc_pages: (a) => { pages = a.order.map((id) => pages.find((p) => p.id === id)).filter(Boolean); window.__pageOrder = pages.map((p) => p.id); return JSON.parse(JSON.stringify(pages)); },
     export_pages: (b, o) => { window.__lastPages = { bytes: b, headers: o?.headers }; return 'C:\\exemplo\\guia.pdf'; },
+    export_document: (b, o) => { window.__lastDocument = { bytes: b, headers: o?.headers }; return 'C:\\exemplo\\guia.' + (o?.headers?.['x-kind'] || 'docx'); },
     steps_count: () => 0, steps_stop: () => null,
     show_studio: () => { window.__studioShown = (window.__studioShown || 0) + 1; },
     hud_fit: (a) => { window.__hudFit = a.width; document.documentElement.style.setProperty('--w', Math.min(a.width, 1600) + 'px'); },

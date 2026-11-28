@@ -37,6 +37,7 @@ mod snagx;
 mod steps;
 pub mod document;
 pub mod export;
+mod office;
 pub mod library;
 pub mod presets;
 
@@ -2358,6 +2359,59 @@ async fn export_pages(app: AppHandle, request: tauri::ipc::Request<'_>) -> Resul
     Ok(Some(dst.to_string_lossy().to_string()))
 }
 
+/// Exporta um documento de várias páginas (guia de passos) para Word, PowerPoint ou Markdown. Corpo: PNGs
+/// como em `export_pages`. Cabeçalhos (codificados em URL): x-kind (`docx`, `pptx`, `md`), x-name,
+/// x-title e x-headings (lista JSON com o título de cada página).
+#[tauri::command]
+async fn export_document(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
+    let InvokeBody::Raw(body) = request.body() else { return Err("corpo binário esperado".into()) };
+    let header = |k: &str| request.headers().get(k).and_then(|v| v.to_str().ok()).map(percent_decode);
+    let kind = header("x-kind").unwrap_or_default();
+    let (label, ext) = match kind.as_str() {
+        "docx" => ("Word", "docx"),
+        "pptx" => ("PowerPoint", "pptx"),
+        "md" => ("Markdown", "md"),
+        _ => return Err("formato de documento desconhecido".into()),
+    };
+    let name = share::safe_name(&header("x-name").unwrap_or_else(|| "recorte".into()));
+    let title = header("x-title").filter(|t| !t.trim().is_empty()).unwrap_or_else(|| name.clone());
+    let headings: Vec<String> = header("x-headings").and_then(|h| serde_json::from_str(&h).ok()).unwrap_or_default();
+    let pngs = unpack_pngs(body)?;
+    if pngs.is_empty() {
+        return Err("o documento não tem páginas".into());
+    }
+    let pages: Vec<office::Page> = pngs
+        .into_iter()
+        .enumerate()
+        .map(|(i, png)| office::Page { heading: headings.get(i).cloned().unwrap_or_else(|| format!("{}", i + 1)), png })
+        .collect();
+    let Some(dst) = app.dialog().file().add_filter(label, &[ext]).set_file_name(format!("{name}.{ext}")).blocking_save_file() else { return Ok(None) };
+    let dst = dst.into_path().map_err(|e| e.to_string())?;
+    let dst2 = dst.clone();
+    tauri::async_runtime::spawn_blocking(move || -> Result<(), String> {
+        match ext {
+            "docx" => std::fs::write(&dst2, office::docx(&title, &pages)?).map_err(|e| e.to_string()),
+            "pptx" => std::fs::write(&dst2, office::pptx(&title, &pages)?).map_err(|e| e.to_string()),
+            _ => {
+                // Markdown: as imagens vão para «<nome>-imagens», ao lado do ficheiro.
+                let stem = dst2.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "recorte".into());
+                let dir_name = format!("{stem}-imagens");
+                let (text, files) = office::markdown(&title, &pages, &dir_name);
+                let dir = dst2.with_file_name(&dir_name);
+                std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+                for (file, png) in files {
+                    std::fs::write(dir.join(file), png).map_err(|e| e.to_string())?;
+                }
+                std::fs::write(&dst2, text).map_err(|e| e.to_string())
+            }
+        }
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    upload::record(&state(&app).data_dir, ext, &name, &dst.to_string_lossy(), None);
+    Ok(Some(dst.to_string_lossy().to_string()))
+}
+
 #[tauri::command]
 fn library_query(state: State<'_, AppState>, query: library::Query) -> Result<Vec<library::Item>, String> {
     state.library.lock().as_ref().ok_or("biblioteca indisponível")?.query(&query)
@@ -3511,6 +3565,7 @@ pub fn run() {
             steps_count,
             doc_pages,
             export_pages,
+            export_document,
             slides_narration,
             slides_make,
             set_ui_lang,

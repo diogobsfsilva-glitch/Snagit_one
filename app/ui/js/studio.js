@@ -14,7 +14,7 @@ import { themeName } from './model.js';
 
 applyI18n();
 const $ = (s) => document.querySelector(s);
-const FORMATS = [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP'], ['pdf', 'PDF'], ['pdfs', t('studio.export.searchablePdf')], ['html', t('studio.export.htmlDoc')], ['heif', 'HEIF'], ['svg', 'SVG'], ['tiff', 'TIFF'], ['bmp', 'BMP'], ['gif', 'GIF']];
+const FORMATS = [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP'], ['pdf', 'PDF'], ['pdfs', t('studio.export.searchablePdf')], ['html', t('studio.export.htmlDoc')], ['docx', 'Word (.docx)'], ['pptx', 'PowerPoint (.pptx)'], ['md', 'Markdown (.md)'], ['heif', 'HEIF'], ['svg', 'SVG'], ['tiff', 'TIFF'], ['bmp', 'BMP'], ['gif', 'GIF']];
 
 let view = 'library', currentPath = null, settings = null;
 
@@ -142,6 +142,17 @@ async function exportAs(format) {
     if (format === 'html') {
       const blobs = await editor.renderAllPng();
       const path = await invoke('save_text_file', { name: editor.name || 'recorte', content: await htmlDocument(editor.name || 'recorte', blobs), filter: 'HTML', ext: 'html' });
+      if (path) toast(t('common.exported', { path }));
+      return;
+    }
+    // Documentos editáveis (guia de passos): uma secção ou diapositivo por página, com título editável.
+    if (format === 'docx' || format === 'pptx' || format === 'md') {
+      const blobs = await editor.renderAllPng();
+      const headings = blobs.map((_, i) => t('editor.page', { n: i + 1 }));
+      const name = editor.name || 'recorte';
+      const path = await invokeRaw('export_document', await packBlobs(blobs), {
+        'x-kind': format, 'x-name': encodeURIComponent(name), 'x-title': encodeURIComponent(name), 'x-headings': encodeURIComponent(JSON.stringify(headings)),
+      });
       if (path) toast(t('common.exported', { path }));
       return;
     }
