@@ -29,6 +29,16 @@
       </dict>
     </dict>
   </array>
+  <!-- Línguas da app (P22): os itens que o macOS junta aos menus e as janelas do sistema (abrir, guardar)
+       aparecem na língua do utilizador. -->
+  <key>CFBundleLocalizations</key>
+  <array>
+    <string>pt-PT</string>
+    <string>pt</string>
+    <string>en</string>
+  </array>
+  <key>CFBundleAllowMixedLocalizations</key>
+  <true/>
   <!-- Abrir a partir do Finder (P18): os .rcx são do Recorte; as imagens só aparecem em «Abrir com». -->
   <key>CFBundleDocumentTypes</key>
   <array>

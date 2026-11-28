@@ -20,7 +20,35 @@ fn system_locale() -> String {
     String::from_utf16_lossy(&buf[..(n.max(1) - 1) as usize])
 }
 
-#[cfg(not(windows))]
+/// macOS: a primeira língua preferida do utilizador (Definições → Geral → Idioma e região). Uma app aberta
+/// pelo Finder não tem `LANG`; só o terminal o define.
+#[cfg(target_os = "macos")]
+fn system_locale() -> String {
+    use std::ffi::{c_char, c_void, CStr};
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFLocaleCopyPreferredLanguages() -> *const c_void;
+        fn CFArrayGetCount(a: *const c_void) -> isize;
+        fn CFArrayGetValueAtIndex(a: *const c_void, i: isize) -> *const c_void;
+        fn CFStringGetCString(s: *const c_void, buf: *mut c_char, size: isize, encoding: u32) -> bool;
+        fn CFRelease(cf: *const c_void);
+    }
+    const UTF8: u32 = 0x0800_0100;
+    let first = unsafe {
+        let arr = CFLocaleCopyPreferredLanguages();
+        if arr.is_null() {
+            return String::new();
+        }
+        let mut buf = [0 as c_char; 64];
+        let ok = CFArrayGetCount(arr) > 0 && CFStringGetCString(CFArrayGetValueAtIndex(arr, 0), buf.as_mut_ptr(), 64, UTF8);
+        let s = if ok { CStr::from_ptr(buf.as_ptr()).to_string_lossy().into_owned() } else { String::new() };
+        CFRelease(arr);
+        s
+    };
+    if first.is_empty() { std::env::var("LANG").unwrap_or_default() } else { first }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn system_locale() -> String {
     std::env::var("LANG").or_else(|_| std::env::var("LC_ALL")).unwrap_or_default()
 }
@@ -107,5 +135,7 @@ mod tests {
         assert_eq!(localize("en-US", "Media Foundation: erro X"), "Media Foundation: erro X");
         assert_eq!(resolve("pt-PT"), "pt-PT");
         assert_eq!(resolve("en-US"), "en-US");
+        #[cfg(target_os = "macos")]
+        assert!(!system_locale().is_empty(), "o macOS dá sempre uma língua preferida");
     }
 }

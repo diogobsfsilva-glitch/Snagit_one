@@ -3595,6 +3595,168 @@ async fn import_clipboard(app: AppHandle) -> Result<String, String> {
     Ok(open_new_document(&app, doc).to_string_lossy().to_string())
 }
 
+/// Barra de menus nativa do macOS (P22), na língua da interface. Os itens `m:<ação>` chegam ao Estúdio
+/// como `menu:action`; os atalhos são os do Estúdio (com a página a tratar a tecla, o menu não repete a ação).
+#[cfg(target_os = "macos")]
+fn app_menu(app: &AppHandle, ui: &str) -> tauri::Result<Menu<tauri::Wry>> {
+    use tauri::menu::{Submenu, SubmenuBuilder};
+    let tr = |pt: &str, en: &str| i18n::tr(ui, pt, en);
+    let it = |id: &str, pt: &str, en: &str, acc: Option<&str>| MenuItem::with_id(app, format!("m:{id}"), tr(pt, en), true, acc);
+    let sub = |pt: &str, en: &str| SubmenuBuilder::new(app, tr(pt, en));
+    let tools: Submenu<tauri::Wry> = {
+        let mut b = sub("Ferramentas", "Tools");
+        for (id, pt, en, key) in [
+            ("select", "Selecionar", "Select", "V"), ("arrow", "Seta", "Arrow", "A"), ("line", "Linha", "Line", "L"), ("rect", "Retângulo", "Rectangle", "R"),
+            ("ellipse", "Elipse", "Ellipse", "E"), ("polygon", "Polígono", "Polygon", "O"), ("text", "Texto", "Text", "T"), ("callout", "Balão", "Callout", "K"),
+            ("step", "Passo", "Step", "S"), ("highlight", "Realce", "Highlight", "H"), ("blur", "Ocultar", "Hide", "B"), ("magnify", "Lupa", "Magnifier", "M"),
+            ("spotlight", "Destaque", "Spotlight", "D"), ("pen", "Caneta", "Pen", "P"), ("stamp", "Carimbo", "Stamp", "G"), ("pixsel", "Seleção de píxeis", "Pixel selection", "Q"),
+            ("fill", "Balde", "Fill", "F"), ("eraser", "Borracha", "Eraser", "W"), ("erase", "Apagar", "Erase", "X"), ("smartmove", "Mover inteligente", "Smart move", "J"),
+            ("textedit", "Editar texto da imagem", "Edit image text", "Y"), ("crop", "Recortar", "Crop", "C"), ("cutout", "Cortar fora", "Cut out", "U"),
+        ] {
+            // Sem atalho no menu (uma tecla sozinha apanharia a escrita); a tecla vai no nome.
+            b = b.item(&MenuItem::with_id(app, format!("m:tool:{id}"), format!("{} ({key})", tr(pt, en)), true, None::<&str>)?);
+        }
+        b.build()?
+    };
+    let recorte = sub("Recorte", "Recorte")
+        .item(&PredefinedMenuItem::about(app, Some(&tr("Acerca do Recorte", "About Recorte")), None)?)
+        .separator()
+        .item(&it("settings", "Definições…", "Settings…", Some("CmdOrCtrl+,"))?)
+        .separator()
+        .item(&PredefinedMenuItem::services(app, Some(&tr("Serviços", "Services")))?)
+        .separator()
+        .item(&PredefinedMenuItem::hide(app, Some(&tr("Esconder o Recorte", "Hide Recorte")))?)
+        .item(&PredefinedMenuItem::hide_others(app, Some(&tr("Esconder as outras", "Hide Others")))?)
+        .item(&PredefinedMenuItem::show_all(app, Some(&tr("Mostrar tudo", "Show All")))?)
+        .separator()
+        .item(&it("quit", "Sair do Recorte", "Quit Recorte", Some("CmdOrCtrl+Q"))?)
+        .build()?;
+    let file = sub("Ficheiro", "File")
+        .item(&it("capture", "Capturar…", "Capture…", None)?)
+        .item(&it("newimage", "Imagem nova…", "New Image…", Some("CmdOrCtrl+N"))?)
+        .item(&it("clipboard", "Nova a partir da área de transferência", "New from Clipboard", None)?)
+        .item(&it("webcam", "Imagem da webcam…", "Webcam Image…", None)?)
+        .item(&it("templates", "Modelos…", "Templates…", None)?)
+        .item(&it("importdoc", "Importar documento…", "Import Document…", None)?)
+        .separator()
+        .item(&it("exportpng", "Exportar como PNG", "Export as PNG", Some("CmdOrCtrl+S"))?)
+        .item(&it("exportmenu", "Exportar…", "Export…", None)?)
+        .item(&it("duplicate", "Duplicar", "Duplicate", None)?)
+        .item(&it("reveal", "Mostrar no Finder", "Show in Finder", None)?)
+        .separator()
+        .item(&it("print", "Imprimir…", "Print…", Some("CmdOrCtrl+P"))?)
+        .item(&PredefinedMenuItem::close_window(app, Some(&tr("Fechar janela", "Close Window")))?)
+        .build()?;
+    let edit = sub("Editar", "Edit")
+        .item(&it("undo", "Desfazer", "Undo", Some("CmdOrCtrl+Z"))?)
+        .item(&it("redo", "Refazer", "Redo", Some("CmdOrCtrl+Shift+Z"))?)
+        .separator()
+        .item(&PredefinedMenuItem::cut(app, Some(&tr("Cortar", "Cut")))?)
+        .item(&PredefinedMenuItem::copy(app, Some(&tr("Copiar", "Copy")))?)
+        .item(&PredefinedMenuItem::paste(app, Some(&tr("Colar", "Paste")))?)
+        .item(&it("pasteinplace", "Colar no mesmo lugar", "Paste in Place", Some("CmdOrCtrl+Shift+V"))?)
+        .item(&PredefinedMenuItem::select_all(app, Some(&tr("Selecionar tudo", "Select All")))?)
+        .separator()
+        .item(&it("copyimage", "Copiar a imagem", "Copy Image", Some("CmdOrCtrl+Shift+C"))?)
+        .item(&it("ocr", "Extrair o texto…", "Extract Text…", Some("CmdOrCtrl+Shift+T"))?)
+        .item(&it("revert", "Reverter para o original", "Revert to Original", None)?)
+        .build()?;
+    let image = sub("Imagem", "Image")
+        .item(&tools)
+        .separator()
+        .item(&it("rotl", "Rodar 90° para a esquerda", "Rotate 90° Left", None)?)
+        .item(&it("rotr", "Rodar 90° para a direita", "Rotate 90° Right", None)?)
+        .item(&it("fliph", "Espelhar na horizontal", "Flip Horizontally", None)?)
+        .item(&it("flipv", "Espelhar na vertical", "Flip Vertically", None)?)
+        .item(&it("trim", "Aparar margens", "Trim Margins", None)?)
+        .item(&it("addmargin", "Acrescentar margem", "Add Margin", None)?)
+        .separator()
+        .item(&it("group", "Agrupar", "Group", Some("CmdOrCtrl+G"))?)
+        .item(&it("ungroup", "Desagrupar", "Ungroup", Some("CmdOrCtrl+Shift+G"))?)
+        .item(&it("flatten", "Achatar", "Flatten", None)?)
+        .item(&it("unflatten", "Desachatar", "Unflatten", None)?)
+        .separator()
+        .item(&it("redactscan", "Procurar dados pessoais", "Find Personal Data", None)?)
+        .build()?;
+    let video = sub("Vídeo", "Video")
+        .item(&it("play", "Reproduzir ou pausar", "Play or Pause", None)?)
+        .item(&it("frame", "Fotograma como imagem", "Frame as Image", None)?)
+        .item(&it("gif", "Criar GIF…", "Create GIF…", None)?)
+        .item(&it("silent", "Cópia sem som", "Silent Copy", None)?)
+        .build()?;
+    let text = sub("Texto", "Text")
+        .item(&it("bold", "Negrito", "Bold", Some("CmdOrCtrl+B"))?)
+        .item(&it("italic", "Itálico", "Italic", Some("CmdOrCtrl+I"))?)
+        .item(&it("underline", "Sublinhado", "Underline", Some("CmdOrCtrl+U"))?)
+        .item(&it("strike", "Rasurado", "Strikethrough", None)?)
+        .separator()
+        .item(&it("align:left", "Alinhar à esquerda", "Align Left", None)?)
+        .item(&it("align:center", "Centrar", "Center", None)?)
+        .item(&it("align:right", "Alinhar à direita", "Align Right", None)?)
+        .build()?;
+    let share = sub("Partilhar", "Share")
+        .item(&it("share:system", "Partilhar com o sistema…", "Share with the System…", None)?)
+        .item(&it("share:email", "Enviar por e-mail", "Send by Email", None)?)
+        .item(&it("share:openwith", "Abrir com…", "Open With…", None)?)
+        .separator()
+        .item(&it("share:history", "Histórico de partilhas…", "Sharing History…", None)?)
+        .build()?;
+    let view = sub("Ver", "View")
+        .item(&it("view:library", "Biblioteca", "Library", Some("CmdOrCtrl+Alt+1"))?)
+        .item(&it("view:editor", "Editor", "Editor", Some("CmdOrCtrl+Alt+2"))?)
+        .separator()
+        .item(&it("zoomfit", "Ajustar à janela", "Zoom to Fit", Some("CmdOrCtrl+0"))?)
+        .item(&it("zoom100", "Tamanho real", "Actual Size", Some("CmdOrCtrl+1"))?)
+        .item(&it("zoomin", "Ampliar", "Zoom In", Some("CmdOrCtrl+="))?)
+        .item(&it("zoomout", "Reduzir", "Zoom Out", Some("CmdOrCtrl+-"))?)
+        .separator()
+        .item(&it("capturebar", "Mostrar a barra de captura", "Show Capture Bar", None)?)
+        .item(&PredefinedMenuItem::fullscreen(app, Some(&tr("Ecrã inteiro", "Full Screen")))?)
+        .build()?;
+    let window = sub("Janela", "Window")
+        .item(&PredefinedMenuItem::minimize(app, Some(&tr("Minimizar", "Minimize")))?)
+        .item(&PredefinedMenuItem::maximize(app, Some(&tr("Zoom", "Zoom")))?)
+        .separator()
+        .item(&it("studio", "Estúdio", "Studio", None)?)
+        .build()?;
+    let help = sub("Ajuda", "Help")
+        .item(&it("help", "Ajuda do Recorte", "Recorte Help", Some("F1"))?)
+        .build()?;
+    Menu::with_items(app, &[&recorte, &file, &edit, &image, &video, &text, &share, &view, &window, &help])
+}
+
+/// Ações da barra de menus (P22): as do núcleo aqui; as outras vão para o Estúdio, que se mostra.
+fn on_app_menu(app: &AppHandle, id: &str) {
+    let Some(action) = id.strip_prefix("m:") else { return };
+    match action {
+        "quit" => return quit_gracefully(app),
+        "capture" => return begin_capture(app, "tudo"),
+        "capturebar" => {
+            if let Some(w) = app.get_webview_window("hud") {
+                let _ = w.show();
+            }
+            return;
+        }
+        "duplicate" => {
+            let path = state(app).open_doc.lock().as_ref().map(|o| o.path.clone());
+            if let Some(p) = path {
+                flush_writer(app);
+                if let Err(e) = library_duplicate(app.clone(), library::item_id(&p)) {
+                    let _ = app.emit("capture:error", e);
+                }
+            }
+            return;
+        }
+        "reveal" => {
+            let _ = reveal_in_folder(app.clone(), None);
+            return;
+        }
+        _ => {}
+    }
+    let _ = show_studio(app.clone());
+    let _ = app.emit_to("studio", "menu:action", action);
+}
+
 /// Imagem nova em branco (P17): `width` × `height` px com a cor `#RRGGBBAA` (`#00000000` = transparente).
 #[tauri::command]
 fn new_blank_image(app: AppHandle, width: u32, height: u32, color: String) -> Result<String, String> {
@@ -4256,6 +4418,11 @@ pub fn run() {
 
             // Bandeja (Windows) / barra de menus (macOS).
             let ui = lang(app.handle());
+            #[cfg(target_os = "macos")]
+            {
+                app.set_menu(app_menu(app.handle(), &ui)?)?;
+                app.on_menu_event(|app, event| on_app_menu(app, event.id.as_ref()));
+            }
             let mi_studio = MenuItem::with_id(app, "studio", i18n::tr(&ui, "Abrir o Estúdio", "Open Studio"), true, None::<&str>)?;
             let mi_region = MenuItem::with_id(app, "p:regiao", i18n::tr(&ui, "Capturar região", "Capture region"), true, None::<&str>)?;
             let mi_window = MenuItem::with_id(app, "p:janela", i18n::tr(&ui, "Capturar janela", "Capture window"), true, None::<&str>)?;

@@ -407,6 +407,43 @@ listen('studio:open', async ({ payload }) => {
 });
 listen('studio:video', ({ payload }) => { openItem(payload.id, 'video'); if (payload.frames) status.left.textContent = t('studio.status.video', { s: Math.round(payload.durationMs / 100) / 10, frames: payload.frames }) + (payload.hasAudio ? t('studio.status.withSound') : ''); });
 listen('capture:cancelled', () => toast(t('studio.capture.cancelled')));
+
+// ---------- barra de menus nativa (P22) ----------
+// Cada ação usa o caminho que o Estúdio já tem: o botão, o atalho do editor ou a função.
+const clickIf = (sel) => { const b = document.querySelector(sel); if (b && !b.disabled) { b.click(); return true; } return false; };
+const editorKey = (key, shift = false) => document.querySelector('.viewport')?.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: shift, metaKey: true, ctrlKey: true, bubbles: true }));
+function inEditor() {
+  if (!editor.page) { toast(t('studio.menu.needDoc')); return false; }
+  setView('editor'); return true;
+}
+function shareVia(kind) {
+  if (!inEditor()) return;
+  $('#share-btn').click();
+  const b = document.querySelector(`#share-menu [data-share="${kind}"]`);
+  if (!b) { $('#share-menu').classList.remove('open'); return; }
+  b.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: Math.round(innerWidth / 2), clientY: 60 }));
+}
+const MENU = {
+  settings: () => settingsDialog.open(), help: openHelp, newimage: newImage, webcam: () => webcam.open(), importdoc: importDoc,
+  templates: () => $('#templates-btn').click(), clipboard: () => invoke('import_clipboard').catch((err) => toast(String(err), 'err')),
+  exportpng: () => inEditor() && exportAs('png'), exportmenu: () => { if (inEditor()) setTimeout(() => $('#export-btn').click()); },
+  print: () => inEditor() && printImage(), copyimage: () => inEditor() && copyImage(), ocr: () => inEditor() && showText(),
+  undo: () => inEditor() && editorKey('z'), redo: () => inEditor() && editorKey('z', true), pasteinplace: () => inEditor() && editorKey('v', true),
+  group: () => inEditor() && editorKey('g'), ungroup: () => inEditor() && editorKey('g', true),
+  'view:library': () => setView('library'), 'view:editor': () => inEditor(), studio: () => {},
+  zoomfit: () => inEditor() && clickIf('#zoom-fit'), zoom100: () => inEditor() && clickIf('#zoom-100'), zoomin: () => inEditor() && clickIf('#zoom-in'), zoomout: () => inEditor() && clickIf('#zoom-out'),
+  play: () => clickIf('[data-v="play"]'), frame: () => clickIf('[data-v="frame"]'), gif: () => clickIf('[data-v="gif"]'), silent: () => clickIf('[data-v="silent"]'),
+  'share:system': () => shareVia('system'), 'share:email': () => shareVia('email'), 'share:openwith': () => shareVia('openwith'), 'share:history': () => showHistory(),
+};
+listen('menu:action', ({ payload: a }) => {
+  if (MENU[a]) return MENU[a]();
+  if (a.startsWith('tool:')) return inEditor() && clickIf(`[data-tool="${a.slice(5)}"]`);
+  // Ações do painel do editor (rodar, espelhar, achatar, negrito…): o botão correspondente, se estiver visível.
+  if (!inEditor()) return;
+  const [k, v] = a.split(':');
+  if (k === 'align') return clickIf(`.props [data-align="${v}"]`) || toast(t('studio.menu.needText'));
+  if (!clickIf(`.props [data-a="${a}"]`)) toast(t(['bold', 'italic', 'underline', 'strike'].includes(a) ? 'studio.menu.needText' : 'studio.menu.notHere'));
+});
 listen('library:changed', () => { if (view === 'library') library.refresh(); tray.refresh(currentPath); });
 listen('library:error', ({ payload }) => toast(t('studio.library.error', { error: payload }), 'err'));
 listen('capture:done', ({ payload }) => { if (payload.copied) toast(t('studio.capture.copied')); });
