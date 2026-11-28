@@ -256,3 +256,22 @@ export function floodMask(d, w, h, x, y, tol = 32) {
   for (let yy = 0; yy < bh; yy++) mask.set(inside.subarray((y0 + yy) * w + x0, (y0 + yy) * w + x0 + bw), yy * bw);
   return { x: x0, y: y0, w: bw, h: bh, mask };
 }
+
+/** Mesma cor em toda a imagem (P24): como `floodMask`, mas todos os píxeis parecidos, ligados ou não. */
+export function colorMask(d, w, h, x, y, tol = 32) {
+  x = Math.floor(x); y = Math.floor(y);
+  if (x < 0 || y < 0 || x >= w || y >= h) return null;
+  const i0 = (y * w + x) * 4, r = d[i0], g = d[i0 + 1], b = d[i0 + 2], a = d[i0 + 3];
+  const inside = new Uint8Array(w * h);
+  let x0 = w, x1 = -1, y0 = h, y1 = -1;
+  for (let p = 0, i = 0; p < w * h; p++, i += 4) {
+    if (Math.abs(d[i] - r) <= tol && Math.abs(d[i + 1] - g) <= tol && Math.abs(d[i + 2] - b) <= tol && Math.abs(d[i + 3] - a) <= tol) {
+      inside[p] = 1;
+      const px = p % w, py = (p - px) / w;
+      if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+    }
+  }
+  const bw = x1 - x0 + 1, bh = y1 - y0 + 1, mask = new Uint8Array(bw * bh);
+  for (let yy = 0; yy < bh; yy++) mask.set(inside.subarray((y0 + yy) * w + x0, (y0 + yy) * w + x0 + bw), yy * bw);
+  return { x: x0, y: y0, w: bw, h: bh, mask };
+}

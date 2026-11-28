@@ -1,6 +1,6 @@
 // Testes do processamento de píxeis (correr com `node app/ui/js/pixels.test.mjs`).
 import assert from 'node:assert/strict';
-import { removeBackground, processPixels, isNeutral, floodMask } from './pixels.js';
+import { removeBackground, processPixels, isNeutral, floodMask, colorMask } from './pixels.js';
 
 const img = (w, h, f) => { const d = new Uint8ClampedArray(w * h * 4); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) d.set(f(x, y), (y * w + x) * 4); return d; };
 const px = (d, w, x, y) => [...d.slice((y * w + x) * 4, (y * w + x) * 4 + 4)];
@@ -108,7 +108,9 @@ console.log(`pixels: ${n} verificações OK`);
   ok(bg.w === 10 && bg.h === 8 && bg.mask[2 * 10 + 2] === 0 && bg.mask[0] === 1 && bg.mask[7 * 10 + 9] === 0, 'varinha: o fundo à volta, sem o quadrado nem o píxel solto');
   ok(floodMask(d, 10, 8, 3, 3, 255).w === 10, 'tolerância máxima: tudo');
   ok(floodMask(d, 10, 8, 12, 1) === null, 'fora da imagem');
+  const all = colorMask(d, 10, 8, 3, 3, 10);
+  ok(all.x === 2 && all.y === 2 && all.w === 8 && all.h === 6 && all.mask[5 * 8 + 7] === 1 && all.mask[0] === 1 && all.mask[1 * 8 + 4] === 0, 'mesma cor em toda a imagem: o quadrado e o píxel solto');
 }
-console.log('varinha mágica: 4 verificações OK');
+console.log('varinha mágica: 5 verificações OK');
 console.log('remover fundo: 9 verificações OK');
 }

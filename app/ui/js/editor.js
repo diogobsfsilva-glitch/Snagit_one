@@ -1,5 +1,5 @@
 // Editor do Estúdio: tela, ferramentas, seleção, propriedades e autosave.
-import { isNeutral, floodMask } from './pixels.js';
+import { isNeutral, floodMask, colorMask } from './pixels.js';
 import { renderSvg } from './svg.js';
 import { invoke, invokeRaw, modKey } from './api.js';
 import {
@@ -90,6 +90,10 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   // Seleção de píxeis (P14): forma (retângulo, oval, polígono, mão livre ou varinha), tolerância da varinha e
   // a seleção em curso { x, y, w, h, shape?, pts?, mask? } (mask: Uint8Array w×h, da varinha).
   let selShape = 'rect', wandTol = 32, pixSel = null;
+  // Fundo depois de apagar ou mover a seleção (P24): transparente ou preenchido com o que está à volta;
+  // varinha e balde com «mesma cor em toda a imagem»; opacidade do balde.
+  let selBg = (() => { try { return localStorage.getItem('recorte.selBg') || 'clear'; } catch { return 'clear'; } })();
+  let wandGlobal = false, fillGlobal = false, fillOpacity = 100;
   // Borracha (P15): espessura do traço, em píxeis da captura.
   let eraserWidth = 24;
   // Objetos (P19): seleção de vários (Shift+clique, arrastar à volta, Ctrl/⌘+A ou um grupo) e a cópia
@@ -364,7 +368,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     viewport.focus({ preventScroll: true });
     commitText();
     const p = toContent(e);
-    if (picking) { picking = false; ui.style.cursor = ''; pickColor(p); return; }
+    if (picking) { const mode = picking; picking = false; ui.style.cursor = ''; pickColor(p, mode); return; }
     ui.setPointerCapture(e.pointerId);
     if (tool === 'select') {
       const h = !multi.length && handleAt(e);
@@ -663,7 +667,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (poly && (e.key === 'Escape' || e.key === 'Enter')) { e.preventDefault(); return finishPolygon(e.key === 'Escape'); }
     if (pixSel && tool === 'pixsel') {
       if (e.key === 'Escape') { pixSel = null; drawUi(); return renderProps(); }
-      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); return eraseSel('fill'); }
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); return eraseSel(selBg); }
       if (mod && k === 'c') { e.preventDefault(); return copySel(); }
     }
     if (e.key === 'Escape') { cropRect = null; selected = null; multi = []; render(); return renderProps(); }
@@ -975,7 +979,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     themeDraft = null; style.color = d.colors[0]; renderProps();
   }
   /** Conta-gotas (FX-05): cor do fundo original (com espelho) no ponto do conteúdo. */
-  function pickColor([x, y]) {
+  function pickColor([x, y], mode) {
     const src = images.get(page.background.asset); if (!src) return;
     const [ax, ay] = page.background.at, f = page.background.flip || {};
     let bx = Math.floor(x - ax), by = Math.floor(y - ay);
@@ -985,7 +989,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     const c = document.createElement('canvas'); c.width = c.height = 1;
     const x2 = c.getContext('2d', { willReadFrequently: true }); x2.drawImage(src, bx, by, 1, 1, 0, 0, 1, 1);
     const d = x2.getImageData(0, 0, 1, 1).data;
-    replaceDraft.from = '#' + [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+    const hex = '#' + [d[0], d[1], d[2]].map((v) => v.toString(16).padStart(2, '0')).join('').toUpperCase();
+    if (mode === 'style') style.color = hex + 'FF'; // conta-gotas do balde (P24): passa a ser a cor atual
+    else replaceDraft.from = hex;
     renderProps();
   }
   async function addReplace() {
@@ -1180,7 +1186,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   async function liftSel(keep) {
     const s = pixSel; if (!s) return;
     const asset = await invokeRaw('doc_put_asset', await pngBytes(selPixels(s)));
-    const hole = keep ? null : { id: uid(), type: 'patch', ...(await selShapeFields(s)) };
+    const hole = keep ? null : { id: uid(), type: selBg === 'fill' ? 'patch' : 'clear', ...(await selShapeFields(s)) };
     const img = { id: uid(), type: 'image', asset, x: Math.round(s.x) + (keep ? 12 : 0), y: Math.round(s.y) + (keep ? 12 : 0), w: Math.round(s.w), h: Math.round(s.h) };
     await reloadAssets([img, ...(hole ? [hole] : [])]);
     snapshot(); if (hole) page.objects.unshift(hole); page.objects.push(img);
@@ -1207,18 +1213,18 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   }
   /** Balde de tinta (P15): pinta a zona ligada de cor parecida ao ponto (como a varinha) com a cor atual. */
   async function bucketAt(p) {
-    const s = floodAt(p); if (!s) return;
-    const o = { id: uid(), type: 'fill', color: style.color, ...(await selShapeFields(s)) };
+    const s = floodAt(p, fillGlobal); if (!s) return;
+    const o = { id: uid(), type: 'fill', color: style.color, opacity: fillOpacity / 100, ...(await selShapeFields(s)) };
     await reloadAssets([o]);
     snapshot(); page.objects.unshift(o); change();
   }
   /** A zona ligada de cor parecida ao ponto, no fundo, como seleção { x, y, w, h, mask }. */
-  function floodAt(p) {
+  function floodAt(p, global = false) {
     const bg = backgroundOf(page, images); if (!bg) return null;
     const [ax, ay] = page.background.at;
     const c = document.createElement('canvas'); c.width = bg.width; c.height = bg.height;
     const cx = c.getContext('2d', { willReadFrequently: true }); cx.drawImage(bg, 0, 0);
-    const m = floodMask(cx.getImageData(0, 0, c.width, c.height).data, c.width, c.height, p[0] - ax, p[1] - ay, wandTol);
+    const m = (global ? colorMask : floodMask)(cx.getImageData(0, 0, c.width, c.height).data, c.width, c.height, p[0] - ax, p[1] - ay, wandTol);
     return m ? { x: m.x + ax, y: m.y + ay, w: m.w, h: m.h, mask: m.mask } : null;
   }
   /** Inverter a seleção (P23): passa a ser o resto da página (como máscara, do tamanho do conteúdo). */
@@ -1236,7 +1242,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   }
   /** Varinha mágica: a zona ligada de cor parecida ao ponto clicado, no fundo. */
   function wandAt(p) {
-    pixSel = floodAt(p);
+    pixSel = floodAt(p, wandGlobal);
     drawUi(); renderProps();
   }
   let selTint = null; // cache do desenho da máscara da varinha
@@ -1371,17 +1377,22 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       if (tool === 'fill') {
         h += `<label>${t('editor.props.color')}</label><div class="swatches">${currentTheme().colors.map((c) => `<button class="sw${c === style.color ? ' on' : ''}" data-color="${c}" style="--c:${c}" aria-label="${c}"></button>`).join('')}
             <input type="color" data-a="color" value="${style.color.slice(0, 7)}" title="${t('editor.props.otherColor')}"></div>
-          <label>${t('editor.replace.tolerance')} <output>${wandTol}</output></label><input type="range" min="0" max="128" value="${wandTol}" data-a="wandtol">`;
+          <button data-a="pickstyle" class="${picking === 'style' ? 'on' : ''}" title="${t('editor.fill.pick.title')}">${t('editor.fill.pick')}</button>
+          <label>${t('editor.replace.tolerance')} <output>${wandTol}</output></label><input type="range" min="0" max="128" value="${wandTol}" data-a="wandtol">
+          <label>${t('editor.props.opacity')} <output>${fillOpacity}%</output></label><input type="range" min="10" max="100" value="${fillOpacity}" data-a="fillopacity">
+          <label class="check"><input type="checkbox" data-c="fillglobal" ${fillGlobal ? 'checked' : ''}> ${t('editor.sel.global')}</label>`;
       } else h += `<label>${t('editor.props.width')} <output>${eraserWidth}</output></label><input type="range" min="2" max="200" value="${eraserWidth}" data-a="erasewidth">`;
     } else if (tool === 'pixsel' && !selected) {
+      // Seleção de píxeis (P14, painel como o da P24): forma por ícones, fundo para apagar e mover, ações.
       h += `<h3>${t('editor.tool.pixsel')}</h3><p class="hint">${t(pixSel ? 'editor.sel.ready' : 'editor.sel.hint')}</p>
-        <label>${t('editor.props.shape')}</label><div class="seg">${[['rect', t('editor.shape.rect')], ['ellipse', t('editor.shape.ellipse')], ['polygon', t('editor.tool.polygon')], ['free', t('editor.erase.free')], ['wand', t('editor.sel.wand')]].map(([k, l]) => `<button data-sshape="${k}" class="${selShape === k ? 'on' : ''}">${l}</button>`).join('')}</div>
-        ${selShape === 'wand' ? `<label>${t('editor.replace.tolerance')} <output>${wandTol}</output></label><input type="range" min="0" max="128" value="${wandTol}" data-a="wandtol">` : ''}
+        <label>${t('editor.props.shape')}</label>${iconSeg([['rect', t('editor.shape.rect')], ['ellipse', t('editor.shape.ellipse')], ['polygon', t('editor.tool.polygon')], ['free', t('editor.erase.free')], ['wand', t('editor.sel.wand')]], 'sshape', selShape)}
+        ${selShape === 'wand' ? `<label>${t('editor.replace.tolerance')} <output>${wandTol}</output></label><input type="range" min="0" max="128" value="${wandTol}" data-a="wandtol">
+          <label class="check"><input type="checkbox" data-c="wandglobal" ${wandGlobal ? 'checked' : ''}> ${t('editor.sel.global')}</label>` : ''}
         ${selShape === 'polygon' ? `<p class="hint">${t('editor.polygon.hint')}</p>` : ''}
+        <label>${t('editor.sel.background')}</label><div class="seg">${[['clear', t('editor.sel.bg.clear')], ['fill', t('editor.sel.bg.fill')]].map(([k, l]) => `<button data-selbg="${k}" class="${selBg === k ? 'on' : ''}">${l}</button>`).join('')}</div>
         ${pixSel ? `<div class="row"><button data-a="selmove" class="primary">${t('editor.sel.move')}</button><button data-a="seldup">${t('editor.sel.duplicate')}</button><button data-a="selcopy">${t('editor.sel.copy')}</button></div>
-          <div class="row"><button data-a="selfill" title="${t('editor.sel.fill.title')}">${t('editor.sel.fill')}</button><button data-a="selclear" title="${t('editor.sel.clear.title')}">${t('editor.sel.clear')}</button></div>
-          <div class="row"><button data-a="selcrop" title="${t('editor.sel.crop.title')}">${t('editor.sel.crop')}</button><button data-a="seldeselect">${t('editor.sel.deselect')}</button><button data-a="selinvert" title="${t('editor.sel.invert.title')}">${t('editor.sel.invert')}</button></div>
-          <div class="row"><button data-a="saveasstamp">${t('editor.stamps.saveAs')}</button></div>` : ''}`;
+          <div class="row"><button data-a="selerase" title="${t('editor.sel.erase.title')}">${t('editor.sel.erase')}</button><button data-a="selcrop" title="${t('editor.sel.crop.title')}">${t('editor.sel.crop')}</button></div>
+          <div class="row"><button data-a="selinvert" title="${t('editor.sel.invert.title')}">${t('editor.sel.invert')}</button><button data-a="seldeselect">${t('editor.sel.deselect')}</button><button data-a="saveasstamp">${t('editor.stamps.saveAs')}</button></div>` : ''}`;
     } else if (tool === 'cutout' && !selected) {
       h += `<h3>${t('editor.tool.cutout')}</h3>`;
       if ((page.rotation || 0) % 360) h += `<p class="hint">${t('editor.cutout.rotated')}</p>`;
@@ -1535,7 +1546,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         ${!isNeutralAdj(adj) ? `<button data-a="adjreset">${t('editor.adjust.reset')}</button>` : ''}
       </details>
       <details ${replaceDraft.from || adj.replace.length ? 'open' : ''}><summary>${t('editor.replace')}</summary>
-        <div class="row"><button data-a="pickcolor" class="${picking ? 'on' : ''}" title="${t('editor.replace.pick.title')}">${t('editor.replace.pick')}</button>
+        <div class="row"><button data-a="pickcolor" class="${picking === true ? 'on' : ''}" title="${t('editor.replace.pick.title')}">${t('editor.replace.pick')}</button>
           ${replaceDraft.from ? `<span class="swatch-mini" style="--c:${replaceDraft.from}" title="${replaceDraft.from}"></span> →` : ''}
           <input type="color" data-c="rep:to" aria-label="${t('editor.replace.to')}" value="${replaceDraft.to.slice(0, 7)}" ${replaceDraft.transparent ? 'disabled' : ''}></div>
         <label class="check"><input type="checkbox" data-c="rep:transparent" ${replaceDraft.transparent ? 'checked' : ''}> ${t('editor.replace.transparent')}</label>
@@ -1654,8 +1665,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (a === 'selmove') return liftSel(false);
     if (a === 'seldup') return liftSel(true);
     if (a === 'selcopy') return copySel();
-    if (a === 'selfill') return eraseSel('fill');
-    if (a === 'selclear') return eraseSel('clear');
+    if (a === 'selerase') return eraseSel(selBg);
+    if (b.dataset.selbg) { selBg = b.dataset.selbg; try { localStorage.setItem('recorte.selBg', selBg); } catch { /* sem armazenamento */ } return renderProps(); }
+    if (a === 'pickstyle') { picking = picking === 'style' ? false : 'style'; ui.style.cursor = picking ? 'copy' : ''; return renderProps(); }
     if (a === 'selcrop') return cropSel();
     if (a === 'seldeselect') { pixSel = null; drawUi(); return renderProps(); }
     if (a === 'selinvert') return invertSel();
@@ -1730,6 +1742,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       case 'spotblur': return edit((o) => { o.blur = v; });
       case 'wandtol': wandTol = v; if (out) out.textContent = v; return;
       case 'erasewidth': eraserWidth = v; if (out) out.textContent = v; return;
+      case 'fillopacity': fillOpacity = v; if (out) out.textContent = v + '%'; return;
       case 'curl': return setEffect('curl', v, { corner: 'br', size: 18 });
       case 'reflection': return setEffect('reflection', v, { height: 35, opacity: 35, gap: 0 });
       case 'wm': return setEffect('watermark', v, { text: '© ' + new Date().getFullYear(), position: 'corner', opacity: 0.3 });
@@ -1799,6 +1812,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (c === 'wmtext') { snapshot(); fxOf('watermark').text = v; return change(); }
     if (c === 'captext') { snapshot(); fxOf('caption').text = v; return change(); }
     if (c === 'fontfamily') return edit((o) => { if (o.font) o.font.family = v; });
+    if (c === 'wandglobal') { wandGlobal = v; return; }
+    if (c === 'fillglobal') { fillGlobal = v; return; }
     if (c.startsWith('themecol:') && themeDraft) { themeDraft.colors[+c.slice(9)] = v.toUpperCase() + 'FF'; return; }
     if (c === 'theme') { localStorage.setItem('recorte.theme', v); style.color = currentTheme().colors[0]; return renderProps(); }
   });
