@@ -176,7 +176,15 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin, onBatch, o
     if (modKey(e) && e.key.toLowerCase() === 'a') { e.preventDefault(); items.forEach((i) => selection.add(i.id)); syncSelection(); }
   });
 
-  return { refresh };
+  /** Mostrar na biblioteca (P23): seleciona o cartão do caminho dado e trá-lo à vista. */
+  async function reveal(path) {
+    if (!items.some((i) => i.path === path)) { q.text = ''; search.value = ''; await refresh(); }
+    const it = items.find((i) => i.path === path); if (!it) return;
+    selection.clear(); selection.add(it.id); selectedId = it.id; syncSelection();
+    grid.querySelector(`.card[data-id="${it.id}"]`)?.scrollIntoView({ block: 'center' });
+  }
+  const focusSearch = () => { search.focus(); search.select(); };
+  return { refresh, reveal, focusSearch };
 }
 
 /** Faixa de recentes no fundo do editor. */

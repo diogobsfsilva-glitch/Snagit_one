@@ -376,6 +376,8 @@ function newImage() {
   };
   d.showModal();
 }
+function findCaptures() { setView('library'); library.focusSearch(); }
+function revealInLibrary() { if (!currentPath) return toast(t('studio.menu.needDoc')); setView('library'); library.reveal(currentPath); }
 // ---------- ajuda local (P8): F1 ou o botão «?», sem internet ----------
 function openHelp() {
   const d = $('#help');
@@ -386,6 +388,9 @@ function openHelp() {
 $('#help-btn').addEventListener('click', openHelp);
 document.addEventListener('keydown', (e) => {
   if (e.key === 'F1') { e.preventDefault(); return openHelp(); }
+  // Procurar capturas (⌘F) e mostrar a captura aberta na biblioteca (⌘L) (P23).
+  if (modKey(e) && !e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); return findCaptures(); }
+  if (modKey(e) && !e.shiftKey && e.key.toLowerCase() === 'l') { e.preventDefault(); return revealInLibrary(); }
   if (e.target.closest('input, textarea, dialog')) return;
   const k = e.key.toLowerCase();
   if (modKey(e) && k === 's') { e.preventDefault(); return exportAs('png'); }
@@ -411,7 +416,7 @@ listen('capture:cancelled', () => toast(t('studio.capture.cancelled')));
 // ---------- barra de menus nativa (P22) ----------
 // Cada ação usa o caminho que o Estúdio já tem: o botão, o atalho do editor ou a função.
 const clickIf = (sel) => { const b = document.querySelector(sel); if (b && !b.disabled) { b.click(); return true; } return false; };
-const editorKey = (key, shift = false) => document.querySelector('.viewport')?.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: shift, metaKey: true, ctrlKey: true, bubbles: true }));
+const editorKey = (key, shift = false, alt = false) => document.querySelector('.viewport')?.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: shift, altKey: alt, metaKey: true, ctrlKey: true, bubbles: true }));
 function inEditor() {
   if (!editor.page) { toast(t('studio.menu.needDoc')); return false; }
   setView('editor'); return true;
@@ -430,7 +435,8 @@ const MENU = {
   print: () => inEditor() && printImage(), copyimage: () => inEditor() && copyImage(), ocr: () => inEditor() && showText(),
   undo: () => inEditor() && editorKey('z'), redo: () => inEditor() && editorKey('z', true), pasteinplace: () => inEditor() && editorKey('v', true),
   group: () => inEditor() && editorKey('g'), ungroup: () => inEditor() && editorKey('g', true),
-  'view:library': () => setView('library'), 'view:editor': () => inEditor(), studio: () => {},
+  'view:library': () => setView('library'), find: findCaptures, revealinlib: revealInLibrary,
+  pastestyle: () => inEditor() && editorKey('v', true, true), selinvert: () => inEditor() && clickIf('.props [data-a="selinvert"]'), 'view:editor': () => inEditor(), studio: () => {},
   zoomfit: () => inEditor() && clickIf('#zoom-fit'), zoom100: () => inEditor() && clickIf('#zoom-100'), zoomin: () => inEditor() && clickIf('#zoom-in'), zoomout: () => inEditor() && clickIf('#zoom-out'),
   play: () => clickIf('[data-v="play"]'), frame: () => clickIf('[data-v="frame"]'), gif: () => clickIf('[data-v="gif"]'), silent: () => clickIf('[data-v="silent"]'),
   'share:system': () => shareVia('system'), 'share:email': () => shareVia('email'), 'share:openwith': () => shareVia('openwith'), 'share:history': () => showHistory(),

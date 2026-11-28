@@ -658,7 +658,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (e.key === 'Enter' && cropRect) return applyCrop();
     if (mod && k === 'a') { e.preventDefault(); return selectAllObjects(); }
     if (mod && k === 'g') { e.preventDefault(); return groupSel(!e.shiftKey); }
+    if (mod && e.shiftKey && e.altKey && k === 'v') { e.preventDefault(); return pasteObjects(false, true); }
     if (mod && e.shiftKey && k === 'v') { e.preventDefault(); return pasteObjects(true); }
+    if (mod && e.shiftKey && k === 'i' && pixSel) { e.preventDefault(); return invertSel(); }
     if (mod && k === 'c' && !pixSel && copyObjects()) { markClipboard(); e.preventDefault(); return; }
     if (multi.length) {
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); return removeMulti(); }
@@ -764,12 +766,14 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     return true;
   }
   /** Colar os objetos copiados; `inPlace` no mesmo sítio, senão um pouco ao lado. Um grupo copiado fica grupo novo. */
-  function pasteObjects(inPlace) {
+  /** Colar; `matchStyle` (P23): com a cor e a espessura da ferramenta atual, em vez das copiadas. */
+  function pasteObjects(inPlace, matchStyle = false) {
     if (!objClip) return;
     snapshot();
     const groups = new Map();
     const list = structuredClone(objClip).map((o) => {
       o.id = uid(); if (!inPlace) moveBy(o, 16, 16);
+      if (matchStyle) { if (o.type !== 'image' && o.type !== 'cursor') setColor(o, style.color); if (o.stroke) o.stroke.width = style.width; }
       if (o.group) { if (!groups.has(o.group)) groups.set(o.group, 'g-' + uid()); o.group = groups.get(o.group); }
       return o;
     });
@@ -1205,6 +1209,19 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     const m = floodMask(cx.getImageData(0, 0, c.width, c.height).data, c.width, c.height, p[0] - ax, p[1] - ay, wandTol);
     return m ? { x: m.x + ax, y: m.y + ay, w: m.w, h: m.h, mask: m.mask } : null;
   }
+  /** Inverter a seleção (P23): passa a ser o resto da página (como máscara, do tamanho do conteúdo). */
+  function invertSel() {
+    const s = pixSel; if (!s) return;
+    const [cw, ch] = contentSize(page), W = Math.round(cw), H = Math.round(ch);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const cx = c.getContext('2d', { willReadFrequently: true });
+    cx.fillStyle = '#fff'; cx.fillRect(0, 0, W, H);
+    cx.globalCompositeOperation = 'destination-out'; cx.drawImage(selMask(s), Math.round(s.x), Math.round(s.y));
+    const d = cx.getImageData(0, 0, W, H).data, mask = new Uint8Array(W * H);
+    for (let i = 0; i < mask.length; i++) mask[i] = d[i * 4 + 3] > 127 ? 1 : 0;
+    pixSel = { x: 0, y: 0, w: W, h: H, mask }; selTint = null;
+    drawUi(); renderProps();
+  }
   /** Varinha mágica: a zona ligada de cor parecida ao ponto clicado, no fundo. */
   function wandAt(p) {
     pixSel = floodAt(p);
@@ -1304,6 +1321,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     get(_, k) { return k === 'stroke' ? styleProxy : k === 'font' ? {} : undefined; },
   });
 
+  // Fonte de um texto ou balão (P23): as do sistema mais comuns; a do tema fica como «do tema».
+  const FONTS = ['system-ui', 'Helvetica Neue', 'Arial', 'Verdana', 'Georgia', 'Times New Roman', 'Courier New', 'ui-monospace'];
+  const fontSelect = (o) => `<label>${t('editor.props.font')}</label><select data-c="fontfamily" style="width:100%">${[...new Set([o.font.family, ...FONTS])].map((f) => `<option value="${escAttr(f)}" ${o.font.family === f ? 'selected' : ''} style="font-family:${escAttr(f)}">${f === 'system-ui' ? t('editor.props.font.system') : escAttr(f)}</option>`).join('')}</select>`;
   function renderProps() {
     if (!page) { props.innerHTML = ''; return; }
     const o = target();
@@ -1348,7 +1368,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         ${selShape === 'polygon' ? `<p class="hint">${t('editor.polygon.hint')}</p>` : ''}
         ${pixSel ? `<div class="row"><button data-a="selmove" class="primary">${t('editor.sel.move')}</button><button data-a="seldup">${t('editor.sel.duplicate')}</button><button data-a="selcopy">${t('editor.sel.copy')}</button></div>
           <div class="row"><button data-a="selfill" title="${t('editor.sel.fill.title')}">${t('editor.sel.fill')}</button><button data-a="selclear" title="${t('editor.sel.clear.title')}">${t('editor.sel.clear')}</button></div>
-          <div class="row"><button data-a="selcrop" title="${t('editor.sel.crop.title')}">${t('editor.sel.crop')}</button><button data-a="seldeselect">${t('editor.sel.deselect')}</button></div>
+          <div class="row"><button data-a="selcrop" title="${t('editor.sel.crop.title')}">${t('editor.sel.crop')}</button><button data-a="seldeselect">${t('editor.sel.deselect')}</button><button data-a="selinvert" title="${t('editor.sel.invert.title')}">${t('editor.sel.invert')}</button></div>
           <div class="row"><button data-a="saveasstamp">${t('editor.stamps.saveAs')}</button></div>` : ''}`;
     } else if (tool === 'cutout' && !selected) {
       h += `<h3>${t('editor.tool.cutout')}</h3>`;
@@ -1405,7 +1425,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         if (o.type === 'rect' && !o.pts) h += `<label>${t('editor.props.radius')} <output>${o.radius}</output></label><input type="range" min="0" max="80" value="${o.radius}" data-a="radius">`;
       }
       if (o.type === 'text' && !o._tool) {
-        h += `<label>${t('editor.props.size')} <output>${o.font.size}</output></label><input type="range" min="8" max="160" value="${o.font.size}" data-a="fontsize">
+        h += `${fontSelect(o)}<label>${t('editor.props.size')} <output>${o.font.size}</output></label><input type="range" min="8" max="160" value="${o.font.size}" data-a="fontsize">
           <div class="seg"><button data-a="bold" class="${o.font.bold ? 'on' : ''}"><b>${t('editor.props.boldShort')}</b></button><button data-a="italic" class="${o.font.italic ? 'on' : ''}"><i>${t('editor.props.italicShort')}</i></button><button data-a="underline" class="${o.font.underline ? 'on' : ''}" title="${t('editor.props.underline')}"><u>S</u></button><button data-a="strike" class="${o.font.strike ? 'on' : ''}" title="${t('editor.props.strike')}"><s>S</s></button>
           ${['left', 'center', 'right'].map((a) => `<button data-align="${a}" title="${{ left: t('editor.align.left'), center: t('editor.align.center'), right: t('editor.align.right') }[a]}" class="${o.align === a ? 'on' : ''}">${{ left: '⯇', center: '≡', right: '⯈' }[a]}</button>`).join('')}</div>
           <label class="check"><input type="checkbox" data-a="textbg" ${o.background ? 'checked' : ''}> ${t('editor.props.background')}</label>
@@ -1418,7 +1438,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       }
       if (o.type === 'callout' && !o._tool) {
         h += `<label>${t('editor.props.shape')}</label><div class="seg">${['rounded', 'ellipse', 'rect'].map((f) => `<button data-shape="${f}" class="${o.shape === f ? 'on' : ''}">${SHAPES[f]}</button>`).join('')}</div>
-          <label>${t('editor.props.textSize')} <output>${o.font.size}</output></label><input type="range" min="8" max="120" value="${o.font.size}" data-a="fontsize">
+          ${fontSelect(o)}<label>${t('editor.props.textSize')} <output>${o.font.size}</output></label><input type="range" min="8" max="120" value="${o.font.size}" data-a="fontsize">
           <div class="seg"><button data-a="bold" class="${o.font.bold ? 'on' : ''}"><b>${t('editor.props.boldShort')}</b></button><button data-a="underline" class="${o.font.underline ? 'on' : ''}" title="${t('editor.props.underline')}"><u>S</u></button><button data-a="strike" class="${o.font.strike ? 'on' : ''}" title="${t('editor.props.strike')}"><s>S</s></button>${['left', 'center', 'right'].map((a) => `<button data-align="${a}" title="${{ left: t('editor.align.left'), center: t('editor.align.center'), right: t('editor.align.right') }[a]}" class="${o.align === a ? 'on' : ''}">${{ left: '⯇', center: '≡', right: '⯈' }[a]}</button>`).join('')}</div>
           <label>${t('editor.props.valign')}</label><div class="seg">${[['top', '⤒', t('editor.obj.align.top')], ['middle', '↕', t('editor.obj.align.middle')], ['bottom', '⤓', t('editor.obj.align.bottom')]].map(([k, sym, tip]) => `<button data-valign="${k}" title="${tip}" class="${(o.valign || 'middle') === k ? 'on' : ''}">${sym}</button>`).join('')}</div>
           <button data-a="edittext">${t('editor.props.editText')}</button>`;
@@ -1475,7 +1495,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     })();
     const nLocked = page.objects.filter((x) => x.locked).length;
     h += `<h3>${t('editor.section.objects')}</h3>
-      <div class="row"><button data-a="selall" title="${t('editor.obj.selectAll.title')}">${t('editor.obj.selectAll')}</button>${objClip ? `<button data-a="pasteinplace" title="${t('editor.obj.pasteInPlace.title')}">${t('editor.obj.pasteInPlace')}</button>` : ''}</div>
+      <div class="row"><button data-a="selall" title="${t('editor.obj.selectAll.title')}">${t('editor.obj.selectAll')}</button>${objClip ? `<button data-a="pasteinplace" title="${t('editor.obj.pasteInPlace.title')}">${t('editor.obj.pasteInPlace')}</button><button data-a="pastestyle" title="${t('editor.obj.pasteStyle.title')}">${t('editor.obj.pasteStyle')}</button>` : ''}</div>
       <div class="row"><button data-a="flatten" title="${t('editor.obj.flatten.title')}" ${page.objects.length ? '' : 'disabled'}>${t('editor.obj.flatten')}</button>${page.unflatten ? `<button data-a="unflatten">${t('editor.obj.unflatten')}</button>` : ''}${nLocked ? `<button data-a="unlockall">${t('editor.obj.unlockAll', { n: nLocked })}</button>` : ''}</div>
       <div class="row"><button data-a="revert" title="${t('editor.obj.revert.title')}">${t('editor.obj.revert')}</button></div>`;
     h += `<h3>${t('editor.section.image')}</h3>
@@ -1607,6 +1627,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (a === 'selclear') return eraseSel('clear');
     if (a === 'selcrop') return cropSel();
     if (a === 'seldeselect') { pixSel = null; drawUi(); return renderProps(); }
+    if (a === 'selinvert') return invertSel();
+    if (a === 'pastestyle') return pasteObjects(false, true);
     if (a === 'simplify') return runSimplify(page.simplify?.detail || 3);
     if (a === 'simpremove') { snapshot(); page.simplify = null; applyScheme(); return change(); }
     if (a === 'palsave') { const list = savedPalettes(); list.push({ name: t('editor.simplify.paletteName', { n: list.length + 1 }), colors: [...page.simplify.palette] }); localStorage.setItem(PALETTES, JSON.stringify(list)); onStatus({ info: t('editor.simplify.paletteSaved') }); return renderProps(); }
@@ -1744,6 +1766,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     }
     if (c === 'wmtext') { snapshot(); fxOf('watermark').text = v; return change(); }
     if (c === 'captext') { snapshot(); fxOf('caption').text = v; return change(); }
+    if (c === 'fontfamily') return edit((o) => { if (o.font) o.font.family = v; });
     if (c.startsWith('themecol:') && themeDraft) { themeDraft.colors[+c.slice(9)] = v.toUpperCase() + 'FF'; return; }
     if (c === 'theme') { localStorage.setItem('recorte.theme', v); style.color = currentTheme().colors[0]; return renderProps(); }
   });
