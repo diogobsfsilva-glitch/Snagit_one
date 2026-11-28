@@ -55,7 +55,7 @@ OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
 - ~~Vídeo com o AVFoundation~~ (feito: `src/mf.rs` tem as duas implementações, com a mesma API).
 - ~~Áudio da gravação~~ (feito: `src/wasapi.rs` com `SCStream`; microfone só no macOS 15+). **Falta o
   ensaio à mão** pelo titular: os ensaios automáticos não podem captar som real.
+- ~~Elementos de interface na seleção e URL~~ (feitos: `src/uia.rs` pela Acessibilidade, `src/ax.rs`).
 - **Equivalentes macOS** do que hoje é só Windows: miniaturas (Quick Look no lugar de `thumbs`), a
-  impressora virtual (`printer.rs`), os elementos de interface na seleção (`uia.rs`), o áudio
-  (`wasapi.rs`) e o HDR (`hdr.rs`).
+  impressora virtual (`printer.rs`) e o HDR (`hdr.rs`).
 - **Permissões a pedir:** Gravação do ecrã, Acessibilidade, Câmara e Microfone.

@@ -75,7 +75,7 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
         <h3>${t('settings.metadata')}</h3>
         <label class="check"><input data-m="app" type="checkbox" ${settings.captureMetadata.app ? 'checked' : ''}> ${t('settings.metadata.app')}</label>
         <label class="check"><input data-m="windowTitle" type="checkbox" ${settings.captureMetadata.windowTitle ? 'checked' : ''}> ${t('settings.metadata.windowTitle')} <small>${t('settings.metadata.windowTitle.detail')}</small></label>
-        <label class="check"><input data-m="url" type="checkbox" ${settings.captureMetadata.url ? 'checked' : ''} ${info.platform === 'windows' ? '' : 'disabled'}> ${t('settings.metadata.url')} <small>${t('settings.metadata.url.detail')}</small></label>
+        <label class="check"><input data-m="url" type="checkbox" ${settings.captureMetadata.url ? 'checked' : ''} ${['windows', 'macos'].includes(info.platform) ? '' : 'disabled'}> ${t('settings.metadata.url')} <small>${t('settings.metadata.url.detail')}</small></label>
         <h3>${t('settings.tutorials')}</h3>
         <button type="button" data-tutorials>${t('settings.tutorials.reset')}</button> <small data-tutorials-msg></small>
         <p class="hint">${t('settings.about', { version: esc(info.version), platform: esc(info.platform), dir: esc(info.configDir) })}</p>

@@ -8,6 +8,8 @@
 mod capture;
 #[cfg(target_os = "macos")]
 mod sck;
+#[cfg(target_os = "macos")]
+mod ax;
 mod cursor;
 mod ocr;
 mod share;
@@ -285,6 +287,11 @@ fn run_capture(app: &AppHandle, preset: Preset) -> Result<(), String> {
 }
 
 fn spawn_ui_scan(app: &AppHandle, f: &Frozen, seq: u32, elements: bool, url_allowed: bool) -> Option<mpsc::Receiver<String>> {
+    // No autoteste a janela de cima pode ser de outra aplicação da pessoa: não a ler (os elementos
+    // ensaiam-se em `selftest_scroll`, numa janela da própria app).
+    if state(app).selftest {
+        return None;
+    }
     let top = f.windows.first()?;
     let want_url = url_allowed && uia::is_browser(&top.app);
     if !elements && !want_url {
@@ -779,10 +786,16 @@ fn selftest_scroll(app: &AppHandle) -> Value {
             let _ = win.close();
             return Err("a janela de ensaio está tapada por outra janela".into());
         }
-        // CAP-02: controlos da interface desta janela (WebView2), pela UI Automation.
+        // CAP-02: controlos da interface desta janela (WebView2/WebKit): UI Automation ou Acessibilidade.
         #[cfg(windows)]
         let ui_scan = win.hwnd().map(|h| uia::scan(h.0 as isize, false)).ok();
-        #[cfg(not(windows))]
+        // macOS: pela Acessibilidade, com o número da janela (o AppKit só se consulta na thread principal).
+        #[cfg(target_os = "macos")]
+        let ui_scan = win.ns_window().ok().map(|p| p as usize).map(|p| {
+            let n = sck::on_main(move |_| unsafe { &*(p as *const objc2_app_kit::NSWindow) }.windowNumber());
+            uia::scan(n as isize, false)
+        });
+        #[cfg(all(not(windows), not(target_os = "macos")))]
         let ui_scan: Option<uia::Scan> = None;
         let ui = ui_scan.map(|s| json!({ "elements": s.elements.len(), "truncated": s.truncated, "ms": (s.ms * 10.0).round() / 10.0 }));
         // A região vai nas unidades do xcap: píxeis físicos no Windows, pontos no macOS.

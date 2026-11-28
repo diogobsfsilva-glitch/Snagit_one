@@ -190,55 +190,13 @@ mod imp {
 #[cfg(target_os = "macos")]
 mod imp {
     use super::Method;
-    use std::ffi::c_void;
-    use std::ptr::NonNull;
+    use crate::ax::El;
 
-    use objc2_core_foundation::{CFNumber, CFRetained, CFString, CFType, CGPoint};
+    use objc2_core_foundation::{CFNumber, CGPoint};
     use objc2_core_graphics::{CGEvent, CGEventTapLocation, CGScrollEventUnit, CGWarpMouseCursorPosition};
 
-    // HIServices (ApplicationServices): poucas funções, declaradas aqui.
-    #[link(name = "ApplicationServices", kind = "framework")]
-    extern "C" {
-        fn AXIsProcessTrusted() -> bool;
-        fn AXUIElementCreateSystemWide() -> *const c_void;
-        fn AXUIElementCopyElementAtPosition(app: *const c_void, x: f32, y: f32, element: *mut *const c_void) -> i32;
-        fn AXUIElementCopyAttributeValue(element: *const c_void, attribute: &CFString, value: *mut *const c_void) -> i32;
-        fn AXUIElementSetAttributeValue(element: *const c_void, attribute: &CFString, value: &CFType) -> i32;
-        fn AXUIElementIsAttributeSettable(element: *const c_void, attribute: &CFString, settable: *mut u8) -> i32;
-    }
-
-    /// Elemento AX (um `CFType`), libertado ao sair de âmbito.
-    struct El(CFRetained<CFType>);
-
-    impl El {
-        fn take(p: *const c_void) -> Option<El> {
-            NonNull::new(p as *mut CFType).map(|p| El(unsafe { CFRetained::from_raw(p) }))
-        }
-        fn raw(&self) -> *const c_void {
-            CFRetained::as_ptr(&self.0).as_ptr() as *const c_void
-        }
-        fn attr(&self, name: &str) -> Option<CFRetained<CFType>> {
-            let mut v = std::ptr::null();
-            let ok = unsafe { AXUIElementCopyAttributeValue(self.raw(), &CFString::from_str(name), &mut v) } == 0;
-            if ok { El::take(v).map(|e| e.0) } else { None }
-        }
-        fn child(&self, name: &str) -> Option<El> {
-            self.attr(name).map(El)
-        }
-        fn role(&self) -> String {
-            self.attr("AXRole").and_then(|v| v.downcast_ref::<CFString>().map(|s| s.to_string())).unwrap_or_default()
-        }
-        fn number(&self, name: &str) -> Option<f64> {
-            self.attr(name).and_then(|v| v.downcast_ref::<CFNumber>().and_then(|n| n.as_f64()))
-        }
-        fn settable(&self, name: &str) -> bool {
-            let mut b = 0u8;
-            unsafe { AXUIElementIsAttributeSettable(self.raw(), &CFString::from_str(name), &mut b) == 0 && b != 0 }
-        }
-    }
-
     /// Píxeis físicos do ecrã (como o Tauri) → pontos globais (como o AX e o `CGEvent`).
-    fn to_points(x: i32, y: i32) -> (f64, f64) {
+    pub fn to_points(x: i32, y: i32) -> (f64, f64) {
         for m in xcap::Monitor::all().unwrap_or_default() {
             let s = m.scale_factor().unwrap_or(1.0) as f64;
             let (mx, my) = (m.x().unwrap_or(0) as f64, m.y().unwrap_or(0) as f64);
@@ -253,12 +211,7 @@ mod imp {
 
     /// Barra vertical com valor alterável na área de rolagem do ponto (ou num antepassado).
     fn find_scroll_bar(x: f64, y: f64) -> Option<El> {
-        let system = El::take(unsafe { AXUIElementCreateSystemWide() })?;
-        let mut p = std::ptr::null();
-        if unsafe { AXUIElementCopyElementAtPosition(system.raw(), x as f32, y as f32, &mut p) } != 0 {
-            return None;
-        }
-        let mut el = El::take(p)?;
+        let mut el = El::system()?.at(x, y)?;
         for _ in 0..16 {
             if el.role() == "AXScrollArea" {
                 if let Some(bar) = el.child("AXVerticalScrollBar").filter(|b| b.settable("AXValue") && b.number("AXValue").is_some()) {
@@ -281,7 +234,7 @@ mod imp {
     impl Scroller {
         /// `x`, `y`: centro da seleção em píxeis físicos do ecrã.
         pub fn new(x: i32, y: i32) -> Result<Self, String> {
-            if !unsafe { AXIsProcessTrusted() } {
+            if !crate::ax::trusted() {
                 let _ = std::process::Command::new("open")
                     .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
                     .spawn();
@@ -328,7 +281,7 @@ mod imp {
             if let Some(bar) = &self.bar {
                 self.pct = (self.pct + units).clamp(0.0, 100.0);
                 let v = CFNumber::new_f64(self.pct / 100.0);
-                return match unsafe { AXUIElementSetAttributeValue(bar.raw(), &CFString::from_str("AXValue"), &v) } {
+                return match bar.set("AXValue", &v) {
                     0 => Ok(()),
                     e => Err(format!("Acessibilidade: erro {e} ao rolar")),
                 };
