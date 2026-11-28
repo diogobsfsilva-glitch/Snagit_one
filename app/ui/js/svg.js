@@ -24,6 +24,8 @@ function paint(hex, attr) {
   const a = m[2] ? parseInt(m[2], 16) / 255 : 1;
   return `${attr}="#${m[1]}"${a < 1 ? ` ${attr}-opacity="${n(a)}"` : ''}`;
 }
+// Sublinhado e rasurado (P21) em SVG.
+const deco = (f) => (f.underline || f.strike ? ` text-decoration="${[f.underline && 'underline', f.strike && 'line-through'].filter(Boolean).join(' ')}"` : '');
 const dashArr = (s) => (s.dash === 'dash' ? ` stroke-dasharray="${n(s.width * 2.2)} ${n(s.width * 1.6)}"` : s.dash === 'dot' ? ` stroke-dasharray="${n(s.width * 0.1)} ${n(s.width * 2)}"` : '');
 
 function shape(sh, x, y, w, h, attrs) {
@@ -100,8 +102,8 @@ function objectSvg(o, page, ctx) {
         const { lines, lh } = layoutText(ctx, { ...o, x: x + pad, w: Math.max(o.font.size, w - pad * 2), background: null, outline: false });
         const anchor = o.align === 'left' ? 'start' : o.align === 'right' ? 'end' : 'middle';
         const ax = o.align === 'left' ? x + pad : o.align === 'right' ? x + w - pad : cx;
-        out += `<g font-family='${esc(o.font.family)}, ${FONT}' font-size="${n(o.font.size)}" font-weight="${o.font.bold ? 700 : 400}"${o.font.italic ? ' font-style="italic"' : ''}>`
-          + textLines(lines, ax, cy - lines.length * lh / 2, lh, o.font.size, anchor, paint(o.color, 'fill'), false, k) + '</g>';
+        out += `<g font-family='${esc(o.font.family)}, ${FONT}' font-size="${n(o.font.size)}" font-weight="${o.font.bold ? 700 : 400}"${o.font.italic ? ' font-style="italic"' : ''}${deco(o.font)}>`
+          + textLines(lines, ax, o.valign === 'top' ? y + pad : o.valign === 'bottom' ? y + h - pad - lines.length * lh : cy - lines.length * lh / 2, lh, o.font.size, anchor, paint(o.color, 'fill'), false, k) + '</g>';
       }
       return g(out);
     }
@@ -111,7 +113,7 @@ function objectSvg(o, page, ctx) {
       const ax = o.align === 'center' ? o.x + o._mw / 2 : o.align === 'right' ? o.x + o._mw - padX : o.x + padX;
       const top = o.y + (o.background ? o.font.size * 0.15 : 0);
       const bg = o.background ? `<rect x="${n(o.x)}" y="${n(o.y)}" width="${n(o._mw)}" height="${n(o._mh)}" rx="${n(o.font.size * 0.25)}" ${paint(o.background, 'fill')}/>` : '';
-      return g(bg + `<g font-family='${esc(o.font.family)}, ${FONT}' font-size="${n(o.font.size)}" font-weight="${o.font.bold ? 700 : 400}"${o.font.italic ? ' font-style="italic"' : ''}>`
+      return g(bg + `<g font-family='${esc(o.font.family)}, ${FONT}' font-size="${n(o.font.size)}" font-weight="${o.font.bold ? 700 : 400}"${o.font.italic ? ' font-style="italic"' : ''}${deco(o.font)}>`
         + textLines(lines, ax, top, lh, o.font.size, anchor, paint(o.color, 'fill'), o.outline, k) + '</g>');
     }
     default: return '';

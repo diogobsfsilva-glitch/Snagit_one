@@ -20,6 +20,8 @@ export function createVideoView(root, { toast, openById }) {
     <div class="vid-bar">
       <button data-v="play" class="icon" title="${t('video.play.title')}" aria-label="${t('video.play')}">▶</button>
       <span class="vid-time">00:00.0 / 00:00.0</span>
+      <button data-v="mute" class="icon" title="${t('video.mute.title')}" aria-label="${t('video.mute')}">🔊</button>
+      <select data-v="speed" title="${t('video.speed.title')}" aria-label="${t('video.speed')}">${[0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2].map((r) => `<option value="${r}" ${r === 1 ? 'selected' : ''}>${String(r).replace('.', ',')}×</option>`).join('')}</select>
       <div class="vid-track"><div class="vid-sel"></div><input type="range" class="vid-pos" min="0" max="1000" step="10" value="0" aria-label="${t('video.position')}"></div>
     </div>
     <div class="vid-actions">
@@ -35,6 +37,7 @@ export function createVideoView(root, { toast, openById }) {
         <button data-v="frame" title="${t('video.frame.title')}">${t('video.frame')}</button>
         <button data-v="gif">${t('video.gif')}</button>
         <button data-v="mp4">${t('video.mp4')}</button>
+        <button data-v="silent" title="${t('video.silent.title')}">${t('video.silent')}</button>
         <button data-v="reveal">${t('common.reveal')}</button></span>
     </div>
     <dialog class="vid-gif ask"></dialog>`;
@@ -76,6 +79,8 @@ export function createVideoView(root, { toast, openById }) {
     try { await fn(); } catch (x) { toast(String(x), 'err'); } finally { busy = false; syncSel(); }
   }
 
+  // Velocidade de reprodução (P21): só na pré-visualização, o ficheiro não muda.
+  root.querySelector('[data-v="speed"]').addEventListener('change', (e) => { video.playbackRate = Number(e.target.value); });
   root.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-v]'); if (!btn || !item) return;
     const now = Math.round(video.currentTime * 1000);
@@ -84,6 +89,8 @@ export function createVideoView(root, { toast, openById }) {
       case 'in': a = now; if (b !== null && b <= a) b = null; return syncSel();
       case 'out': b = now; if (a === null || a >= b) a = 0; return syncSel();
       case 'clear': a = b = null; return syncSel();
+      case 'mute': video.muted = !video.muted; btn.textContent = video.muted ? '🔇' : '🔊'; btn.setAttribute('aria-pressed', String(video.muted)); return;
+      case 'silent': return run(t('video.silent.busy'), async () => { const id = await invoke('video_silent', { id: item.id }); toast(t('video.silent.done')); openById(id); });
       case 'keep': return run(t('video.keep.busy'), async () => { const id = await invoke('video_keep', { id: item.id, ranges: [[a, b]] }); toast(t('video.keep.done')); openById(id); });
       case 'remove': return run(t('video.remove.busy'), async () => {
         const ranges = [[0, a], [b, Math.round(dur)]].filter(([x, y]) => y - x > 30);

@@ -1378,6 +1378,16 @@ async fn video_keep(app: AppHandle, id: String, ranges: Vec<(i64, i64)>) -> Resu
     index_new_video(&app, &dst, w, h, dur, "Edição de vídeo")
 }
 
+/// Cópia sem som (P21), ao lado do original e na biblioteca.
+#[tauri::command]
+async fn video_silent(app: AppHandle, id: String) -> Result<String, String> {
+    let src = video_path(&app, &id)?;
+    let dst = sibling(&src, &i18n::tr(&lang(&app), "sem som", "silent"));
+    let (s2, d2) = (src.clone(), dst.clone());
+    let (w, h, dur) = tauri::async_runtime::spawn_blocking(move || videoedit::silent_copy(&s2, &d2)).await.map_err(|e| e.to_string())??;
+    index_new_video(&app, &dst, w, h, dur, "Edição de vídeo")
+}
+
 /// Juntar vídeos pela ordem dada (VID-08).
 #[tauri::command]
 async fn video_join(app: AppHandle, ids: Vec<String>) -> Result<String, String> {
@@ -4165,6 +4175,7 @@ pub fn run() {
             share_email,
             share_system,
             library_rename,
+            video_silent,
             new_blank_image,
             library_duplicate,
             import_snagx,

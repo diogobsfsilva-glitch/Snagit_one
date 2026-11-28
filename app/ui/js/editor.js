@@ -1406,7 +1406,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       }
       if (o.type === 'text' && !o._tool) {
         h += `<label>${t('editor.props.size')} <output>${o.font.size}</output></label><input type="range" min="8" max="160" value="${o.font.size}" data-a="fontsize">
-          <div class="seg"><button data-a="bold" class="${o.font.bold ? 'on' : ''}"><b>${t('editor.props.boldShort')}</b></button><button data-a="italic" class="${o.font.italic ? 'on' : ''}"><i>${t('editor.props.italicShort')}</i></button>
+          <div class="seg"><button data-a="bold" class="${o.font.bold ? 'on' : ''}"><b>${t('editor.props.boldShort')}</b></button><button data-a="italic" class="${o.font.italic ? 'on' : ''}"><i>${t('editor.props.italicShort')}</i></button><button data-a="underline" class="${o.font.underline ? 'on' : ''}" title="${t('editor.props.underline')}"><u>S</u></button><button data-a="strike" class="${o.font.strike ? 'on' : ''}" title="${t('editor.props.strike')}"><s>S</s></button>
           ${['left', 'center', 'right'].map((a) => `<button data-align="${a}" title="${{ left: t('editor.align.left'), center: t('editor.align.center'), right: t('editor.align.right') }[a]}" class="${o.align === a ? 'on' : ''}">${{ left: '⯇', center: '≡', right: '⯈' }[a]}</button>`).join('')}</div>
           <label class="check"><input type="checkbox" data-a="textbg" ${o.background ? 'checked' : ''}> ${t('editor.props.background')}</label>
           <label class="check"><input type="checkbox" data-a="outline" ${o.outline ? 'checked' : ''}> ${t('editor.props.outline')}</label>
@@ -1419,7 +1419,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       if (o.type === 'callout' && !o._tool) {
         h += `<label>${t('editor.props.shape')}</label><div class="seg">${['rounded', 'ellipse', 'rect'].map((f) => `<button data-shape="${f}" class="${o.shape === f ? 'on' : ''}">${SHAPES[f]}</button>`).join('')}</div>
           <label>${t('editor.props.textSize')} <output>${o.font.size}</output></label><input type="range" min="8" max="120" value="${o.font.size}" data-a="fontsize">
-          <div class="seg"><button data-a="bold" class="${o.font.bold ? 'on' : ''}"><b>${t('editor.props.boldShort')}</b></button>${['left', 'center', 'right'].map((a) => `<button data-align="${a}" title="${{ left: t('editor.align.left'), center: t('editor.align.center'), right: t('editor.align.right') }[a]}" class="${o.align === a ? 'on' : ''}">${{ left: '⯇', center: '≡', right: '⯈' }[a]}</button>`).join('')}</div>
+          <div class="seg"><button data-a="bold" class="${o.font.bold ? 'on' : ''}"><b>${t('editor.props.boldShort')}</b></button><button data-a="underline" class="${o.font.underline ? 'on' : ''}" title="${t('editor.props.underline')}"><u>S</u></button><button data-a="strike" class="${o.font.strike ? 'on' : ''}" title="${t('editor.props.strike')}"><s>S</s></button>${['left', 'center', 'right'].map((a) => `<button data-align="${a}" title="${{ left: t('editor.align.left'), center: t('editor.align.center'), right: t('editor.align.right') }[a]}" class="${o.align === a ? 'on' : ''}">${{ left: '⯇', center: '≡', right: '⯈' }[a]}</button>`).join('')}</div>
+          <label>${t('editor.props.valign')}</label><div class="seg">${[['top', '⤒', t('editor.obj.align.top')], ['middle', '↕', t('editor.obj.align.middle')], ['bottom', '⤓', t('editor.obj.align.bottom')]].map(([k, sym, tip]) => `<button data-valign="${k}" title="${tip}" class="${(o.valign || 'middle') === k ? 'on' : ''}">${sym}</button>`).join('')}</div>
           <button data-a="edittext">${t('editor.props.editText')}</button>`;
       }
       if ((o.type === 'magnify' || o.type === 'spotlight') && !o._tool) {
@@ -1561,6 +1562,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (b.dataset.dash) return edit((o) => { o.stroke.dash = b.dataset.dash; });
     if (b.dataset.heads) return edit((o) => { const [s, en] = b.dataset.heads.split(','); o.heads = { start: s, end: en }; });
     if (b.dataset.align) return edit((o) => { o.align = b.dataset.align; });
+    if (b.dataset.valign) return edit((o) => { o.valign = b.dataset.valign; });
     if (b.dataset.mode) return edit((o) => { o.mode = b.dataset.mode; });
     if (b.dataset.seq) return edit((o) => { o.seq = b.dataset.seq; });
     if (b.dataset.eshape) { if (poly) finishPolygon(true); eraseShape = b.dataset.eshape; return renderProps(); }
@@ -1620,6 +1622,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     switch (a) {
       case 'bold': return edit((o) => { o.font.bold = !o.font.bold; });
       case 'italic': return edit((o) => { o.font.italic = !o.font.italic; });
+      case 'underline': return edit((o) => { o.font.underline = !o.font.underline; });
+      case 'strike': return edit((o) => { o.font.strike = !o.font.strike; });
       case 'edittext': return startTextEdit(selected);
       case 'front': return reorder(1);
       case 'back': return reorder(-1);

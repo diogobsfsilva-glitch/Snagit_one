@@ -140,6 +140,17 @@ pub fn keep_ranges(src: &Path, dst: &Path, keep: &[(i64, i64)]) -> Result<(u32, 
     Ok((size.0, size.1, dur))
 }
 
+/// Cópia sem som (P21): o vídeo inteiro, sem a faixa de áudio.
+pub fn silent_copy(src: &Path, dst: &Path) -> Result<(u32, u32, i64), String> {
+    let mut dec = Decoder::open(src, false)?;
+    let size = (dec.width & !1, dec.height & !1);
+    let mut enc = Encoder::new(dst, size.0, size.1, 30, false)?;
+    let dur = dec.duration;
+    let out = copy_ranges(&mut dec, &mut enc, &[(0, dur)], 0, size)?;
+    enc.finish()?;
+    Ok((size.0, size.1, out))
+}
+
 /// Junta vídeos pela ordem dada; o tamanho é o do primeiro (os outros ajustam-se com barras).
 pub fn join(srcs: &[&Path], dst: &Path) -> Result<(u32, u32, i64), String> {
     let mut decs = srcs.iter().map(|p| Decoder::open(p, true)).collect::<Result<Vec<_>, _>>()?;
@@ -285,6 +296,13 @@ mod tests {
         // O fotograma a 0,6 s do corte é o de 1,6 s da origem (k≈48 → vermelho ≈ 192).
         let (_, _, f) = frame_at(&cut, SECOND * 6 / 10).unwrap();
         assert!((f[0] as i32 - 192).abs() < 24, "vermelho {}", f[0]);
+
+        // Cópia sem som: a mesma duração, sem áudio.
+        let mute = dir.join("mute.mp4");
+        let (_, _, md) = silent_copy(&src, &mute).unwrap();
+        let d = Decoder::open(&mute, true).unwrap();
+        assert!(!d.has_audio && (md - SECOND * 2).abs() < SECOND / 10, "sem som: áudio {} duração {md}", d.has_audio);
+        drop(d);
 
         // Juntar a origem com o corte: 3 s.
         let joined = dir.join("j.mp4");

@@ -578,6 +578,16 @@ export function layoutText(ctx, o) {
   return { lines, lh, padX };
 }
 
+/** Sublinhado e rasurado (P21): um traço por baixo ou a meio de cada linha, da largura do texto. */
+function decorate(ctx, o, line, ax, y) {
+  const f = o.font; if (!f.underline && !f.strike) return;
+  const w = ctx.measureText(line).width, align = ctx.textAlign;
+  const x0 = align === 'center' ? ax - w / 2 : align === 'right' ? ax - w : ax;
+  ctx.save(); ctx.strokeStyle = o.color; ctx.lineWidth = Math.max(1, f.size / 14); ctx.setLineDash([]);
+  for (const at of [f.underline && 0.95, f.strike && 0.55].filter(Boolean)) { ctx.beginPath(); ctx.moveTo(x0, y + f.size * at); ctx.lineTo(x0 + w, y + f.size * at); ctx.stroke(); }
+  ctx.restore();
+}
+
 function drawText(ctx, o, k) {
   const { lines, lh, padX } = layoutText(ctx, o);
   if (o.background) {
@@ -593,6 +603,7 @@ function drawText(ctx, o, k) {
     const y = top + i * lh + (lh - o.font.size) / 2;
     if (o.outline) { ctx.lineWidth = Math.max(2 * k, o.font.size / 7); ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(l, ax, y); }
     ctx.fillStyle = o.color; ctx.fillText(l, ax, y);
+    decorate(ctx, o, l, ax, y);
   });
 }
 
@@ -622,11 +633,12 @@ function drawCallout(ctx, o, k) {
   const pad = o.font.size * 0.6;
   const inner = { ...o, x: x + pad, w: Math.max(o.font.size, w - pad * 2), background: null, outline: false };
   const { lines, lh } = layoutText(ctx, inner);
-  const total = lines.length * lh, top = cy - total / 2;
+  // Alinhamento vertical (P21): em cima, ao meio (omissão) ou em baixo do balão.
+  const total = lines.length * lh, top = o.valign === 'top' ? y + pad : o.valign === 'bottom' ? y + h - pad - total : cy - total / 2;
   ctx.save();
   ctx.fillStyle = o.color; ctx.textBaseline = 'top';
   ctx.textAlign = o.align || 'center';
   const axx = o.align === 'left' ? x + pad : o.align === 'right' ? x + w - pad : cx;
-  lines.forEach((l, i) => ctx.fillText(l, axx, top + i * lh + (lh - o.font.size) / 2));
+  lines.forEach((l, i) => { const ly = top + i * lh + (lh - o.font.size) / 2; ctx.fillText(l, axx, ly); decorate(ctx, o, l, axx, ly); });
   ctx.restore();
 }

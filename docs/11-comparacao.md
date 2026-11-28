@@ -230,8 +230,8 @@ Recorte:
 | Reverter para o guardado e para a captura original (Editar) | ✅ reverter para o original (P19); o guardado é o próprio desfazer |
 | Duplicar uma captura (Arquivo) | ✅ ⧉ no cartão (P18) |
 | Partilha do sistema: AirDrop, Mail, Mensagens, Notas, Fotografias, Lembretes… (Compartilhar) | ✅ «Partilhar com o sistema…» no macOS (`NSSharingServicePicker`), ensaiada à mão; no Windows falta, por compilar e ensaiar no CI (P20) |
-| Vídeo: velocidade de reprodução, silenciar e «criar cópia sem som» (Vídeo) | ⬜ (P21) |
-| Texto sublinhado e rasurado, alinhamento vertical (Texto) | ⬜ negrito, itálico e alinhamento horizontal (P21) |
+| Vídeo: velocidade de reprodução, silenciar e «criar cópia sem som» (Vídeo) | ✅ velocidade e silêncio na pré-visualização, «Cópia sem som» (P21) |
+| Texto sublinhado e rasurado, alinhamento vertical (Texto) | ✅ sublinhado e rasurado no texto e no balão; alinhamento vertical no balão (P21) |
 | Slack, Teams, YouTube, Box, Google Drive, Dropbox, Screencast, Camtasia (Compartilhar); «Assets» online; ligar um telemóvel | ⛔ serviços externos e nuvem, adiados |
 
 ## 5. Propostas, por valor e esforço
@@ -258,7 +258,7 @@ Recorte:
 | ✅ P18 (macOS) | **Integração no sistema**: mudar o nome e duplicar na biblioteca, abrir imagens a partir do Finder/Explorador | médio | baixo–médio | as associações mexem na configuração do Tauri |
 | ✅ P19 | **Objetos**: agrupar, bloquear, alinhar entre si, achatar/desachatar, colar no mesmo lugar, selecionar todos, reverter para a captura original | médio | médio | |
 | ✅ P20 (macOS) | **Partilha do sistema** (macOS: AirDrop, Mensagens, Notas, Fotografias…; Windows: Partilhar) | médio | baixo–médio | `NSSharingServicePicker` / `DataTransferManager` |
-| P21 | **Pormenores**: velocidade e silêncio no vídeo, cópia sem som; texto sublinhado e rasurado, alinhamento vertical | baixo | baixo | |
+| ✅ P21 | **Pormenores**: velocidade e silêncio no vídeo, cópia sem som; texto sublinhado e rasurado, alinhamento vertical | baixo | baixo | |
 
 **Fora de âmbito (decisões em vigor):** link de partilha com comentários e coleções (SHR-01), serviços
 na nuvem (OUT-07), legendas e capítulos com IA, fundo da webcam (VID-10), recursos online e a ligação
