@@ -47,9 +47,9 @@ export function addStep(doc) {
 }
 
 /** Guia a partir de um documento de passos (STP-02 → TPL-02): um passo por página. */
-export function fromSteps(n, title = '') {
+export function fromSteps(n, title = '', notes = []) {
   const doc = instantiate({ id: 'guide', accent: '#E5484D', blocks: [{ kind: 'title' }, { kind: 'text' }] }, title);
-  for (let i = 0; i < n; i++) doc.blocks.push({ kind: 'step', text: '', slot: `page:${i}` });
+  for (let i = 0; i < n; i++) doc.blocks.push({ kind: 'step', text: notes[i] || '', slot: `page:${i}` });
   return doc;
 }
 

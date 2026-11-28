@@ -600,6 +600,8 @@ export default {
   'settings.mode.steps': 'Passos (um passo por clique)',
   'editor.pages': 'Páginas',
   'editor.page': 'Página {n}',
+  'editor.page.note': 'Texto do passo',
+  'editor.page.note.placeholder': 'Ex.: Clicar em «Guardar».',
   'editor.page.left': 'Mover a página para a esquerda',
   'editor.page.right': 'Mover a página para a direita',
   'editor.page.delete': 'Apagar esta página',

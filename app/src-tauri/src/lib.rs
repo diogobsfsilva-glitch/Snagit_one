@@ -1716,6 +1716,8 @@ fn selftest_hdr() -> Value {
 struct StepShot {
     img: image::RgbaImage,
     at: (i32, i32),
+    /// Texto automático do passo («Clicar em «Guardar».»), a partir do elemento clicado.
+    note: String,
 }
 
 /// Captura a janela onde se clicou (recortada ao monitor) e a posição do clique dentro dela.
@@ -1733,7 +1735,7 @@ fn capture_step(c: steps::Click, allow_own: bool) -> Option<StepShot> {
         return None;
     }
     let img = image::imageops::crop_imm(&full, x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32).to_image();
-    Some(StepShot { img, at: (c.x - mx - x0, c.y - my - y0) })
+    Some(StepShot { img, at: (c.x - mx - x0, c.y - my - y0), note: String::new() })
 }
 
 /// Documento com uma página por passo e o marcador numerado no ponto do clique (STP-02).
@@ -1754,6 +1756,12 @@ fn build_steps_doc(shots: &[StepShot], source: Source) -> Result<Document, Strin
         let (w, h) = rgba(s);
         doc.add_page(&Rgba { width: w, height: h, data: s.img.as_raw() }, 1.0, vec![marker(i + 1, s.at)])?;
     }
+    // Texto de cada passo (P3): editável no Estúdio e usado nas exportações e no guia.
+    for ((_, p), s) in doc.pages.iter_mut().zip(shots) {
+        if !s.note.is_empty() {
+            p["note"] = json!(s.note);
+        }
+    }
     Ok(doc)
 }
 
@@ -1763,7 +1771,10 @@ fn collect_steps(app: &AppHandle, hook: &steps::Hook, allow_own: bool) -> Vec<St
     let mut shots = Vec::new();
     while st.steps_ctl.load(Ordering::SeqCst) == scrollcap::RUNNING && shots.len() < 100 {
         let Ok(c) = hook.clicks.recv_timeout(Duration::from_millis(100)) else { continue };
-        if let Some(s) = capture_step(c, allow_own) {
+        // O elemento lê-se antes da captura: logo a seguir ao clique o ecrã pode mudar (um menu fecha…).
+        let el = uia::element_at(c.x, c.y);
+        if let Some(mut s) = capture_step(c, allow_own) {
+            s.note = uia::step_text(el, &lang(app));
             shots.push(s);
             st.steps_count.store(shots.len() as u32, Ordering::SeqCst);
             let _ = app.emit_to("steps-hud", "steps:count", shots.len());
@@ -1897,7 +1908,9 @@ fn selftest_steps(app: &AppHandle) -> Value {
             let (ex, ey) = (c.x - pos.x, c.y - pos.y);
             x >= 0 && y >= 0 && (x as u32) < s.img.width() && (y as u32) < s.img.height() && (x - ex).abs() <= 12 && y >= ey && y - ey <= 60
         });
-        Ok(json!({ "pages": doc.pages.len(), "markers": offsets, "pass": doc.pages.len() == 3 && labels_ok && inside }))
+        let notes: Vec<Value> = doc.pages.iter().map(|(_, p)| p["note"].clone()).collect();
+        let notes_ok = notes.iter().all(|n| n.as_str().is_some_and(|t| t.ends_with('.')));
+        Ok(json!({ "pages": doc.pages.len(), "markers": offsets, "notes": notes, "pass": doc.pages.len() == 3 && labels_ok && inside && notes_ok }))
     };
     run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
 }

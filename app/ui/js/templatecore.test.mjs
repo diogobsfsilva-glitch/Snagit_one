@@ -40,6 +40,9 @@ assert.equal(L.height, L.items.at(-1).rect.y + L.items.at(-1).rect.h + 48);
 
 // Passos: a imagem fica abaixo do texto e o distintivo à esquerda.
 const g = fromSteps(3, 'Guia');
+const gn = fromSteps(2, 'Guia', ['Clicar em «Guardar».']);
+assert.equal(gn.blocks.filter((b) => b.kind === 'step')[0].text, 'Clicar em «Guardar».');
+assert.equal(gn.blocks.filter((b) => b.kind === 'step')[1].text, '');
 assert.deepEqual(g.blocks.filter((b) => b.kind === 'step').map((b) => b.slot), ['page:0', 'page:1', 'page:2']);
 g.blocks[2].text = 'Abra o menu';
 const G = layoutBlocks(g, { measure, imageSize: () => [800, 600] });

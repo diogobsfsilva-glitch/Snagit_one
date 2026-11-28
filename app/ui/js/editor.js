@@ -887,6 +887,10 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     const border = fx('border'), shadow = fx('shadow'), edge = fx('edge'), wm = fx('watermark'), cap = fx('caption'), persp = fx('perspective'), curl = fx('curl');
     const adj = { brightness: 100, contrast: 100, saturation: 100, grayscale: false, invert: false, sepia: 0, blur: 0, sharpen: 0, replace: [], ...page.background.adjust };
     const theme = currentTheme();
+    // Texto do passo (P3): preenchido no modo passos a partir do elemento clicado, editável aqui.
+    if (!o && (pages.length > 1 || page.note)) {
+      h += `<h3>${t('editor.page.note')}</h3><textarea data-a="pagenote" rows="2" style="width:100%" placeholder="${escAttr(t('editor.page.note.placeholder'))}">${escAttr(page.note || '')}</textarea>`;
+    }
     h += `<h3>${t('editor.redact')}</h3>` + (() => {
       if (!redactScan) return `<button data-a="redactscan">${t('editor.redact.scan')}</button><p class="hint">${t('editor.redact.hint')}</p>`;
       if (redactScan.busy) return `<p class="hint">${t('editor.redact.busy')}</p>`;
@@ -1024,6 +1028,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     const v = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
     const out = el.previousElementSibling?.querySelector?.('output');
     switch (a) {
+      // Sem voltar a desenhar o painel (perderia o foco do campo): só marcar e gravar mais tarde.
+      case 'pagenote': page.note = v; dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(save, 700); return;
       case 'color': return edit((o) => { setColor(o, v.toUpperCase() + 'FF'); });
       case 'magscale': return edit((o) => { o.scale = v; });
       case 'dim': return edit((o) => { o.dim = v / 100; });
@@ -1120,6 +1126,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     get meta() { return meta; },
     get page() { return page; },
     get pageCount() { return pages.length; },
+    /** Texto de cada página (P3), pela ordem do documento; vazio onde não houver. */
+    get pageNotes() { return pages.map((p, i) => ((i === pageIndex ? page : p)?.note || '').trim()); },
     get pageIndex() { return pageIndex; },
     goPage,
     /** Todas as páginas em PNG, pela ordem do documento (STP-02). */

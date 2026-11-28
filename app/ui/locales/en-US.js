@@ -598,6 +598,8 @@ export default {
   'settings.mode.steps': 'Steps (one step per click)',
   'editor.pages': 'Pages',
   'editor.page': 'Page {n}',
+  'editor.page.note': 'Step text',
+  'editor.page.note.placeholder': 'E.g. Click “Save”.',
   'editor.page.left': 'Move the page left',
   'editor.page.right': 'Move the page right',
   'editor.page.delete': 'Delete this page',

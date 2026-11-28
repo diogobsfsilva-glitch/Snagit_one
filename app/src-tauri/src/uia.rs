@@ -49,6 +49,183 @@ pub fn normalize_url(v: &str) -> Option<String> {
     }
 }
 
+/// Papel do elemento onde se clicou (para o texto automático do passo, `docs/11` P3).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Role {
+    Button,
+    MenuItem,
+    Tab,
+    CheckBox,
+    Radio,
+    TextField,
+    Link,
+    ListItem,
+    ComboBox,
+    Other,
+}
+
+/// Elemento sob o ponto (píxeis físicos do ecrã): papel e nome. Nos campos de texto usa só o rótulo,
+/// nunca o que lá está escrito.
+pub fn element_at(x: i32, y: i32) -> Option<(Role, String)> {
+    imp_element::element_at(x, y)
+}
+
+/// Texto do passo a partir do elemento clicado: «Clicar em «Guardar».», «Escolher «Abrir» no menu.»…
+pub fn step_text(el: Option<(Role, String)>, lang: &str) -> String {
+    let en = lang.starts_with("en");
+    let (role, raw) = el.unwrap_or((Role::Other, String::new()));
+    // Uma linha, sem espaços repetidos, até 60 caracteres.
+    let mut name: String = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    if name.chars().count() > 60 {
+        name = name.chars().take(59).collect::<String>() + "…";
+    }
+    let q = |n: &str| if en { format!("“{n}”") } else { format!("«{n}»") };
+    let text = match (role, name.is_empty(), en) {
+        (Role::Button, false, false) => format!("Clicar em {}", q(&name)),
+        (Role::Button, false, true) => format!("Click {}", q(&name)),
+        (Role::MenuItem, false, false) => format!("Escolher {} no menu", q(&name)),
+        (Role::MenuItem, false, true) => format!("Choose {} in the menu", q(&name)),
+        (Role::Tab, false, false) => format!("Abrir o separador {}", q(&name)),
+        (Role::Tab, false, true) => format!("Open the {} tab", q(&name)),
+        (Role::CheckBox, false, false) => format!("Clicar na caixa {}", q(&name)),
+        (Role::CheckBox, false, true) => format!("Click the {} checkbox", q(&name)),
+        (Role::Radio, false, false) => format!("Escolher a opção {}", q(&name)),
+        (Role::Radio, false, true) => format!("Select the {} option", q(&name)),
+        (Role::TextField, false, false) => format!("Clicar no campo {}", q(&name)),
+        (Role::TextField, false, true) => format!("Click the {} field", q(&name)),
+        (Role::Link, false, false) => format!("Clicar na ligação {}", q(&name)),
+        (Role::Link, false, true) => format!("Click the {} link", q(&name)),
+        (Role::ListItem, false, false) => format!("Escolher {} na lista", q(&name)),
+        (Role::ListItem, false, true) => format!("Choose {} in the list", q(&name)),
+        (Role::ComboBox, false, false) => format!("Abrir a lista {}", q(&name)),
+        (Role::ComboBox, false, true) => format!("Open the {} list", q(&name)),
+        (Role::Other, false, false) => format!("Clicar em {}", q(&name)),
+        (Role::Other, false, true) => format!("Click {}", q(&name)),
+        (Role::TextField, true, false) => "Clicar no campo de texto".into(),
+        (Role::TextField, true, true) => "Click the text field".into(),
+        (Role::Button, true, false) => "Clicar no botão".into(),
+        (Role::Button, true, true) => "Click the button".into(),
+        (_, true, false) => "Clicar aqui".into(),
+        (_, true, true) => "Click here".into(),
+    };
+    text + "."
+}
+
+#[cfg(windows)]
+mod imp_element {
+    use super::Role;
+    use windows::Win32::Foundation::POINT;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+    use windows::Win32::UI::Accessibility::*;
+
+    pub fn element_at(x: i32, y: i32) -> Option<(Role, String)> {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+            let walker = uia.ControlViewWalker().ok()?;
+            let mut el = uia.ElementFromPoint(POINT { x, y }).ok()?;
+            // O texto de um botão é muitas vezes um filho sem papel: subir até 3 níveis.
+            let mut fallback = String::new();
+            for _ in 0..3 {
+                let ct = el.CurrentControlType().ok()?;
+                let name = el.CurrentName().map(|b| b.to_string()).unwrap_or_default();
+                let role = if ct == UIA_ButtonControlTypeId || ct == UIA_SplitButtonControlTypeId {
+                    Role::Button
+                } else if ct == UIA_MenuItemControlTypeId {
+                    Role::MenuItem
+                } else if ct == UIA_TabItemControlTypeId {
+                    Role::Tab
+                } else if ct == UIA_CheckBoxControlTypeId {
+                    Role::CheckBox
+                } else if ct == UIA_RadioButtonControlTypeId {
+                    Role::Radio
+                } else if ct == UIA_EditControlTypeId {
+                    Role::TextField
+                } else if ct == UIA_HyperlinkControlTypeId {
+                    Role::Link
+                } else if ct == UIA_ListItemControlTypeId || ct == UIA_TreeItemControlTypeId || ct == UIA_DataItemControlTypeId {
+                    Role::ListItem
+                } else if ct == UIA_ComboBoxControlTypeId {
+                    Role::ComboBox
+                } else {
+                    Role::Other
+                };
+                if role != Role::Other {
+                    return Some((role, if name.trim().is_empty() { fallback } else { name }));
+                }
+                if fallback.is_empty() {
+                    fallback = name;
+                }
+                el = walker.GetParentElement(&el).ok()?;
+            }
+            Some((Role::Other, fallback))
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+mod imp_element {
+    use super::Role;
+    use crate::ax::El;
+
+    fn role_of(el: &El) -> Role {
+        match el.role().as_str() {
+            "AXButton" | "AXMenuButton" => Role::Button,
+            "AXMenuItem" | "AXMenuBarItem" => Role::MenuItem,
+            "AXRadioButton" if el.string("AXSubrole").as_deref() == Some("AXTabButton") => Role::Tab,
+            "AXRadioButton" => Role::Radio,
+            "AXCheckBox" => Role::CheckBox,
+            "AXTextField" | "AXTextArea" | "AXSearchField" => Role::TextField,
+            "AXLink" => Role::Link,
+            "AXRow" | "AXCell" | "AXOutlineRow" => Role::ListItem,
+            "AXPopUpButton" | "AXComboBox" => Role::ComboBox,
+            _ => Role::Other,
+        }
+    }
+
+    /// Nome visível: título, descrição ou, num texto estático, o próprio texto. Nunca o valor de um campo.
+    fn name_of(el: &El, role: Role) -> String {
+        let mut keys = vec!["AXTitle", "AXDescription"];
+        match role {
+            Role::TextField => keys.push("AXPlaceholderValue"),
+            Role::Other if el.role() == "AXStaticText" => keys.push("AXValue"),
+            _ => {}
+        }
+        keys.into_iter().filter_map(|k| el.string(k)).find(|s| !s.trim().is_empty()).unwrap_or_default()
+    }
+
+    pub fn element_at(x: i32, y: i32) -> Option<(Role, String)> {
+        if !crate::ax::trusted() {
+            return None;
+        }
+        let (px, py) = crate::scroll::to_points(x, y);
+        let mut el = El::system()?.at(px, py)?;
+        // O texto de um botão é muitas vezes um filho (texto estático, imagem): subir até 3 níveis.
+        let mut fallback = String::new();
+        for _ in 0..3 {
+            let role = role_of(&el);
+            let name = name_of(&el, role);
+            if role != Role::Other {
+                return Some((role, if name.trim().is_empty() { fallback } else { name }));
+            }
+            if fallback.is_empty() {
+                fallback = name;
+            }
+            let Some(parent) = el.child("AXParent") else { break };
+            el = parent;
+        }
+        Some((Role::Other, fallback))
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
+mod imp_element {
+    use super::Role;
+    pub fn element_at(_x: i32, _y: i32) -> Option<(Role, String)> {
+        None
+    }
+}
+
 #[cfg(windows)]
 pub fn scan(hwnd: isize, want_url: bool) -> Scan {
     imp::scan(hwnd, want_url).unwrap_or_default()
@@ -204,6 +381,20 @@ mod tests {
         assert!(is_browser("Firefox"));
         assert!(is_browser("Safari"));
         assert!(!is_browser("Bloco de notas"));
+    }
+
+    #[test]
+    fn texto_dos_passos() {
+        let el = |r, n: &str| Some((r, n.to_string()));
+        assert_eq!(step_text(el(Role::Button, "Guardar"), "pt-PT"), "Clicar em «Guardar».");
+        assert_eq!(step_text(el(Role::Button, "Save"), "en-US"), "Click “Save”.");
+        assert_eq!(step_text(el(Role::MenuItem, "  Abrir\n ficheiro  "), "pt-PT"), "Escolher «Abrir ficheiro» no menu.");
+        assert_eq!(step_text(el(Role::Tab, "Geral"), "pt-PT"), "Abrir o separador «Geral».");
+        assert_eq!(step_text(el(Role::TextField, ""), "pt-PT"), "Clicar no campo de texto.");
+        assert_eq!(step_text(None, "pt-PT"), "Clicar aqui.");
+        assert_eq!(step_text(None, "en-US"), "Click here.");
+        let long = step_text(el(Role::Link, &"a".repeat(80)), "pt-PT");
+        assert!(long.contains(&format!("{}…»", "a".repeat(59))), "{long}");
     }
 
     #[test]

@@ -43,8 +43,11 @@ impl El {
         CFRetained::as_ptr(&self.0).as_ptr() as *const c_void
     }
 
+    /// Todo o sistema (para o elemento num ponto), com o mesmo limite de espera curto.
     pub fn system() -> Option<El> {
-        El::take(unsafe { AXUIElementCreateSystemWide() })
+        let el = El::take(unsafe { AXUIElementCreateSystemWide() })?;
+        unsafe { AXUIElementSetMessagingTimeout(el.raw(), 0.25) };
+        Some(el)
     }
 
     /// Aplicação do processo `pid`, com um limite de espera curto (uma app presa não prende a captura).

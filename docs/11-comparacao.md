@@ -77,7 +77,7 @@ Legenda: ✅ igual ou melhor · 🟡 parcial · ⬜ em falta · ⛔ fora de âmb
 | Funcionalidade | Original | Recorte |
 |---|---|---|
 | Um passo por clique, numerado | ✅ | ✅ |
-| Texto do passo preenchido automaticamente | sim (o modelo aceita textos longos) | ⬜ o texto fica vazio (P3) |
+| Texto do passo preenchido automaticamente | sim (o modelo aceita textos longos) | ✅ (P3) a partir do elemento clicado; editável |
 | Cursor editável dentro do guia | sim (2025.3) | 🟡 o marcador do clique é editável; o cursor nos passos está por confirmar |
 | Anotações presas à secção, acompanham reordenar/apagar | sim (2025.2, Windows) | 🟡 cada passo é uma página; as anotações ficam na página, não há reordenação entre secções do guia |
 | Exportar PDF | sim | ✅ (também pesquisável) |
@@ -161,7 +161,7 @@ cursor» desligado, falhas com monitores HDR e o cursor capturado com um bocado 
 |---|---|---|---|---|
 | **P1** | **Modo passos e menus em cascata no macOS** | alto | médio | Cliques globais por `CGEventTap` (pede Acessibilidade, já tratada); janela sob o clique pelo `ax.rs`/xcap; captura pelo ScreenCaptureKit. Menus: janelas de menu na camada de menus do ScreenCaptureKit. Fecha o M6-B de verdade |
 | **P2** ✅ | **Saídas editáveis do guia**: Markdown, Word (`.docx`) e PowerPoint (`.pptx`), um diapositivo por passo — **feito** (`office.rs`; validado com o `textutil` e o Quick Look do macOS) | alto | médio | Os três são ZIP + XML ou texto: dá com o `zip` que já existe, sem dependências novas. O Keynote e o Pages abrem `.pptx`/`.docx` |
-| **P3** | **Texto automático do passo** a partir do elemento clicado (p. ex. «Clicar em "Guardar"») | alto | médio | O nome e o papel do elemento já vêm da UI Automation / Acessibilidade (`uia.rs`, `ax.rs`); texto em pt-PT e en-US |
+| **P3** ✅ | **Texto automático do passo** a partir do elemento clicado (p. ex. «Clicar em "Guardar"») — **feito** (`uia::element_at` + `step_text`, campo `note` da página) | alto | médio | O nome e o papel do elemento já vêm da UI Automation / Acessibilidade (`uia.rs`, `ax.rs`); texto em pt-PT e en-US |
 | P4 | Ocultação: escolher **ocultar a preto, desfocar ou pixelizar**; **moradas** (códigos postais portugueses, «Rua», «Av.», números de porta); **aplicar a várias capturas** escolhidas na biblioteca | médio | baixo–médio | Tudo local, sem IA |
 | P5 | Requisitos v1 em falta: **intervalo** (CAP-05), **dimensões exatas** (CAP-13: campos L×A e tamanhos guardados) e **cortar fora** (RS-03, com as arestas que já existem) | médio | baixo cada | Fecham a v1 |
 | P6 | **Ensaios de robustez** sugeridos pelas correções da original: biblioteca em pasta sincronizada (OneDrive, Dropbox, iCloud), sair durante a gravação automática, passos sem cursor, monitores HDR | médio | baixo | Acrescentar ao autoteste onde der |

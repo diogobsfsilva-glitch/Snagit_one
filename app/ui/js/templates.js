@@ -213,7 +213,7 @@ export function createTemplates(dialog, { toast, getSteps = () => null }) {
       try {
         const blobs = await steps.render();
         sources = new Map(await Promise.all(blobs.map(async (b, i) => [`page:${i}`, await createImageBitmap(b)])));
-        doc = fromSteps(blobs.length, steps.name || '');
+        doc = fromSteps(blobs.length, steps.name || '', steps.notes || []);
         editor();
       } catch (x) { el.disabled = false; toast(t('tpl.error', { error: x.message || x }), 'err'); }
       return;

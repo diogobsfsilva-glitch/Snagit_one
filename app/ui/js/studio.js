@@ -54,7 +54,7 @@ const combine = createCombine($('#combine'), { toast: (m, k) => toast(m, k) });
 const batch = createBatch($('#batch'), { toast: (m, k) => toast(m, k) });
 const templates = createTemplates($('#templates'), {
   toast: (m, k) => toast(m, k),
-  getSteps: () => (editor.page && editor.pageCount > 1 ? { n: editor.pageCount, name: editor.name, render: () => editor.renderAllPng() } : null),
+  getSteps: () => (editor.page && editor.pageCount > 1 ? { n: editor.pageCount, name: editor.name, notes: editor.pageNotes, render: () => editor.renderAllPng() } : null),
 });
 $('#templates-btn').addEventListener('click', () => templates.open());
 const webcam = createWebcam($('#webcam'), { toast: (m, k) => toast(m, k) });
@@ -126,12 +126,16 @@ $('#export-menu').addEventListener('click', async (e) => {
 });
 const blobToDataUrl = (b) => new Promise((ok, err) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = err; r.readAsDataURL(b); });
 /** Documento HTML autónomo: uma secção por página, com o título e as imagens embutidas. */
-export async function htmlDocument(name, blobs) {
+/** Título de cada página nas exportações: «1. Clicar em …» quando há texto do passo, senão «Página 1». */
+export function pageHeadings(notes, n) {
+  return Array.from({ length: n }, (_, i) => (notes[i] ? `${i + 1}. ${notes[i]}` : t('editor.page', { n: i + 1 })));
+}
+export async function htmlDocument(name, blobs, headings = pageHeadings([], blobs.length)) {
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
   const sections = [];
   for (let i = 0; i < blobs.length; i++) {
-    const label = blobs.length > 1 ? `<h2>${esc(t('editor.page', { n: i + 1 }))}</h2>` : '';
-    sections.push(`<section>${label}<img src="${await blobToDataUrl(blobs[i])}" alt="${esc(t('editor.page', { n: i + 1 }))}"></section>`);
+    const label = blobs.length > 1 || headings[i] !== t('editor.page', { n: i + 1 }) ? `<h2>${esc(headings[i])}</h2>` : '';
+    sections.push(`<section>${label}<img src="${await blobToDataUrl(blobs[i])}" alt="${esc(headings[i])}"></section>`);
   }
   return `<!doctype html><html lang="${document.documentElement.lang || 'pt-PT'}"><head><meta charset="utf-8"><title>${esc(name)}</title>`
     + '<style>body{font-family:system-ui,sans-serif;max-width:1100px;margin:32px auto;padding:0 16px;color:#1d1d1f}h1{font-size:26px}h2{font-size:18px;margin:28px 0 10px}img{max-width:100%;border:1px solid #ddd;border-radius:6px}</style>'
@@ -141,14 +145,14 @@ async function exportAs(format) {
   try {
     if (format === 'html') {
       const blobs = await editor.renderAllPng();
-      const path = await invoke('save_text_file', { name: editor.name || 'recorte', content: await htmlDocument(editor.name || 'recorte', blobs), filter: 'HTML', ext: 'html' });
+      const path = await invoke('save_text_file', { name: editor.name || 'recorte', content: await htmlDocument(editor.name || 'recorte', blobs, pageHeadings(editor.pageNotes, blobs.length)), filter: 'HTML', ext: 'html' });
       if (path) toast(t('common.exported', { path }));
       return;
     }
     // Documentos editáveis (guia de passos): uma secção ou diapositivo por página, com título editável.
     if (format === 'docx' || format === 'pptx' || format === 'md') {
       const blobs = await editor.renderAllPng();
-      const headings = blobs.map((_, i) => t('editor.page', { n: i + 1 }));
+      const headings = pageHeadings(editor.pageNotes, blobs.length);
       const name = editor.name || 'recorte';
       const path = await invokeRaw('export_document', await packBlobs(blobs), {
         'x-kind': format, 'x-name': encodeURIComponent(name), 'x-title': encodeURIComponent(name), 'x-headings': encodeURIComponent(JSON.stringify(headings)),
