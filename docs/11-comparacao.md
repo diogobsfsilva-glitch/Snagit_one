@@ -169,6 +169,13 @@ retângulo); destaque com «Desfocar à volta» (sozinho ou com o escurecer); in
 título da janela, o URL (só se as definições de privacidade os guardaram) e o sistema (`source.os`,
 com a versão no macOS e só o nome no Windows).
 
+### Restantes secções (mesma página)
+
+Tudo o resto existe, salvo o que está adiado por decisão (fundo da webcam VID-10, nuvem OUT-07, link de
+partilha SHR-01, IA). Completado: a biblioteca filtra por período (hoje, 7 dias, este mês, mais antigas)
+e por site (anfitrião do URL guardado), e ordena por data ou por nome. Não se exporta `.snagx` (só se
+importa): o `.rcx` já serve os dois sistemas.
+
 ## 5. Propostas, por valor e esforço
 
 | # | Proposta | Valor | Esforço | Notas |

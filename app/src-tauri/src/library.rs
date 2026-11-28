@@ -41,13 +41,34 @@ pub struct Query {
     pub tag: Option<String>,
     #[serde(default)]
     pub limit: Option<u32>,
+    /// Período: data local «AAAA-MM-DD» (inclusive) e antes de (exclusive), comparadas com `created_at`.
+    #[serde(default)]
+    pub since: Option<String>,
+    #[serde(default)]
+    pub before: Option<String>,
+    /// Site (anfitrião sem «www.», como em `Facets::sites`).
+    #[serde(default)]
+    pub site: Option<String>,
+    /// "newest" (omissão), "oldest" ou "name".
+    #[serde(default)]
+    pub sort: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct Facets {
     pub apps: Vec<(String, u32)>,
     pub tags: Vec<(String, u32)>,
+    /// Sites das capturas com URL guardado (anfitrião sem «www.»), dos mais frequentes para os menos.
+    pub sites: Vec<(String, u32)>,
     pub total: u32,
+}
+
+/// Anfitrião de um URL, em minúsculas e sem «www.» («https://www.exemplo.pt/a» → «exemplo.pt»).
+pub fn site_of(url: &str) -> Option<String> {
+    let rest = url.split_once("://")?.1;
+    let host = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?.split(':').next()?.to_ascii_lowercase();
+    let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
+    (!host.is_empty()).then_some(host)
 }
 
 pub struct Library {
@@ -208,18 +229,27 @@ impl Library {
 
     pub fn query(&self, q: &Query) -> Result<Vec<Item>, String> {
         let like = format!("%{}%", q.text.trim());
+        let order = match q.sort.as_deref() {
+            Some("name") => "name COLLATE NOCASE ASC",
+            Some("oldest") => "created_at ASC",
+            _ => "created_at DESC",
+        };
+        // ponytail: o site compara-se com LIKE sobre o URL (com e sem «www.»); uma coluna própria se a
+        // biblioteca crescer ao ponto de isto pesar.
         let mut st = self
             .conn
-            .prepare(
+            .prepare(&format!(
                 "SELECT id,path,name,kind,created_at,modified_at,width,height,app,tags,duration_ms FROM items
                  WHERE (?1 = '%%' OR name LIKE ?1 OR app LIKE ?1 OR title LIKE ?1 OR url LIKE ?1 OR tags LIKE ?1 OR ocr_text LIKE ?1)
                    AND (?2 IS NULL OR kind = ?2) AND (?3 IS NULL OR app = ?3)
                    AND (?4 IS NULL OR tags LIKE '%\"' || ?4 || '\"%')
-                 ORDER BY created_at DESC LIMIT ?5",
-            )
+                   AND (?6 IS NULL OR created_at >= ?6) AND (?7 IS NULL OR created_at < ?7)
+                   AND (?8 IS NULL OR url LIKE '%://' || ?8 || '/%' OR url LIKE '%://' || ?8 OR url LIKE '%://www.' || ?8 || '/%' OR url LIKE '%://www.' || ?8)
+                 ORDER BY {order} LIMIT ?5"
+            ))
             .map_err(|e| e.to_string())?;
         let rows = st
-            .query_map(params![like, q.kind, q.app, q.tag, q.limit.unwrap_or(500)], |r| {
+            .query_map(params![like, q.kind, q.app, q.tag, q.limit.unwrap_or(500), q.since, q.before, q.site], |r| {
                 Ok(Item {
                     id: r.get(0)?,
                     path: r.get(1)?,
@@ -254,8 +284,17 @@ impl Library {
                 *counts.entry(t).or_default() += 1;
             }
         }
+        let mut sites = std::collections::BTreeMap::<String, u32>::new();
+        let mut st = self.conn.prepare("SELECT url FROM items WHERE url <> ''").map_err(|e| e.to_string())?;
+        for r in st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())? {
+            if let Some(s) = site_of(&r.map_err(|e| e.to_string())?) {
+                *sites.entry(s).or_default() += 1;
+            }
+        }
+        let mut sites: Vec<(String, u32)> = sites.into_iter().collect();
+        sites.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
         let total = self.conn.query_row("SELECT COUNT(*) FROM items", [], |r| r.get(0)).map_err(|e| e.to_string())?;
-        Ok(Facets { apps, tags: counts.into_iter().collect(), total })
+        Ok(Facets { apps, tags: counts.into_iter().collect(), sites, total })
     }
 
     pub fn thumbnail(&self, id: &str) -> Option<Vec<u8>> {
@@ -469,5 +508,35 @@ mod tests {
         std::fs::create_dir_all(lib_dir.join("d.rcx/x")).unwrap();
         assert!(doc.save(&lib_dir.join("d.rcx")).is_err());
         assert!(!std::fs::read_dir(&lib_dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".tmp") && e.path() != fresh));
+    }
+
+    /// Filtros por período e por site, e as três ordenações.
+    #[test]
+    fn periodo_site_e_ordem() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib_dir = dir.path().join("lib");
+        let mut lib = Library::open(&dir.path().join("idx.sqlite"), lib_dir.clone()).unwrap();
+        let px = vec![60u8; 8 * 8 * 4];
+        for (name, when, url) in [
+            ("b-hoje", "2026-11-28T10:00:00+00:00", "https://www.exemplo.pt/fatura?x=1"),
+            ("a-semana", "2026-11-23T09:00:00+00:00", "https://exemplo.pt"),
+            ("c-antiga", "2026-10-02T09:00:00+00:00", "http://outro.test:8080/a"),
+        ] {
+            let mut doc = Document::from_capture(&Rgba { width: 8, height: 8, data: &px }, 1.0, None, Source { url: url.into(), ..Default::default() }, "t").unwrap();
+            doc.meta.created_at = when.into();
+            doc.save(&lib_dir.join(format!("{name}.rcx"))).unwrap();
+        }
+        lib.scan().unwrap();
+        let names = |q: Query| lib.query(&q).unwrap().into_iter().map(|i| i.name).collect::<Vec<_>>();
+        assert_eq!(names(Query::default()), ["b-hoje", "a-semana", "c-antiga"]);
+        assert_eq!(names(Query { sort: Some("oldest".into()), ..Default::default() }), ["c-antiga", "a-semana", "b-hoje"]);
+        assert_eq!(names(Query { sort: Some("name".into()), ..Default::default() }), ["a-semana", "b-hoje", "c-antiga"]);
+        assert_eq!(names(Query { since: Some("2026-11-22".into()), ..Default::default() }), ["b-hoje", "a-semana"]);
+        assert_eq!(names(Query { before: Some("2026-11-01".into()), ..Default::default() }), ["c-antiga"]);
+        assert_eq!(names(Query { site: Some("exemplo.pt".into()), ..Default::default() }), ["b-hoje", "a-semana"]);
+        assert_eq!(names(Query { site: Some("plo.pt".into()), ..Default::default() }), Vec::<String>::new(), "não apanha partes do nome");
+        assert_eq!(lib.facets().unwrap().sites, [("exemplo.pt".to_string(), 2), ("outro.test".to_string(), 1)]);
+        assert_eq!(site_of("https://utilizador@Www.Exemplo.PT:443/x"), Some("exemplo.pt".into()));
+        assert_eq!(site_of("sem esquema"), None);
     }
 }

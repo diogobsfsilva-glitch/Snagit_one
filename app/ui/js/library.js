@@ -13,14 +13,25 @@ function dayLabel(iso) {
   return d.toLocaleDateString(lang, { weekday: 'long', day: 'numeric', month: 'long', year: d.getFullYear() !== today.getFullYear() ? 'numeric' : undefined });
 }
 const dur = (ms) => { const s = Math.round((ms || 0) / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+// Períodos da biblioteca em datas locais «AAAA-MM-DD» (o núcleo compara-as com `created_at`).
+const ymd = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function periodRange(p) {
+  const now = new Date(), month = ymd(new Date(now.getFullYear(), now.getMonth(), 1));
+  return { today: { since: ymd(now) }, week: { since: ymd(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 6)) }, month: { since: month }, older: { before: month } }[p] || {};
+}
+const PERIODS = [['today', t('library.period.today')], ['week', t('library.period.week')], ['month', t('library.period.month')], ['older', t('library.period.older')]];
+const SORTS = [['newest', t('library.sort.newest')], ['oldest', t('library.sort.oldest')], ['name', t('library.sort.name')]];
 const timeLabel = (iso) => new Date(iso).toLocaleTimeString(lang, { hour: '2-digit', minute: '2-digit' });
 
 export function createLibrary(root, { onOpen, ask, onCombine, onJoin, onBatch, onSlides, onRedact }) {
   root.innerHTML = `
     <aside class="lib-side">
       <input type="search" class="lib-search" placeholder="${t('library.search.placeholder')}" aria-label="${t('library.search')}">
+      <label class="lib-sort">${t('library.sort')} <select data-sort>${SORTS.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select></label>
       <h4>${t('library.show')}</h4><ul class="lib-filter" data-k="all"></ul>
+      <h4>${t('library.period')}</h4><ul class="lib-filter" data-k="period"></ul>
       <h4>${t('library.apps')}</h4><ul class="lib-filter" data-k="app"></ul>
+      <h4 data-sites-h>${t('library.sites')}</h4><ul class="lib-filter" data-k="site"></ul>
       <h4>${t('library.tags')}</h4><ul class="lib-filter" data-k="tag"></ul>
     </aside>
     <section class="lib-main">
@@ -28,7 +39,8 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin, onBatch, o
       <div class="lib-grid" tabindex="0"></div></section>`;
   const $ = (s) => root.querySelector(s);
   const grid = $('.lib-grid'), search = $('.lib-search');
-  const q = { text: '', app: null, tag: null };
+  // Período e site combinam com a app ou a etiqueta; «Todas» limpa tudo.
+  const q = { text: '', app: null, tag: null, period: null, site: null, sort: 'newest' };
   let items = [], selectedId = null, bust = Date.now();
   const selection = new Set();
   const selbar = $('.lib-selbar');
@@ -49,7 +61,7 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin, onBatch, o
   async function refresh() {
     bust = Date.now();
     const [list, facets] = await Promise.all([
-      invoke('library_query', { query: { text: q.text, app: q.app, tag: q.tag, limit: 1000 } }),
+      invoke('library_query', { query: { text: q.text, app: q.app, tag: q.tag, site: q.site, sort: q.sort, ...periodRange(q.period), limit: 1000 } }),
       invoke('library_facets'),
     ]);
     items = list;
@@ -59,19 +71,23 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin, onBatch, o
 
   function renderFacets(f) {
     const li = (k, v, label, n, on) => `<li><button data-k="${k}" data-v="${esc(v)}" class="${on ? 'on' : ''}">${esc(label)}<span>${n}</span></button></li>`;
-    root.querySelector('[data-k="all"]').innerHTML = li('all', '', t('library.all'), f.total, !q.app && !q.tag);
+    root.querySelector('[data-k="all"]').innerHTML = li('all', '', t('library.all'), f.total, !q.app && !q.tag && !q.period && !q.site);
+    root.querySelector('ul[data-k="period"]').innerHTML = PERIODS.map(([p, l]) => li('period', p, l, '', q.period === p)).join('');
+    const sites = f.sites || [];
+    root.querySelector('[data-sites-h]').hidden = root.querySelector('ul[data-k="site"]').hidden = !sites.length; // só há sites se o URL for guardado
+    root.querySelector('ul[data-k="site"]').innerHTML = sites.map(([s, n]) => li('site', s, s, n, q.site === s)).join('');
     root.querySelector('ul[data-k="app"]').innerHTML = f.apps.map(([a, n]) => li('app', a, a, n, q.app === a)).join('') || '<li class="muted">—</li>';
     root.querySelector('ul[data-k="tag"]').innerHTML = f.tags.map(([t, n]) => li('tag', t, '#' + t, n, q.tag === t)).join('') || '<li class="muted">—</li>';
   }
 
   function renderGrid() {
     if (!items.length) {
-      grid.innerHTML = `<p class="muted big">${q.text || q.app || q.tag ? t('library.noResults') : t('library.empty')}</p>`;
+      grid.innerHTML = `<p class="muted big">${q.text || q.app || q.tag || q.period || q.site ? t('library.noResults') : t('library.empty')}</p>`;
       return;
     }
     let html = '', lastDay = '';
     for (const it of items) {
-      const day = dayLabel(it.createdAt);
+      const day = q.sort === 'name' ? t('library.sort.name') : dayLabel(it.createdAt); // por nome: um só grupo
       if (day !== lastDay) { html += `${lastDay ? '</div>' : ''}<h3 class="day">${esc(day)}</h3><div class="cards">`; lastDay = day; }
       html += `<figure class="card${selection.has(it.id) ? ' on' : ''}" data-id="${it.id}" tabindex="-1" title="${esc(it.name)}">
         <div class="thumb"><img loading="lazy" src="${frameUrl('thumb/' + it.id, bust)}" alt="">${it.kind === 'video' ? `<span class="badge">▶ ${dur(it.durationMs)}</span>` : ''}</div>
@@ -84,12 +100,15 @@ export function createLibrary(root, { onOpen, ask, onCombine, onJoin, onBatch, o
     syncSelection();
   }
 
+  root.querySelector('[data-sort]').addEventListener('change', (e) => { q.sort = e.target.value; refresh(); });
   let searchTimer = 0;
   search.addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(() => { q.text = search.value; refresh(); }, 180); });
   root.querySelector('.lib-side').addEventListener('click', (e) => {
     const b = e.target.closest('button[data-k]'); if (!b) return;
     const { k, v } = b.dataset;
-    if (k === 'all') { q.app = null; q.tag = null; }
+    if (k === 'all') { q.app = null; q.tag = null; q.period = null; q.site = null; }
+    if (k === 'period') q.period = q.period === v ? null : v;
+    if (k === 'site') q.site = q.site === v ? null : v;
     if (k === 'app') { q.app = q.app === v ? null : v; q.tag = null; }
     if (k === 'tag') { q.tag = q.tag === v ? null : v; q.app = null; }
     refresh();

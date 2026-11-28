@@ -64,8 +64,14 @@
     app_info: () => ({ version: '0.2.0', platform: 'windows', selftest: false, screenPermission: !location.hash.includes('sem-permissao'), hotkeys: [['Região: CommandOrControl+Shift+2', true]], configDir: 'C:\\exemplo\\config' }),
     doc_current: () => (location.hash.includes('biblioteca') ? null : doc), doc_open: () => doc,
     doc_put_asset: (b) => { window.__putBytes = b; return SAMPLE; }, doc_set_thumbnail: () => null, doc_save: (a) => { window.__savedPage = a.page; window.__savedIndex = a.index; if (a.index != null && pages[a.index]) pages[a.index] = a.page; log('doc_save', a.page.objects.length, 'objetos'); },
-    library_query: (a) => items.filter((i) => !a.query.app || i.app === a.query.app).filter((i) => !a.query.tag || i.tags.includes(a.query.tag)).slice(0, a.query.limit || 999),
-    library_facets: () => ({ apps: [['Navegador', 3], ['Folha de cálculo', 1], ['Editor de texto', 1], ['Correio', 1]], tags: [['fatura', 3]], total: items.length }),
+    library_query: (a) => {
+      window.__lastQuery = a.query;
+      const list = items.filter((i) => !a.query.app || i.app === a.query.app).filter((i) => !a.query.tag || i.tags.includes(a.query.tag))
+        .filter((i) => (!a.query.since || i.createdAt >= a.query.since) && (!a.query.before || i.createdAt < a.query.before));
+      if (a.query.sort === 'name') list.sort((x, y) => x.name.localeCompare(y.name)); else if (a.query.sort === 'oldest') list.reverse();
+      return list.slice(0, a.query.limit || 999);
+    },
+    library_facets: () => ({ apps: [['Navegador', 3], ['Folha de cálculo', 1], ['Editor de texto', 1], ['Correio', 1]], tags: [['fatura', 3]], sites: [['exemplo.pt', 2], ['outro.test', 1]], total: items.length }),
     library_scan: () => 0, library_trash: () => null, export_image: (b, o) => { window.__lastExport = { bytes: b, headers: o?.headers }; return 'C:\\exemplo\\export.' + (o?.headers?.['x-format'] || 'png'); }, clipboard_copy: () => null,
     share_email: (b, o) => { window.__email = { size: b.length, headers: o?.headers }; return 'opened'; },
     start_capture: (a) => log('captura', a), pick_folder: () => window.__pickFolder ?? null, log_js: (a) => console.warn('[js]', a.message),
