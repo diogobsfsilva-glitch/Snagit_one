@@ -45,7 +45,9 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib   # testes do núcleo
 node ui/js/simplify.test.mjs                            # (e layout/pixels/batch/templatecore .test.mjs) testes da interface
 npm run build:thumbs                                     # DLL das miniaturas no Explorador (Windows)
 npx tauri build --bundles nsis,msi --config '{"bundle":{"resources":{"../thumbs/target/release/recorte_thumbs.dll":"recorte_thumbs.dll"}}}'   # instaladores Windows
-npx tauri build --target universal-apple-darwin --bundles app,dmg   # macOS universal
+npx tauri build --target universal-apple-darwin --bundles app,dmg   # macOS universal (como no CI)
+npx tauri build --bundles app                                        # macOS, só esta arquitetura (inclui a extensão das miniaturas)
+rm -rf /Applications/Recorte.app && cp -R src-tauri/target/release/bundle/macos/Recorte.app /Applications/   # instalar no macOS
 ```
 
 **Banco de ensaio da interface** (sem a app nativa): servir a pasta `app` e abrir
@@ -55,11 +57,15 @@ simulada em `harness/mock-tauri.js` e as imagens de exemplo são próprias.
 > **Windows, caminhos longos:** se a pasta do projeto for muito funda, o `link.exe` falha com `LNK1104`.
 > Use um `CARGO_TARGET_DIR` curto (por exemplo `C:\t\recorte`).
 >
-> **macOS:** na primeira captura o sistema pede a permissão **Gravação do ecrã**.
+> **macOS:** o Rust vem do `rustup` do Homebrew (`/opt/homebrew/opt/rustup/bin` no `PATH`). Na primeira
+> captura o sistema pede a permissão **Gravação do ecrã**; a rolagem e a seleção de elementos pedem a
+> **Acessibilidade** e a gravação com som o **Microfone**. Instalar sempre **apagando a app antiga primeiro**:
+> copiar por cima invalida a assinatura e o macOS mata os executáveis. Com a assinatura local, cada
+> recompilação perde as permissões: `tccutil reset ScreenCapture pt.recorte.app` e voltar a dá-las.
 
 ## Teste manual num Mac (checklist)
 
-1. Instalar o `.dmg` do CI; abrir o Recorte (ícone na barra de menus, sem ícone na Dock).
+1. Instalar o `.dmg` do CI (ou a compilação local, ver acima); abrir o Recorte (ícone na barra de menus, sem ícone na Dock).
 2. Aceitar a permissão **Gravação do ecrã**; confirmar que o aviso do Estúdio desaparece depois de «Reiniciar o Recorte».
 3. `⌘⇧2`: a seleção cobre o ecrã todo, **incluindo a barra de menus**; a lupa mostra píxeis nítidos (Retina).
 4. Arrastar com `⌘` (16:9) e `⇧` (4:3); clique simples = janela.
@@ -67,6 +73,12 @@ simulada em `harness/mock-tauri.js` e as imagens de exemplo são próprias.
 6. Editor: desenhar, recortar, rodar, espelhar, exportar PNG/PDF, copiar e colar noutra app.
 7. Biblioteca: a captura aparece com o nome da app; pesquisar; mover para o lixo.
 8. Com dois monitores (de escalas diferentes, se possível): «Todos os ecrãs».
+9. Captura com rolagem numa página longa do Safari e numa app nativa (dá a permissão **Acessibilidade**).
+10. Seleção: passar o rato sobre botões e painéis de uma app nativa (realce do controlo; a roda sobe de nível).
+11. Vídeo com **microfone** e **áudio do sistema** (macOS 15+ para o microfone); ouvir o MP4. Repetir em multipista.
+12. Definições → Partilha → instalar a impressora; numa app, ⌘P → PDF → **Enviar para o Recorte**.
+13. No Finder, um `.rcx` da biblioteca mostra a miniatura (e na barra de espaço do Quick Look).
+14. Partilhar → Enviar por e-mail: abre uma mensagem no Mail com a imagem em anexo (não envia).
 
 ## Estrutura
 
@@ -81,8 +93,11 @@ app/
 ├── harness/                  banco de ensaio da interface (não é empacotado)
 └── src-tauri/src/
     ├── lib.rs                fluxo de captura, comandos, protocolo frame://, escritor único, autoteste
-    ├── capture.rs            captura (xcap), coordenadas, recorte, PNG rápido
-    ├── cursor.rs             cursor como imagem (Windows; macOS por fazer)
+    ├── capture.rs            captura (xcap no Windows; ScreenCaptureKit no macOS), coordenadas, recorte, PNG rápido
+    ├── sck.rs                macOS: ScreenCaptureKit (sRGB, HDR, janelas protegidas), thread principal
+    ├── ax.rs                 macOS: Acessibilidade partilhada pela rolagem e pelos elementos da seleção
+    ├── cursor.rs             cursor como imagem (Windows: GDI; macOS: NSCursor)
+    ├── mf.rs                 MP4 H.264 + AAC (Windows: Media Foundation; macOS: AVFoundation)
     ├── document.rs           formato .rcx (ZIP + JSON + PNG), gravação atómica
     ├── library.rs            índice SQLite reconstruível, miniaturas, pesquisa, etiquetas
     ├── presets.rs            presets e definições (JSON)
@@ -94,6 +109,7 @@ app/
     ├── fx.rs                 efeitos da gravação (cursor, cliques) e redução de ruído
     ├── upload.rs             FTP, SFTP, cofre de palavras-passe e histórico de partilhas
     ├── snagx.rs              importar .snagx (leitor clean-room)
-    ├── printer.rs            impressora virtual (porta de ficheiro + leitor de PDF do Windows)
+    ├── printer.rs            impressora virtual (Windows: porta de ficheiro; macOS: serviço de PDF) e PDF → imagens
     └── thumbs.rs             registo das miniaturas no Explorador (DLL em app/thumbs)
+app/thumbs-mac/               extensão de Quick Look das miniaturas no Finder (Swift; build.sh)
 ```

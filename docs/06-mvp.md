@@ -4,6 +4,11 @@ Código: [`app/`](../app/) (ramo `feat/mvp`). Âmbito: roteiro do MVP em `03` §
 Estado: **funcional em Windows** (compilado, testes unitários, autoteste nativo e banco de ensaio da
 interface). **macOS: compila e empacota no CI**, sem verificação de comportamento num Mac real.
 
+> **Atualização (M6-B, [docs/08](08-v1.md) §9):** a paridade macOS foi feita e verificada num Mac
+> (Apple Silicon, macOS 27, ecrã XDR): captura, cursor, OCR, rolagem, vídeo, áudio, elementos de UI,
+> impressora virtual, HDR e miniaturas no Finder. As linhas abaixo marcadas com «→ M6-B» foram fechadas
+> aí; o resto deste documento descreve o estado no fim do MVP.
+
 ## 1. Cobertura dos requisitos do MVP
 
 ✅ feito · 🟡 parcial · ⬜ por fazer
@@ -12,14 +17,14 @@ interface). **macOS: compila e empacota no CI**, sem verificação de comportame
 |---|---|---|
 | PLT-01 núcleo comum + adaptadores | ✅ | só `cursor.rs` e as permissões têm código por SO |
 | PLT-02 instaladores | 🟡 | NSIS/MSI e `.app`/`.dmg` universal gerados no CI. **Assinatura e notarização prontas no CI** e ativadas assim que existirem os segredos ([docs/07](07-assinatura.md)); **faltam os certificados** (decisão e custo do titular) |
-| PLT-03 permissões macOS | ✅ | pedido no arranque + aviso no Estúdio com «Abrir definições» (painel Gravação do ecrã), «Verificar de novo» e «Reiniciar o Recorte»; *não testado num Mac* |
+| PLT-03 permissões macOS | ✅ | pedido no arranque + aviso no Estúdio com «Abrir definições» (painel Gravação do ecrã), «Verificar de novo» e «Reiniciar o Recorte»; *não testado num Mac* no MVP → testado no M6-B |
 | PLT-04 convenções | ✅ | bandeja / barra de menus (`Accessory`), `Ctrl` vs `⌘`, atalhos sem colidir com ⌘⇧3/4/5 |
 | PLT-05 escala | ✅ | captura em píxeis físicos; `pixelScale` e `dpi` guardados na página |
 | PLT-06 formato idêntico | ✅ | `.rcx` sem caminhos absolutos nem dados do SO |
 | CAP-01 região | ✅ | escurecimento, mira, lupa ×8, setas, Espaço/Enter, `F`, `M`, `Esc`, **Ctrl/⌘ = 16:9 e Shift = 4:3** durante o arrasto |
-| CAP-02 janela | 🟡 | janela de topo sob o cursor; **faltam** elementos de UI (UI Automation/Accessibility) |
+| CAP-02 janela | ✅ | janela de topo sob o cursor; no MVP **faltavam** os elementos de UI → feitos no v1 (Windows, M6-A) e no M6-B (macOS) |
 | CAP-03 ecrã inteiro | ✅ | monitor sob o cursor e preset **«Todos os ecrãs»** (junta os monitores; com escalas diferentes amplia para a maior). Junção verificada por teste unitário; *a captura real só foi feita com um monitor ligado* |
-| CAP-04 / 04b cursor | 🟡 | **Windows**: cursor capturado à parte (alfa correto) e **editável**. **macOS: adiado para o backend ScreenCaptureKit**, porque a API clássica (`NSCursor.currentSystemCursor`) está obsoleta e a Apple avisa que vai passar a devolver sempre `nil` |
+| CAP-04 / 04b cursor | ✅ | **Windows**: cursor capturado à parte (alfa correto) e **editável**. **macOS → M6-B** (`NSCursor` com a captura pelo ScreenCaptureKit). No MVP estava adiado para o backend ScreenCaptureKit, porque a API clássica (`NSCursor.currentSystemCursor`) está obsoleta e a Apple avisa que vai passar a devolver sempre `nil` |
 | CAP-08 atalhos globais | ✅ | definidos por preset, com deteção de atalho ocupado |
 | CAP-09 área de transferência | ✅ | preset «→ área de transferência»; colar imagens no editor; **«Nova a partir da área de transferência»** (menu Capturar e bandeja) |
 | CAP-10b HUD excluído | ✅ | verificado pelo autoteste (0 % vs 94–99 % no controlo), também no runner do CI |
@@ -67,7 +72,7 @@ Relatório completo: [`app/selftest-windows.json`](../app/selftest-windows.json)
   propriedades, recorte não destrutivo, rotação, desfazer, biblioteca agrupada por dia com filtros,
   diálogo de presets e autosave com *debounce*, sem erros de consola.
 * **Não verificado:** a interação completa na app nativa com o rato no ecrã real (o controlo da
-  interface foi recusado) e qualquer comportamento em macOS.
+  interface foi recusado) e qualquer comportamento em macOS (este verificado depois, no M6-B).
 
 ## 4. Defeitos encontrados e corrigidos durante o MVP
 1. Pânico no arranque: as janelas da configuração chamavam comandos antes de o estado ser registado → o
@@ -89,9 +94,9 @@ Autoteste nativo: 3 ciclos de região + 1 de todos os ecrãs, 4 `.rcx` gravados,
 
 | Item | Porquê | Próximo passo |
 |---|---|---|
-| Testar num Mac | não há Mac neste ambiente | teste manual em Apple Silicon (checklist no `app/README.md`) |
+| Testar num Mac | não há Mac neste ambiente | **feito no M6-B** (autoteste completo num Mac Apple Silicon) |
 | Certificados de assinatura | exigem contas pagas (Apple Developer; certificado de código ou Azure Trusted Signing) | criar os segredos de [docs/07](07-assinatura.md) |
-| Cursor no macOS + backends nativos | o caminho suportado é o ScreenCaptureKit (`showsCursor`); no Windows, WGC/DXGI | adaptador ScreenCaptureKit atrás de `capture.rs` |
-| CAP-02 elementos de UI | exige enumerar UI Automation/Accessibility antes de congelar o ecrã | v1 |
+| Cursor no macOS + backends nativos | o caminho suportado é o ScreenCaptureKit (`showsCursor`); no Windows, WGC/DXGI | **macOS feito no M6-B** (`sck.rs` atrás de `capture.rs`); no Windows continua o xcap |
+| CAP-02 elementos de UI | exige enumerar UI Automation/Accessibility antes de congelar o ecrã | **feito** (v1 M6-A no Windows, M6-B no macOS) |
 | TL-04 texto com vários estilos na mesma caixa | requer um editor de texto rico na tela | v1 |
-| OUT-01 SVG | previsto para v1 na especificação | v1 |
+| OUT-01 SVG | previsto para v1 na especificação | **feito** (v1 M6-A) |
