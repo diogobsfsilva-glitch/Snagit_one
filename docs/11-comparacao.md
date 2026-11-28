@@ -161,6 +161,14 @@ autoteste); HDR (infinito, NaN e negativos no FP16 sem píxeis pretos; teste `va
 não têm este risco: as capturas dos passos nunca levam o cursor (o ScreenCaptureKit captura sem ele e o
 clique fica marcado pelo número).
 
+### Anotações (página de funcionalidades da original, novembro de 2026)
+
+Setas, balões, passos, carimbos, lupa, modelos, estilos favoritos e temas já existiam. Completados:
+formas com triângulo, estrela e polígono desenhado ponto a ponto (`pts` em frações da caixa do
+retângulo); destaque com «Desfocar à volta» (sozinho ou com o escurecer); informações da captura com o
+título da janela, o URL (só se as definições de privacidade os guardaram) e o sistema (`source.os`,
+com a versão no macOS e só o nome no Windows).
+
 ## 5. Propostas, por valor e esforço
 
 | # | Proposta | Valor | Esforço | Notas |

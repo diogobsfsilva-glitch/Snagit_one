@@ -362,6 +362,7 @@ export function drawObject(ctx, o, images, page, k = 1) {
       const { x, y, w, h } = o, s = o.stroke;
       ctx.beginPath();
       if (o.type === 'ellipse') ctx.ellipse(x + w / 2, y + h / 2, Math.abs(w / 2), Math.abs(h / 2), 0, 0, Math.PI * 2);
+      else if (o.pts) { o.pts.forEach(([u, v], i) => ctx[i ? 'lineTo' : 'moveTo'](x + u * w, y + v * h)); ctx.closePath(); }
       else if (o.radius > 0 && ctx.roundRect) ctx.roundRect(x, y, w, h, Math.min(o.radius, Math.abs(w) / 2, Math.abs(h) / 2));
       else ctx.rect(x, y, w, h);
       withShadow(ctx, o.shadow, k);
@@ -415,10 +416,22 @@ export function drawObject(ctx, o, images, page, k = 1) {
     }
     case 'spotlight': {
       const [cw, ch] = contentSize(page);
-      ctx.fillStyle = `rgba(0,0,0,${o.dim ?? 0.55})`;
-      ctx.beginPath(); ctx.rect(-cw, -ch, cw * 3, ch * 3);
-      shapePath(ctx, o.shape, o.x, o.y, o.w, o.h, true);
-      ctx.fill('evenodd');
+      const outside = () => { ctx.beginPath(); ctx.rect(-cw, -ch, cw * 3, ch * 3); shapePath(ctx, o.shape, o.x, o.y, o.w, o.h, true); };
+      if (o.blur > 0) {
+        // Desfoca o que já está desenhado (fundo e objetos de baixo) fora da forma: cópia reduzida da
+        // tela, ampliada outra vez por baixo da máscara (como o «ocultar», sem `ctx.filter`).
+        const c = ctx.canvas, m = ctx.getTransform(), f = Math.max(2, o.blur * Math.hypot(m.a, m.b)); // força em píxeis da captura, com qualquer zoom
+        const sw = Math.max(1, Math.round(c.width / f)), sh = Math.max(1, Math.round(c.height / f));
+        const small = tmp(10, sw, sh), sx = small.getContext('2d');
+        sx.imageSmoothingEnabled = true; sx.drawImage(c, 0, 0, sw, sh);
+        const s2 = tmp(11, Math.max(1, sw >> 1), Math.max(1, sh >> 1));
+        s2.getContext('2d').drawImage(small, 0, 0, s2.width, s2.height);
+        sx.clearRect(0, 0, sw, sh); sx.drawImage(s2, 0, 0, sw, sh);
+        ctx.save(); outside(); ctx.clip('evenodd');
+        ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.imageSmoothingEnabled = true; ctx.drawImage(small, 0, 0, c.width, c.height);
+        ctx.restore();
+      }
+      if ((o.dim ?? 0.55) > 0) { ctx.fillStyle = `rgba(0,0,0,${o.dim ?? 0.55})`; outside(); ctx.fill('evenodd'); }
       break;
     }
     case 'text': drawText(ctx, o, k); break;

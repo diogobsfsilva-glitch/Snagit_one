@@ -161,6 +161,26 @@ export const allThemes = () => [...THEMES, ...JSON.parse(localStorage.getItem('r
 export const themeName = (th) => (THEMES.some((x) => x.id === th.id) ? t(`theme.${th.id}`) : th.name);
 export const PALETTE = currentTheme().colors;
 
+// --- formas com pontos (triângulo, estrela, polígono): `pts` em frações da caixa do retângulo, -----
+// assim mover e redimensionar funcionam como num retângulo.
+const starPts = (() => {
+  const raw = Array.from({ length: 10 }, (_, i) => {
+    const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 0.382 : 1;
+    return [Math.cos(a) * r, Math.sin(a) * r];
+  });
+  const xs = raw.map((p) => p[0]), ys = raw.map((p) => p[1]);
+  const [x0, y0, x1, y1] = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  return raw.map(([x, y]) => [(x - x0) / (x1 - x0), (y - y0) / (y1 - y0)]);
+})();
+export const SHAPE_PTS = { rect: null, triangle: [[0.5, 0], [1, 1], [0, 1]], star: starPts };
+
+/** Pontos absolutos → caixa e pontos relativos (polígono desenhado ponto a ponto). */
+export function polygonFrom(points) {
+  const xs = points.map((p) => p[0]), ys = points.map((p) => p[1]);
+  const x = Math.min(...xs), y = Math.min(...ys), w = Math.max(...xs) - x || 1, h = Math.max(...ys) - y || 1;
+  return { x, y, w, h, pts: points.map(([px, py]) => [(px - x) / w, (py - y) / h]) };
+}
+
 export function defaultsFor(tool, color, width) {
   const stroke = { color, width, dash: 'solid' };
   switch (tool) {
@@ -175,7 +195,8 @@ export function defaultsFor(tool, color, width) {
     case 'callout': return { type: 'callout', shape: 'rounded', fill: color, stroke: { color: '#00000000', width: 0, dash: 'solid' }, text: '', font: { family: currentTheme().font, size: Math.max(18, width * 3.5), bold: true, italic: false }, color: contrastOn(color), align: 'center', shadow: true, opacity: 1 };
     case 'magnify': return { type: 'magnify', scale: 2, shape: 'ellipse', stroke: { color: '#FFFFFFFF', width: Math.max(3, width / 2), dash: 'solid' }, shadow: true };
     case 'pen': return { type: 'pen', points: [], stroke: { color, width, dash: 'solid' }, opacity: 1 };
-    case 'spotlight': return { type: 'spotlight', shape: 'rounded', dim: 0.55 };
+    case 'polygon': return { type: 'rect', stroke, fill: null, radius: 0, pts: [], shadow: true, opacity: 1 };
+    case 'spotlight': return { type: 'spotlight', shape: 'rounded', dim: 0.55, blur: 0 };
     case 'erase': case 'smartmove': return { type: 'patch' };
     default: return {};
   }

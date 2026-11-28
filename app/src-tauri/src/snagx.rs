@@ -321,7 +321,7 @@ pub fn import(bytes: &[u8], app_version: &str) -> Result<Imported, String> {
         return Err("o documento não tem páginas".into());
     }
     let s = |k: &str| meta.get(k).and_then(|v| v.as_str()).unwrap_or("").to_string();
-    let source = Source { app: s("AppName"), window: s("WindowName"), url: s("WebURL") };
+    let source = Source { app: s("AppName"), window: s("WindowName"), url: s("WebURL"), ..Default::default() };
     let mut skipped = BTreeMap::new();
     let mut doc: Option<Document> = None;
     for p in pages.iter().take(200) {

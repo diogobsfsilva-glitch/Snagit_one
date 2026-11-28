@@ -9,6 +9,8 @@ import { compose, layoutText } from './render.js';
 import { contentSize } from './model.js';
 
 const RASTER = new Set(['blur', 'magnify', 'image', 'cursor']);
+// O destaque com desfoque mexe nos píxeis de baixo: só existe em raster.
+const isRaster = (o) => RASTER.has(o.type) || (o.type === 'spotlight' && o.blur > 0);
 const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const n = (v) => Math.round(v * 100) / 100;
@@ -61,6 +63,9 @@ function objectSvg(o, page, ctx) {
       const s = o.stroke, sh = o.type === 'ellipse' ? 'ellipse' : 'rect';
       const r = o.type === 'rect' && o.radius > 0 ? Math.min(o.radius, Math.abs(o.w) / 2, Math.abs(o.h) / 2) : 0;
       const attrs = `${paint(o.fill, 'fill')} ${s.width > 0 ? `${paint(s.color, 'stroke')} stroke-width="${n(s.width)}"${dashArr(s)}` : ''}`;
+      if (o.type === 'rect' && o.pts?.length > 2) {
+        return g(`<polygon points="${o.pts.map(([u, v]) => `${n(o.x + u * o.w)},${n(o.y + v * o.h)}`).join(' ')}" stroke-linejoin="round" ${attrs}/>`, o.shadow);
+      }
       const el = sh === 'rect' ? `<rect x="${n(Math.min(o.x, o.x + o.w))}" y="${n(Math.min(o.y, o.y + o.h))}" width="${n(Math.abs(o.w))}" height="${n(Math.abs(o.h))}"${r ? ` rx="${n(r)}"` : ''} ${attrs}/>` : shape('ellipse', o.x, o.y, o.w, o.h, attrs);
       return g(el, o.shadow);
     }
@@ -137,7 +142,7 @@ ${body}
 
   // Base raster: fundo + objetos até ao último só-raster (inclusive).
   let last = -1;
-  page.objects.forEach((o, i) => { if (RASTER.has(o.type)) last = i; });
+  page.objects.forEach((o, i) => { if (isRaster(o)) last = i; });
   const basePage = { ...page, objects: page.objects.slice(0, last + 1), effects: [] };
   const { canvas: base } = compose(basePage, images, { effects: false });
   const mctx = document.createElement('canvas').getContext('2d');

@@ -42,6 +42,9 @@ pub struct Source {
     pub window: String,
     #[serde(default)]
     pub url: String,
+    /// Sistema onde se capturou (ex.: «macOS 15.2»), para as informações da captura.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub os: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]

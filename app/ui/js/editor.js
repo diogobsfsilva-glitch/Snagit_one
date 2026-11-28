@@ -3,7 +3,7 @@ import { isNeutral } from './pixels.js';
 import { renderSvg } from './svg.js';
 import { invoke, invokeRaw, modKey } from './api.js';
 import {
-  History, bbox, contentSize, defaultsFor, hitTest, moveBy, normRect, normalizePage, renumberSteps, stepLabel, uid,
+  History, bbox, contentSize, defaultsFor, hitTest, moveBy, normRect, normalizePage, renumberSteps, stepLabel, uid, SHAPE_PTS, polygonFrom,
   currentTheme, allThemes, contrastOn, themeName,
 } from './model.js';
 import { compose, ensureAssets, ensureDerived, renderPng, renderThumbnail, rotatePoint, unrotatePoint, layoutText, trimBounds, backgroundOf } from './render.js';
@@ -12,7 +12,7 @@ import { simplify as simplifyImage, toEditorObjects, toHex, fromHex } from './si
 
 const TOOLS = [
   ['select', t('editor.tool.select'), 'V'], ['arrow', t('editor.tool.arrow'), 'A'], ['line', t('editor.tool.line'), 'L'], ['rect', t('editor.tool.rect'), 'R'],
-  ['ellipse', t('editor.tool.ellipse'), 'E'], ['text', t('editor.tool.text'), 'T'], ['highlight', t('editor.tool.highlight'), 'H'], ['blur', t('editor.tool.blur'), 'B'],
+  ['ellipse', t('editor.tool.ellipse'), 'E'], ['polygon', t('editor.tool.polygon'), 'O'], ['text', t('editor.tool.text'), 'T'], ['highlight', t('editor.tool.highlight'), 'H'], ['blur', t('editor.tool.blur'), 'B'],
   ['step', t('editor.tool.step'), 'S'], ['callout', t('editor.tool.callout'), 'K'], ['magnify', t('editor.tool.magnify'), 'M'], ['pen', t('editor.tool.pen'), 'P'],
   ['spotlight', t('editor.tool.spotlight'), 'D'], ['stamp', t('editor.tool.stamp'), 'G'], ['erase', t('editor.tool.erase'), 'X'],
   ['smartmove', t('editor.tool.smartmove'), 'J'], ['textedit', t('editor.tool.textedit'), 'Y'], ['crop', t('editor.tool.crop'), 'C'],
@@ -26,10 +26,12 @@ const OBJECT_NAMES = {
   pen: t('editor.tool.pen'), spotlight: t('editor.tool.spotlight'), patch: t('editor.object.patch'),
 };
 const SHAPES = { rounded: t('editor.shape.rounded'), ellipse: t('editor.shape.ellipse'), rect: t('editor.shape.rect') };
+const PT_SHAPES = { rect: t('editor.shape.rect'), triangle: t('editor.shape.triangle'), star: t('editor.shape.star') };
+const ptShapeOf = (o) => Object.keys(SHAPE_PTS).find((k) => JSON.stringify(SHAPE_PTS[k]) === JSON.stringify(o.pts ?? null));
 const stampName = (s) => t(`stamp.${s.id}`);
 const ICONS = {
   select: 'M5 3l13 8-6 1.5L9 19z', arrow: 'M5 19L19 5M19 5h-8M19 5v8', line: 'M5 19L19 5', rect: 'M4 6h16v12H4z',
-  ellipse: 'M12 6c4.4 0 8 2.7 8 6s-3.6 6-8 6-8-2.7-8-6 3.6-6 8-6z', text: 'M5 6h14M12 6v13M9 19h6',
+  ellipse: 'M12 6c4.4 0 8 2.7 8 6s-3.6 6-8 6-8-2.7-8-6 3.6-6 8-6z', polygon: 'M12 3l8 6-3 10H7L4 9z', text: 'M5 6h14M12 6v13M9 19h6',
   highlight: 'M4 15h16v4H4zM8 5l8 0 0 8-8 0z', blur: 'M5 5h4v4H5zM10 10h4v4h-4zM15 15h4v4h-4zM15 5h4v4h-4zM5 15h4v4H5z',
   step: 'M12 4a8 8 0 1 0 0 16 8 8 0 0 0 0-16zM11 9l2-1v8', crop: 'M7 3v14h14M3 7h14v14',
   callout: 'M4 5h16v10H10l-4 4v-4H4z', magnify: 'M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM14.5 14.5L20 20',
@@ -64,6 +66,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   // Documento de várias páginas (STP-02): `pages` guarda todas; `page` é a que se edita.
   let pages = [], pageIndex = 0;
   let tool = 'select', selected = null, drag = null, editingText = null, cropRect = null;
+  // Polígono em curso: um clique por vértice; duplo clique, Enter ou clicar no primeiro ponto termina.
+  let poly = null;
   // Cortar fora (RS-03): faixa a tirar { axis: 'x'|'y', from, to } e estilo da junção.
   let cutBand = null, cutStyle = 'none';
   let erasedCount = 0; // zonas apagadas desde que a ferramenta Apagar foi escolhida (aviso no painel)
@@ -273,6 +277,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     commitText();
     if (t !== 'crop') cropRect = null;
     if (t !== 'cutout') cutBand = null;
+    if (poly) finishPolygon();
     tool = t;
     erasedCount = 0;
     root.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
@@ -345,6 +350,16 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     }
     if (tool === 'stamp') return;
     if (tool === 'textedit') { pickedLine = lineAt(p); render(); renderProps(); return; }
+    if (tool === 'polygon') {
+      if (!poly) {
+        snapshot();
+        poly = { obj: { id: uid(), ...defaultsFor('polygon', style.color, style.width) }, points: [] };
+        page.objects.push(poly.obj);
+      }
+      const first = poly.points[0];
+      if (e.detail === 2 || (poly.points.length >= 3 && Math.hypot(p[0] - first[0], p[1] - first[1]) <= 8 * ratio())) return finishPolygon();
+      poly.points.push([...p]); return previewPolygon(p);
+    }
     if (tool === 'pen') {
       const o = { id: uid(), ...defaultsFor('pen', style.color, style.width), points: [[...p]] };
       drag = { kind: 'pen', obj: o };
@@ -359,6 +374,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   ui.addEventListener('pointermove', (e) => {
     if (tool === 'textedit' && ocrLines && !drag) { const l = lineAt(toContent(e)); if (l !== hoverLine) { hoverLine = l; render(); } }
     if (!page) return;
+    if (poly && !drag) return previewPolygon(toContent(e));
     if (!drag) {
       if (tool === 'select') ui.style.cursor = handleAt(e) ? 'nwse-resize' : hitTest(page, toContent(e), 6 * ratio()) ? 'move' : 'default';
       return;
@@ -422,6 +438,17 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (selected && !selected.a && !selected.points && selected.type !== 'step' && selected.type !== 'text') normRect(selected);
     if (d.snap) change();
   });
+
+  function previewPolygon(hover) {
+    Object.assign(poly.obj, polygonFrom([...poly.points, hover]));
+    render();
+  }
+  /** Fecha o polígono em curso (com menos de 3 vértices, desiste). `cancel`: retira-o. */
+  function finishPolygon(cancel = false) {
+    const { obj, points } = poly; poly = null;
+    if (cancel || points.length < 3) { page.objects = page.objects.filter((x) => x !== obj); render(); return; }
+    Object.assign(obj, polygonFrom(points)); selected = obj; change();
+  }
 
   const snap45 = (a, p) => {
     const ang = Math.round(Math.atan2(p[1] - a[1], p[0] - a[0]) / (Math.PI / 4)) * (Math.PI / 4), len = Math.hypot(p[0] - a[0], p[1] - a[1]);
@@ -502,6 +529,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (mod && k === 'y') { e.preventDefault(); return redo(); }
     if (mod && k === 'd' && selected) { e.preventDefault(); return duplicate(); }
     if ((e.key === 'Delete' || e.key === 'Backspace') && selected) { e.preventDefault(); return removeSelected(); }
+    if (poly && (e.key === 'Escape' || e.key === 'Enter')) { e.preventDefault(); return finishPolygon(e.key === 'Escape'); }
     if (e.key === 'Escape') { cropRect = null; selected = null; render(); return renderProps(); }
     if (e.key === 'Enter' && cropRect) return applyCrop();
     if (selected && e.key.startsWith('Arrow')) {
@@ -896,8 +924,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
           <div class="row"><button data-a="deselect" class="primary">${t('editor.erase.finish')}</button><button data-a="del" title="${t('editor.erase.restore.title')}">${t('editor.erase.restore')}</button></div>`;
       }
     } else if (o) {
-      const name = OBJECT_NAMES[o.type];
+      const name = o.type === 'rect' && o.pts ? t('editor.shape.shape') : OBJECT_NAMES[o.type];
       h += `<h3>${name}${o._tool ? ` <small>${t('editor.props.toolStyle')}</small>` : ''}</h3>`;
+      if (o._tool && tool === 'polygon') h += `<p class="hint">${t('editor.polygon.hint')}</p>`;
       if (!['image', 'cursor', 'blur', 'spotlight'].includes(o.type) || o.mode === 'solid') {
         h += `<label>${t('editor.props.color')}</label><div class="swatches">${currentTheme().colors.map((c) => `<button class="sw${c === color ? ' on' : ''}" data-color="${c}" style="--c:${c}" aria-label="${c}"></button>`).join('')}
           <input type="color" data-a="color" value="${color.slice(0, 7)}" title="${t('editor.props.otherColor')}"></div>`;
@@ -915,7 +944,11 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       }
       if ((o.type === 'rect' || o.type === 'ellipse') && !o._tool) {
         h += `<label class="check"><input type="checkbox" data-a="fill" ${o.fill ? 'checked' : ''}> ${t('editor.props.fill')}</label>`;
-        if (o.type === 'rect') h += `<label>${t('editor.props.radius')} <output>${o.radius}</output></label><input type="range" min="0" max="80" value="${o.radius}" data-a="radius">`;
+        if (o.type === 'rect') {
+          const cur = ptShapeOf(o);
+          h += `<label>${t('editor.props.shape')}</label><div class="seg">${Object.keys(PT_SHAPES).map((f) => `<button data-ptshape="${f}" class="${cur === f ? 'on' : ''}">${PT_SHAPES[f]}</button>`).join('')}</div>`;
+        }
+        if (o.type === 'rect' && !o.pts) h += `<label>${t('editor.props.radius')} <output>${o.radius}</output></label><input type="range" min="0" max="80" value="${o.radius}" data-a="radius">`;
       }
       if (o.type === 'text' && !o._tool) {
         h += `<label>${t('editor.props.size')} <output>${o.font.size}</output></label><input type="range" min="8" max="160" value="${o.font.size}" data-a="fontsize">
@@ -939,7 +972,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         h += `<label>${t('editor.props.shape')}</label><div class="seg">${(o.type === 'magnify' ? ['ellipse', 'rect'] : ['rounded', 'ellipse', 'rect']).map((f) => `<button data-shape="${f}" class="${o.shape === f ? 'on' : ''}">${SHAPES[f]}</button>`).join('')}</div>`;
         h += o.type === 'magnify'
           ? `<label>${t('editor.props.magnification')} <output>${o.scale.toFixed(1)}×</output></label><input type="range" min="1.2" max="5" step="0.1" value="${o.scale}" data-a="magscale">`
-          : `<label>${t('editor.props.dim')} <output>${Math.round(o.dim * 100)}%</output></label><input type="range" min="10" max="90" value="${Math.round(o.dim * 100)}" data-a="dim">`;
+          : `<label>${t('editor.props.dim')} <output>${Math.round(o.dim * 100)}%</output></label><input type="range" min="0" max="90" value="${Math.round(o.dim * 100)}" data-a="dim">
+            <label>${t('editor.props.blurAround')} <output>${o.blur || 0}</output></label><input type="range" min="0" max="30" value="${o.blur || 0}" data-a="spotblur">`;
       }
       if (o.type === 'step' && !o._tool) {
         h += `<label>${t('editor.props.sequence')}</label><div class="seg">${['numeric', 'upper', 'lower'].map((s) => `<button data-seq="${s}" class="${o.seq === s ? 'on' : ''}">${{ numeric: '1 2 3', upper: 'A B C', lower: 'a b c' }[s]}</button>`).join('')}</div>`;
@@ -1052,6 +1086,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (b.dataset.mode) return edit((o) => { o.mode = b.dataset.mode; });
     if (b.dataset.seq) return edit((o) => { o.seq = b.dataset.seq; });
     if (b.dataset.shape) return edit((o) => { o.shape = b.dataset.shape; });
+    if (b.dataset.ptshape) return edit((o) => { o.pts = structuredClone(SHAPE_PTS[b.dataset.ptshape]); });
     if (b.dataset.stamp) return insertStamp(stamps.find((x) => x.id === b.dataset.stamp));
     if (b.dataset.cursor) return applyCursor(cursors.find((c) => c.id === b.dataset.cursor), b.dataset.cmode);
     if (b.dataset.icon) return insertIcon(icons.find((c) => c.id === b.dataset.icon));
@@ -1113,6 +1148,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       case 'color': return edit((o) => { setColor(o, v.toUpperCase() + 'FF'); });
       case 'magscale': return edit((o) => { o.scale = v; });
       case 'dim': return edit((o) => { o.dim = v / 100; });
+      case 'spotblur': return edit((o) => { o.blur = v; });
       case 'curl': return setEffect('curl', v, { corner: 'br', size: 18 });
       case 'wm': return setEffect('watermark', v, { text: '© ' + new Date().getFullYear(), position: 'corner', opacity: 0.3 });
       case 'caption': return setEffect('caption', v, { text: captionText(), position: 'bottom' });
@@ -1177,8 +1213,10 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     o.color = c;
   }
   function captionText() {
-    const src = meta?.source?.app, when = meta?.createdAt ? new Date(meta.createdAt) : new Date();
-    return [src, when.toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' })].filter(Boolean).join(' · ');
+    // Informações da captura: app, título da janela e URL (só se as definições de privacidade os
+    // deixaram guardar), sistema e data.
+    const s = meta?.source || {}, when = meta?.createdAt ? new Date(meta.createdAt) : new Date();
+    return [s.app, s.window, s.url, s.os, when.toLocaleString(lang, { dateStyle: 'short', timeStyle: 'short' })].filter(Boolean).join(' · ');
   }
   let onThemeIO = () => {};
 

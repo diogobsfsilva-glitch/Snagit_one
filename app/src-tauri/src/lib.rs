@@ -339,6 +339,29 @@ fn source_info(f: &Frozen, s: &Settings) -> Source {
         app: if s.capture_metadata.app { top.map(|w| w.app.clone()).unwrap_or_default() } else { String::new() },
         window: if s.capture_metadata.window_title { top.map(|w| w.title.clone()).unwrap_or_default() } else { String::new() },
         url: String::new(), // captura de URL de navegadores: v1 (requer UI Automation / Accessibility)
+        os: os_name(),
+    }
+}
+
+/// Nome e versão do sistema, para as informações da captura.
+fn os_name() -> String {
+    #[cfg(target_os = "macos")]
+    {
+        // ponytail: lê a versão do plist XML do sistema por texto; NSProcessInfo se o formato mudar.
+        let v = std::fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist").ok().and_then(|s| {
+            let r = s.split("<key>ProductVersion</key>").nth(1)?.split("<string>").nth(1)?;
+            Some(r.split("</string>").next()?.trim().to_string())
+        });
+        v.map(|v| format!("macOS {v}")).unwrap_or_else(|| "macOS".into())
+    }
+    // ponytail: só o nome no Windows; a versão (RtlGetVersion) se for pedida.
+    #[cfg(windows)]
+    {
+        "Windows".into()
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        std::env::consts::OS.into()
     }
 }
 
@@ -4017,6 +4040,13 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn sistema_com_versao() {
+        let os = super::os_name();
+        assert!(os.starts_with("macOS ") && os[6..].chars().next().unwrap().is_ascii_digit(), "{os}");
+    }
+
     #[test]
     fn ocultacoes_em_lote_substituem_as_anteriores() {
         use serde_json::json;
