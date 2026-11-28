@@ -1669,6 +1669,9 @@ fn selftest_multitrack(app: &AppHandle) -> Value {
 /// Autoteste do HDR (CAP-07): estado do monitor principal e validação da cadeia FP16 → sRGB contra a
 /// captura GDI (num monitor SDR as duas têm de coincidir). Só números; nenhuma imagem é guardada.
 fn selftest_hdr() -> Value {
+    #[cfg(target_os = "macos")]
+    return hdr::edr_probe().unwrap_or_else(|e| json!({ "error": e, "pass": false }));
+    #[allow(unreachable_code)]
     if !cfg!(windows) {
         return json!({ "skipped": "só Windows" });
     }

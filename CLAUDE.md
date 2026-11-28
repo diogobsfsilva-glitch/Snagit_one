@@ -58,6 +58,6 @@ OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
 - ~~Elementos de interface na seleção e URL~~ (feitos: `src/uia.rs` pela Acessibilidade, `src/ax.rs`).
 - ~~Impressora virtual~~ (feita: serviço de PDF «Enviar para o Recorte» e `CGPDFDocument`; `src/printer.rs`).
   Falta o ensaio à mão de uma impressão real.
-- **Equivalentes macOS** do que hoje é só Windows: miniaturas (Quick Look no lugar de `thumbs`) e o HDR
-  (`hdr.rs`).
+- ~~HDR~~ (feito: capturas de imagem em HDR com `hdr::tonemap` quando há EDR; `src/sck.rs`, `src/hdr.rs`).
+- **Miniaturas no Finder** (Quick Look no lugar de `thumbs`): o que falta do M6-B.
 - **Permissões a pedir:** Gravação do ecrã, Acessibilidade, Câmara e Microfone.

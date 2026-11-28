@@ -1,4 +1,5 @@
-//! Captura em monitores HDR (CAP-07), Windows.
+//! Captura em monitores HDR (CAP-07). Windows: abaixo. macOS: o ScreenCaptureKit já entrega SDR em sRGB;
+//! `edr_probe` (autoteste) mede o que acontece às cores acima do branco num ecrã EDR (XDR).
 //!
 //! Num monitor em modo HDR, a captura GDI devolve cores lavadas ou cortadas. Aqui usa-se a Desktop
 //! Duplication em FP16 (scRGB linear, 1,0 = 80 nits), normaliza-se pelo «brilho do conteúdo SDR»
@@ -28,10 +29,22 @@ fn srgb(v: f32) -> f32 {
 /// RGBA FP16 scRGB (linhas com `pitch` em bytes) → RGBA 8 bits sRGB.
 pub fn tonemap(data: &[u8], width: usize, height: usize, pitch: usize, sdr_white_nits: f32) -> Vec<u8> {
     let k = 80.0 / sdr_white_nits.max(1.0);
+    // Píxeis até ao branco (o caso habitual): tabela de meia precisão → sRGB 8 bits, com a mesma fórmula
+    // (a potência por canal era a maior parte do tempo; ~8 M píxeis num ecrã Retina).
+    let lut: Vec<u8> = if k == 1.0 { (0..=u16::MAX).map(|h| (srgb(half_to_f32(h).clamp(0.0, 1.0)) * 255.0 + 0.5) as u8).collect() } else { Vec::new() };
     let mut out = Vec::with_capacity(width * height * 4);
     for y in 0..height {
         let row = &data[y * pitch..y * pitch + width * 8];
         for px in row.chunks_exact(8) {
+            if !lut.is_empty() {
+                let h = |i: usize| u16::from_le_bytes([px[i * 2], px[i * 2 + 1]]);
+                let (r, g, b) = (h(0), h(1), h(2));
+                // Sinal limpo e expoente < 15 (valor < 1,0) ou exatamente 1,0 (0x3C00): sem realce.
+                if r <= 0x3C00 && g <= 0x3C00 && b <= 0x3C00 {
+                    out.extend_from_slice(&[lut[r as usize], lut[g as usize], lut[b as usize], 255]);
+                    continue;
+                }
+            }
             let mut c = [0f32; 3];
             for (i, v) in c.iter_mut().enumerate() {
                 *v = (half_to_f32(u16::from_le_bytes([px[i * 2], px[i * 2 + 1]])) * k).max(0.0);
@@ -71,6 +84,87 @@ pub fn info(_x: i32, _y: i32) -> Option<Info> {
 #[cfg(not(windows))]
 pub fn capture(_x: i32, _y: i32, _sdr_white: f32) -> Result<(u32, u32, Vec<u8>), String> {
     Err("não disponível".into())
+}
+
+/// Autoteste no macOS: uma janela nativa desta app com um quadrado branco SDR e um laranja **acima do
+/// branco** (EDR, sRGB linear estendido (4; 2; 1)), capturada como numa captura normal. Se o tom se
+/// mantiver, o laranja sai laranja; se o sistema cortar canal a canal, sai branco.
+#[cfg(target_os = "macos")]
+pub fn edr_probe() -> Result<serde_json::Value, String> {
+    use objc2::rc::Retained;
+    use objc2::MainThreadOnly;
+    use objc2_app_kit::{NSBackingStoreType, NSScreen, NSWindow, NSWindowStyleMask};
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_core_graphics::{kCGColorSpaceExtendedLinearSRGB, kCGColorSpaceSRGB, CGColor, CGColorSpace};
+    use objc2_quartz_core::CALayer;
+    use std::ffi::c_void;
+    #[link(name = "CoreGraphics", kind = "framework")]
+    extern "C" {
+        fn CGColorCreate(space: *const c_void, components: *const f64) -> *const c_void;
+        fn CFRelease(cf: *const c_void);
+    }
+    const SIDE: f64 = 120.0;
+    // Abrir a janela (thread principal) e devolver o seu número, o EDR do ecrã e a janela.
+    let (num, potential, current, win) = crate::sck::on_main(|mtm| unsafe {
+        let screen = NSScreen::mainScreen(mtm);
+        let (potential, current) = screen.as_ref().map(|s| (s.maximumPotentialExtendedDynamicRangeColorComponentValue(), s.maximumExtendedDynamicRangeColorComponentValue())).unwrap_or((1.0, 1.0));
+        let h = screen.map(|s| s.frame().size.height).unwrap_or(800.0);
+        // Coordenadas do AppKit: origem em baixo; a janela fica a 80 pt do canto superior esquerdo.
+        let rect = CGRect::new(CGPoint::new(80.0, h - 80.0 - SIDE), CGSize::new(SIDE * 2.0, SIDE));
+        let win = NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), rect, NSWindowStyleMask::Borderless, NSBackingStoreType::Buffered, false);
+        win.setReleasedWhenClosed(false);
+        win.setLevel(25); // NSStatusWindowLevel: por cima das outras
+        win.setIgnoresMouseEvents(true);
+        let view = win.contentView().expect("vista");
+        view.setWantsLayer(true);
+        let root = view.layer().expect("camada");
+        let paint = |x: f64, space: Option<&'static objc2_core_foundation::CFString>, c: [f64; 4]| {
+            let layer = CALayer::new();
+            layer.setFrame(CGRect::new(CGPoint::new(x, 0.0), CGSize::new(SIDE, SIDE)));
+            layer.setWantsExtendedDynamicRangeContent(true);
+            let sp = CGColorSpace::with_name(space);
+            let col = CGColorCreate(sp.as_deref().map(|s| s as *const CGColorSpace as *const c_void).unwrap_or(std::ptr::null()), c.as_ptr());
+            if !col.is_null() {
+                layer.setBackgroundColor(Some(&*(col as *const CGColor)));
+                CFRelease(col);
+            }
+            root.addSublayer(&layer);
+        };
+        paint(0.0, Some(kCGColorSpaceSRGB), [1.0, 1.0, 1.0, 1.0]);
+        paint(SIDE, Some(kCGColorSpaceExtendedLinearSRGB), [4.0, 2.0, 1.0, 1.0]);
+        win.orderFrontRegardless();
+        (win.windowNumber() as u32, potential, current, Retained::into_raw(win) as usize)
+    });
+    std::thread::sleep(std::time::Duration::from_millis(800));
+    let shot = (|| -> Result<image::RgbaImage, String> {
+        let w = xcap::Window::all().map_err(|e| e.to_string())?.into_iter().find(|w| w.id().ok() == Some(num)).ok_or("janela de ensaio não encontrada")?;
+        let (x, y) = (w.x().map_err(|e| e.to_string())?, w.y().map_err(|e| e.to_string())?);
+        let (ww, wh) = (w.width().map_err(|e| e.to_string())?, w.height().map_err(|e| e.to_string())?);
+        let m = xcap::Monitor::from_point(x + 5, y + 5).map_err(|e| e.to_string())?;
+        let (mx, my) = (m.x().unwrap_or(0), m.y().unwrap_or(0));
+        // Como uma captura de imagem (o ecrã inteiro, com HDR se houver EDR) recortada à janela de ensaio.
+        let (full, _) = crate::sck::capture_display(m.id().map_err(|e| e.to_string())?)?;
+        let k = full.width() as f64 / m.width().unwrap_or(1).max(1) as f64;
+        let px = |v: i32| (v as f64 * k).round() as u32;
+        Ok(image::imageops::crop_imm(&full, px(x - mx), px(y - my), px(ww as i32), px(wh as i32)).to_image())
+    })();
+    crate::sck::on_main(move |_| unsafe {
+        let w = Retained::from_raw(win as *mut NSWindow).expect("janela");
+        w.close();
+    });
+    let img = shot?;
+    let px = |fx: f64| {
+        let p = img.get_pixel((img.width() as f64 * fx) as u32, img.height() / 2).0;
+        [p[0], p[1], p[2]]
+    };
+    let (white, edr) = (px(0.25), px(0.75));
+    // Tom mantido: laranja (vermelho > azul bem marcado); cortado canal a canal: quase branco.
+    let white_ok = white.iter().all(|&c| c > 245);
+    let tone_kept = edr[0] > 230 && edr[0] as i32 - edr[2] as i32 > 60;
+    Ok(serde_json::json!({
+        "edr_potential": potential, "edr_current": current, "white": white, "edr_orange": edr,
+        "white_ok": white_ok, "tone_kept": tone_kept, "pass": white_ok && tone_kept,
+    }))
 }
 
 #[cfg(windows)]
@@ -230,5 +324,28 @@ mod tests {
         // Com o brilho SDR a 240 nits, o branco SDR do Windows vale 3,0 em scRGB e volta a branco.
         let three: Vec<u8> = [0x00u8, 0x42, 0x00, 0x42, 0x00, 0x42, 0, 0x3c].to_vec(); // 3,0
         assert!(tonemap(&three, 1, 1, 8, 240.0)[0] >= 253);
+    }
+
+    #[test]
+    fn tabela_igual_ao_calculo() {
+        // A via rápida (tabela, k = 1) dá o mesmo que a fórmula, incluindo negativos e um realce laranja.
+        let reference = |c: [f32; 3]| -> [u8; 3] {
+            let mut c = c.map(|v| v.max(0.0));
+            let m = c[0].max(c[1]).max(c[2]);
+            if m > 1.0 {
+                c = c.map(|v| v / m);
+            }
+            c.map(|v| (srgb(v) * 255.0 + 0.5) as u8)
+        };
+        let halves: Vec<u16> = (0..=0x3C00u16).step_by(37).chain([0x3C00, 0x8000, 0xB800, 0x4400, 0x4000]).collect();
+        for (i, &r) in halves.iter().enumerate() {
+            let (g, b) = (halves[(i * 7) % halves.len()], halves[(i * 13) % halves.len()]);
+            let mut px = Vec::new();
+            for h in [r, g, b, 0x3C00] {
+                px.extend_from_slice(&h.to_le_bytes());
+            }
+            let out = tonemap(&px, 1, 1, 8, 80.0);
+            assert_eq!(out[..3], reference([half_to_f32(r), half_to_f32(g), half_to_f32(b)]), "{r:#x} {g:#x} {b:#x}");
+        }
     }
 }
