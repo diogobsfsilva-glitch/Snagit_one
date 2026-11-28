@@ -238,6 +238,18 @@ Recorte:
 | Texto sublinhado e rasurado, alinhamento vertical (Texto) | ✅ sublinhado e rasurado no texto e no balão; alinhamento vertical no balão (P21) |
 | Slack, Teams, YouTube, Box, Google Drive, Dropbox, Screencast, Camtasia (Compartilhar); «Assets» online; ligar um telemóvel | ⛔ serviços externos e nuvem, adiados |
 
+### Barra de menus (novembro de 2026)
+
+Lidos pela Acessibilidade os menus da original (Arquivo, Editar, Imagem, Vídeo, Texto, Compartilhar,
+Exibir, Janela, Ajuda, com os atalhos) e os do Recorte. **No macOS, a barra de menus do Recorte é a que o
+Tauri põe por omissão**: em inglês e sem nenhuma função da app (só Fechar janela, Desfazer, Copiar,
+Ecrã inteiro, Janela). Tudo o que a original tem nos menus existe no Recorte, mas só nos botões, painéis,
+menus próprios do Estúdio e na bandeja. Falta por isso (P22) uma barra de menus nativa em pt-PT/en-US que
+dê acesso às funções e aos atalhos do Estúdio, com a organização habitual do macOS e textos do Recorte (não
+os da original). Diferenças de função que os menus mostram, além das já listadas: escolher a **fonte de um
+texto** (só a do tema), **inverter a seleção**, **colar com o mesmo estilo**, abrir **capturas recentes**
+por menu e atalhos de vista (biblioteca/editor), procura (⌘F) e revelar na biblioteca (P23).
+
 ## 5. Propostas, por valor e esforço
 
 | # | Proposta | Valor | Esforço | Notas |
@@ -263,6 +275,8 @@ Recorte:
 | ✅ P19 | **Objetos**: agrupar, bloquear, alinhar entre si, achatar/desachatar, colar no mesmo lugar, selecionar todos, reverter para a captura original | médio | médio | |
 | ✅ P20 (macOS) | **Partilha do sistema** (macOS: AirDrop, Mensagens, Notas, Fotografias…; Windows: Partilhar) | médio | baixo–médio | `NSSharingServicePicker` / `DataTransferManager` |
 | ✅ P21 | **Pormenores**: velocidade e silêncio no vídeo, cópia sem som; texto sublinhado e rasurado, alinhamento vertical | baixo | baixo | |
+| P22 | **Barra de menus nativa** (macOS; no Windows, menu da janela): Recorte, Ficheiro, Editar, Imagem, Vídeo, Texto, Partilhar, Ver, Janela, Ajuda, em pt-PT/en-US, com os atalhos do Estúdio | alto | médio | hoje é a barra por omissão, em inglês |
+| P23 | **Pequenas faltas vistas nos menus**: fonte por texto, inverter a seleção de píxeis, colar com o mesmo estilo, atalhos de vista (⌘1/⌘2), procurar (⌘F), revelar na biblioteca | baixo–médio | baixo | |
 
 **Fora de âmbito (decisões em vigor):** link de partilha com comentários e coleções (SHR-01), serviços
 na nuvem (OUT-07), legendas e capítulos com IA, fundo da webcam (VID-10), recursos online e a ligação
