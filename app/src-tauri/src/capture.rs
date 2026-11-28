@@ -66,7 +66,7 @@ fn units_to_physical(m: &Monitor) -> f64 {
 }
 
 /// Captura um monitor inteiro. No macOS usa o ScreenCaptureKit e devolve também os números das janelas
-/// normais (camada 0), para filtrar a lista de janelas; nos outros sistemas, o `xcap`.
+/// de aplicação (camadas 0–19), para filtrar a lista de janelas; nos outros sistemas, o `xcap`.
 pub fn grab_monitor(m: &Monitor) -> Result<(image::RgbaImage, Option<Vec<u32>>), String> {
     #[cfg(target_os = "macos")]
     {
@@ -75,6 +75,20 @@ pub fn grab_monitor(m: &Monitor) -> Result<(image::RgbaImage, Option<Vec<u32>>),
     }
     #[cfg(not(target_os = "macos"))]
     m.capture_image().map(|img| (img, None)).map_err(|e| format!("capture_image: {e}"))
+}
+
+/// Monitor que contém o ponto `x`, `y` em píxeis físicos do ecrã (como o Tauri e os cliques) e o fator
+/// entre píxeis físicos e unidades do `xcap` (a escala do ecrã no macOS, 1 no Windows).
+pub fn monitor_at_phys(x: i32, y: i32) -> Option<(Monitor, f64)> {
+    for m in Monitor::all().ok()? {
+        let s = units_to_physical(&m);
+        let (mx, my) = (m.x().unwrap_or(0) as f64 * s, m.y().unwrap_or(0) as f64 * s);
+        let (mw, mh) = (m.width().unwrap_or(0) as f64 * s, m.height().unwrap_or(0) as f64 * s);
+        if (x as f64) >= mx && (y as f64) >= my && (x as f64) < mx + mw && (y as f64) < my + mh {
+            return Some((m, s));
+        }
+    }
+    None
 }
 
 /// Escolhe o monitor onde está o cursor (coordenadas físicas do Tauri); recurso: monitor principal.

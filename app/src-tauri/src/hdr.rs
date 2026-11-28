@@ -121,6 +121,7 @@ pub fn edr_probe() -> Result<serde_json::Value, String> {
         let paint = |x: f64, space: Option<&'static objc2_core_foundation::CFString>, c: [f64; 4]| {
             let layer = CALayer::new();
             layer.setFrame(CGRect::new(CGPoint::new(x, 0.0), CGSize::new(SIDE, SIDE)));
+            #[allow(deprecated)] // o substituto (`preferredDynamicRange`) só existe no macOS 26
             layer.setWantsExtendedDynamicRangeContent(true);
             let sp = CGColorSpace::with_name(space);
             let col = CGColorCreate(sp.as_deref().map(|s| s as *const CGColorSpace as *const c_void).unwrap_or(std::ptr::null()), c.as_ptr());

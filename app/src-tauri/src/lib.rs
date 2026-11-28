@@ -659,8 +659,8 @@ fn selftest_panorama(app: &AppHandle) -> Value {
 /// Autoteste dos menus (Windows): abre um menu de contexto clássico numa janela própria, procura-o e
 /// compõe a captura com transparência à volta.
 fn selftest_menu() -> Value {
-    if !cfg!(windows) {
-        return json!({ "skipped": "ensaiado só no Windows" });
+    if !cfg!(any(windows, target_os = "macos")) {
+        return json!({ "skipped": "ensaiado só no Windows e no macOS" });
     }
     let run = || -> Result<Value, String> {
         let close = menus::open_test_menu()?;
@@ -670,9 +670,9 @@ fn selftest_menu() -> Value {
         let menu = found.iter().find(|r| (60..700).contains(&r.w) && (30..600).contains(&r.h)).copied();
         let Some(r) = menu else { return Ok(json!({ "found": found.len(), "pass": false })) };
         // Captura do monitor e composição (o menu já fechou: só se mede a forma do resultado).
-        let m = xcap::Monitor::from_point(r.x + 1, r.y + 1).map_err(|e| e.to_string())?;
-        let shot = m.capture_image().map_err(|e| e.to_string())?;
-        let (mx, my) = (m.x().unwrap_or(0), m.y().unwrap_or(0));
+        let (m, k) = capture::monitor_at_phys(r.x + 1, r.y + 1).ok_or("monitor do menu não encontrado")?;
+        let (shot, _) = capture::grab_monitor(&m)?;
+        let (mx, my) = ((m.x().unwrap_or(0) as f64 * k).round() as i32, (m.y().unwrap_or(0) as f64 * k).round() as i32);
         let src = pan::Img { width: shot.width(), height: shot.height(), rgba: shot.into_raw() };
         let out = pan::compose_areas(&src, &[(r.x - mx, r.y - my, r.w, r.h), (r.x - mx + r.w + 40, r.y - my, 20, 20)])?;
         // Entre o menu e a segunda área (na última linha) tem de ficar transparente.
@@ -1720,8 +1720,9 @@ struct StepShot {
 /// Captura a janela onde se clicou (recortada ao monitor) e a posição do clique dentro dela.
 fn capture_step(c: steps::Click, allow_own: bool) -> Option<StepShot> {
     let wb = steps::window_at(c, allow_own)?;
-    let m = xcap::Monitor::from_point(c.x, c.y).ok()?;
-    let (mx, my) = (m.x().ok()?, m.y().ok()?);
+    // Tudo em píxeis físicos: a origem do monitor (unidades do xcap) passa a físicos com o fator `k`.
+    let (m, k) = capture::monitor_at_phys(c.x, c.y)?;
+    let (mx, my) = ((m.x().ok()? as f64 * k).round() as i32, (m.y().ok()? as f64 * k).round() as i32);
     let (full, _) = capture::grab_monitor(&m).ok()?;
     let x0 = (wb.x - mx).clamp(0, full.width() as i32);
     let y0 = (wb.y - my).clamp(0, full.height() as i32);
@@ -1842,7 +1843,7 @@ fn steps_count(app: AppHandle) -> u32 {
 /// Autoteste do modo passos (Windows): três cliques sintéticos numa janela da própria app; confirma
 /// três páginas com o marcador no ponto de cada clique. Só clica se a janela estiver visível no ponto.
 fn selftest_steps(app: &AppHandle) -> Value {
-    if !cfg!(windows) {
+    if !cfg!(any(windows, target_os = "macos")) {
         return json!({ "skipped": "modo passos ainda não disponível neste sistema" });
     }
     let run = || -> Result<Value, String> {

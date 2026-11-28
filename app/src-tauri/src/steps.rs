@@ -3,7 +3,8 @@
 //!
 //! Windows: gancho de rato de baixo nível (`WH_MOUSE_LL`) numa thread com ciclo de mensagens; o gancho
 //! só existe durante a sessão (o HUD indica-o) e só regista a posição dos cliques esquerdos.
-//! macOS: precisa de um *event tap* com permissão de Acessibilidade (M6-B).
+//! macOS: *event tap* só de leitura (`CGEventTapCreate`, pede a permissão de Acessibilidade) numa thread
+//! com ciclo próprio (`CFRunLoop`); a janela sob o clique vem do `xcap` filtrado pelo ScreenCaptureKit.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
@@ -171,7 +172,118 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::{deliver, Click, WinBox};
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+
+    use objc2_core_foundation::CGPoint;
+    use objc2_core_graphics::{CGEvent, CGEventTapLocation, CGEventType, CGMouseButton, CGWarpMouseCursorPosition};
+
+    type TapCallback = extern "C" fn(*const c_void, u32, *const c_void, *mut c_void) -> *const c_void;
+
+    #[link(name = "CoreGraphics", kind = "framework")]
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CGEventTapCreate(tap: u32, place: u32, options: u32, mask: u64, callback: TapCallback, info: *mut c_void) -> *const c_void;
+        fn CGEventTapEnable(tap: *const c_void, enable: bool);
+        fn CGEventGetLocation(event: *const c_void) -> CGPoint;
+        fn CFMachPortCreateRunLoopSource(alloc: *const c_void, port: *const c_void, order: isize) -> *const c_void;
+        fn CFMachPortInvalidate(port: *const c_void);
+        fn CFRunLoopGetCurrent() -> *const c_void;
+        fn CFRunLoopAddSource(rl: *const c_void, source: *const c_void, mode: *const c_void);
+        fn CFRunLoopRunInMode(mode: *const c_void, seconds: f64, return_after_source: bool) -> i32;
+        fn CFRelease(cf: *const c_void);
+        static kCFRunLoopDefaultMode: *const c_void;
+    }
+
+    const SESSION_TAP: u32 = 1; // kCGSessionEventTap
+    const HEAD_INSERT: u32 = 0; // kCGHeadInsertEventTap
+    const LISTEN_ONLY: u32 = 1; // kCGEventTapOptionListenOnly
+    const LEFT_DOWN: u32 = 1; // kCGEventLeftMouseDown
+    const DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE; // kCGEventTapDisabledByTimeout
+
+    /// O *tap* desta sessão (para o voltar a ligar se o sistema o desligar por demora).
+    static TAP: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+    extern "C" fn on_event(_proxy: *const c_void, kind: u32, event: *const c_void, _info: *mut c_void) -> *const c_void {
+        if kind == LEFT_DOWN {
+            let p = unsafe { CGEventGetLocation(event) };
+            // Pontos globais → píxeis físicos (os cliques e as janelas falam em físicos, como no Windows).
+            let k = xcap::Monitor::from_point(p.x as i32, p.y as i32).and_then(|m| m.scale_factor()).unwrap_or(1.0) as f64;
+            deliver(Click { x: (p.x * k).round() as i32, y: (p.y * k).round() as i32 });
+        } else if kind == DISABLED_BY_TIMEOUT {
+            let tap = TAP.load(Ordering::SeqCst);
+            if !tap.is_null() {
+                unsafe { CGEventTapEnable(tap, true) };
+            }
+        }
+        event
+    }
+
+    pub fn run(stop: &AtomicBool, ready: std::sync::mpsc::Sender<Result<u32, String>>) {
+        if !crate::ax::trusted() {
+            let _ = std::process::Command::new("open")
+                .arg("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+                .spawn();
+            let _ = ready.send(Err("O modo passos precisa da permissão de Acessibilidade: ative o Recorte em Definições do Sistema → Privacidade e segurança → Acessibilidade e tente outra vez.".into()));
+            return;
+        }
+        unsafe {
+            let tap = CGEventTapCreate(SESSION_TAP, HEAD_INSERT, LISTEN_ONLY, 1 << LEFT_DOWN, on_event, std::ptr::null_mut());
+            if tap.is_null() {
+                let _ = ready.send(Err("não foi possível ouvir os cliques (permissão de Acessibilidade?)".into()));
+                return;
+            }
+            TAP.store(tap as *mut c_void, Ordering::SeqCst);
+            let source = CFMachPortCreateRunLoopSource(std::ptr::null(), tap, 0);
+            CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopDefaultMode);
+            CGEventTapEnable(tap, true);
+            let _ = ready.send(Ok(0));
+            // O ciclo acorda a cada 100 ms para ver se a sessão acabou (não há mensagem para o acordar).
+            while !stop.load(Ordering::SeqCst) {
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
+            }
+            TAP.store(std::ptr::null_mut(), Ordering::SeqCst);
+            CGEventTapEnable(tap, false);
+            CFMachPortInvalidate(tap);
+            CFRelease(source);
+            CFRelease(tap);
+        }
+    }
+
+    /// O ciclo vê o fim da sessão sozinho (no máximo 100 ms depois).
+    pub fn wake(_thread_id: u32) {}
+
+    /// Clique sintético (autoteste): leva o ponteiro ao ponto, clica e repõe a posição anterior.
+    pub fn inject_click(c: Click) {
+        let (x, y) = crate::scroll::to_points(c.x, c.y);
+        let at = CGPoint::new(x, y);
+        let old = CGEvent::location(CGEvent::new(None).as_deref());
+        let _ = CGWarpMouseCursorPosition(at);
+        for kind in [CGEventType::LeftMouseDown, CGEventType::LeftMouseUp] {
+            if let Some(ev) = CGEvent::new_mouse_event(None, kind, at, CGMouseButton::Left) {
+                CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&ev));
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(60));
+        let _ = CGWarpMouseCursorPosition(old);
+    }
+
+    pub fn window_at(c: Click, allow_own: bool) -> Option<WinBox> {
+        let (x, y) = crate::scroll::to_points(c.x, c.y);
+        let w = crate::sck::top_window_at(x, y)?;
+        if w.pid == std::process::id() && !allow_own {
+            return None;
+        }
+        let k = crate::capture::monitor_at_phys(c.x, c.y).map(|(_, k)| k).unwrap_or(1.0);
+        let px = |v: f64| (v * k).round() as i32;
+        Some(WinBox { x: px(w.x), y: px(w.y), w: px(w.w), h: px(w.h) })
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 mod imp {
     use super::{Click, WinBox};
     use std::sync::atomic::AtomicBool;

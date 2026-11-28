@@ -4,7 +4,8 @@
 //! Windows: os menus clássicos são janelas da classe `#32768`; os menus de apps modernas (navegadores,
 //! Electron, WPF) são janelas *popup* sem moldura da aplicação em primeiro plano, acima dela na ordem
 //! de empilhamento. Só se leem posições e classes de janelas — nada é clicado nem fechado.
-//! macOS: precisa da API de Acessibilidade (M6-B).
+//! macOS: os menus abertos são janelas na camada dos menus (101), lidas pelo ScreenCaptureKit; também só
+//! se leem posições.
 
 /// Retângulo em píxeis físicos do ecrã.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -139,7 +140,96 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::Rect;
+    use std::ffi::c_void;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2::{MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::{NSMenu, NSMenuItem};
+    use objc2_foundation::{NSPoint, NSString};
+
+    pub fn find(allow_own: bool) -> Vec<Rect> {
+        let own = std::process::id();
+        crate::sck::menu_windows()
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|w| allow_own || w.pid != own)
+            .filter_map(|w| {
+                // Pontos globais → píxeis físicos, como no Windows.
+                let k = xcap::Monitor::from_point(w.x as i32, w.y as i32).and_then(|m| m.scale_factor()).unwrap_or(1.0) as f64;
+                let px = |v: f64| (v * k).round() as i32;
+                (w.w > 8.0 && w.h > 8.0).then(|| Rect { x: px(w.x), y: px(w.y), w: px(w.w), h: px(w.h) })
+            })
+            .collect()
+    }
+
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRunLoopGetMain() -> *const c_void;
+        fn CFRunLoopPerformBlock(rl: *const c_void, mode: *const c_void, block: &block2::DynBlock<dyn Fn()>);
+        fn CFRunLoopWakeUp(rl: *const c_void);
+        static kCFRunLoopCommonModes: *const c_void;
+    }
+
+    /// Corre `f` na thread principal pelo `CFRunLoop` (e não pela fila do GCD): o menu aberto prende a
+    /// thread num ciclo próprio, que continua a correr estes blocos (modos comuns) — é assim que se fecha.
+    fn on_main_loop(f: impl Fn() + 'static) {
+        let block = RcBlock::new(f);
+        unsafe {
+            let rl = CFRunLoopGetMain();
+            CFRunLoopPerformBlock(rl, kCFRunLoopCommonModes, &block);
+            CFRunLoopWakeUp(rl);
+        }
+    }
+
+    /// Autoteste: um menu de contexto próprio (com um submenu) aberto no ecrã; devolve como o fechar.
+    pub fn open_test_menu() -> Result<Box<dyn FnOnce() + Send>, String> {
+        let slot = Arc::new(AtomicUsize::new(0));
+        let s2 = slot.clone();
+        on_main_loop(move || {
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("Recorte — ensaio de menu"));
+            unsafe {
+                for t in ["Primeira opção", "Segunda opção", "Mais"] {
+                    menu.addItemWithTitle_action_keyEquivalent(&NSString::from_str(t), None, &NSString::from_str(""));
+                }
+                let sub = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str("Mais"));
+                sub.addItemWithTitle_action_keyEquivalent(&NSString::from_str("Opção do submenu"), None, &NSString::from_str(""));
+                if let Some(more) = menu.itemArray().iter().last() {
+                    menu.setSubmenu_forItem(Some(&sub), &more);
+                }
+            }
+            s2.store(Retained::as_ptr(&menu) as usize, Ordering::SeqCst);
+            // Fica aqui (ciclo do menu) até `cancelTracking`.
+            let _ = menu.popUpMenuPositioningItem_atLocation_inView(None::<&NSMenuItem>, NSPoint::new(320.0, 420.0), None);
+            s2.store(0, Ordering::SeqCst);
+        });
+        let t = std::time::Instant::now();
+        while slot.load(Ordering::SeqCst) == 0 {
+            if t.elapsed() > std::time::Duration::from_secs(3) {
+                return Err("o menu de ensaio não abriu".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        Ok(Box::new(move || {
+            let s3 = slot.clone();
+            on_main_loop(move || {
+                let p = s3.load(Ordering::SeqCst);
+                if p != 0 {
+                    unsafe { &*(p as *const NSMenu) }.cancelTracking();
+                }
+            });
+            std::thread::sleep(std::time::Duration::from_millis(200));
+        }))
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 mod imp {
     use super::Rect;
     pub fn find(_allow_own: bool) -> Vec<Rect> {

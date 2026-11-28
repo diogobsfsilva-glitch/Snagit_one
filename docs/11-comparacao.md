@@ -44,8 +44,8 @@ O que se afirma sobre a original vem do texto público; nada foi ensaiado nela p
 
 | Ponto | O que estava registado | Real | Proposta |
 |---|---|---|---|
-| Modo passos (STP-01) no macOS | M6-B «feito» | `steps.rs` só tem Windows (gancho de rato `WH_MOUSE_LL`); no macOS devolve «ainda não disponível» e o autoteste salta-o | P1 (§5) |
-| Menus em cascata (CAP-06) no macOS | M6-B «feito» | `menus.rs` só tem Windows; no macOS a lista de menus vem vazia | P1 (§5) |
+| Modo passos (STP-01) no macOS | M6-B «feito» | `steps.rs` só tinha Windows (gancho de rato `WH_MOUSE_LL`); no macOS devolvia «ainda não disponível» | **resolvido (P1)**: `CGEventTap`, ensaiado no autoteste |
+| Menus em cascata (CAP-06) no macOS | M6-B «feito» | `menus.rs` só tinha Windows; no macOS a lista de menus vinha vazia | **resolvido (P1)**: camada dos menus pelo ScreenCaptureKit |
 | CAP-05 intervalo (captura periódica) | requisito v1 | as predefinições só têm atraso (`delay_sec`); não há intervalo | P5 |
 | CAP-13 dimensões exatas | requisito v1 | a seleção tem proporções 16:9 e 4:3 com teclas, mas não tamanho fixo em píxeis nem campos para escrever | P5 |
 | RS-03 cortar fora | requisito v1 | não há ferramenta para tirar uma faixa e juntar as partes (o «aparar» só corta margens) | P5 |
@@ -64,19 +64,19 @@ Legenda: ✅ igual ou melhor · 🟡 parcial · ⬜ em falta · ⛔ fora de âmb
 | Captura periódica | só Windows | ⬜ (CAP-05) |
 | Dimensões exatas / tamanho fixo | ambos | 🟡 proporções sim, tamanho fixo não (CAP-13) |
 | Rolagem automática e manual | ambos | ✅ automática (UIA/AX e roda) e panorâmica manual |
-| Menus e elementos de interface | menus nos dois; elementos só Windows | 🟡 elementos nos dois; menus em cascata só Windows |
+| Menus e elementos de interface | menus nos dois; elementos só Windows | ✅ nos dois |
 | Várias áreas numa captura | só Windows | ✅ Windows; macOS por ensaiar |
 | Imagem da webcam | só macOS | ✅ Windows; macOS por ensaiar |
 | Impressora virtual | só Windows (e não em Windows ARM) | ✅ Windows e macOS |
 | Cursor como objeto editável | ambos | ✅ |
 | Predefinições com atalhos | ambos | ✅ |
-| Guia de passos a partir dos cliques | ambos | 🟡 só Windows (P1) |
+| Guia de passos a partir dos cliques | ambos | ✅ nos dois |
 
 ### Guia de passos (a área que mais evoluiu na original)
 
 | Funcionalidade | Original | Recorte |
 |---|---|---|
-| Um passo por clique, numerado | ✅ | ✅ (Windows) |
+| Um passo por clique, numerado | ✅ | ✅ |
 | Texto do passo preenchido automaticamente | sim (o modelo aceita textos longos) | ⬜ o texto fica vazio (P3) |
 | Cursor editável dentro do guia | sim (2025.3) | 🟡 o marcador do clique é editável; o cursor nos passos está por confirmar |
 | Anotações presas à secção, acompanham reordenar/apagar | sim (2025.2, Windows) | 🟡 cada passo é uma página; as anotações ficam na página, não há reordenação entre secções do guia |

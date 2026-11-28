@@ -2,7 +2,7 @@
 //!
 //! Substitui o `CGWindowListCreateImage` (obsoleto) que o `xcap` usa: a imagem sai em **sRGB** (e não no
 //! espaço de cor do ecrã, p. ex. Display P3), sem cursor e sem as janelas protegidas desta app. Devolve
-//! também os identificadores das janelas normais (camada 0), para a lista de janelas não incluir a barra
+//! também os identificadores das janelas de aplicação (camadas 0–19), para a lista de janelas não incluir a barra
 //! de menus, o Dock nem a Central de notificações.
 
 use std::ptr::NonNull;
@@ -95,7 +95,7 @@ fn to_srgb_rgba(img: &CGImage) -> Result<image::RgbaImage, String> {
 }
 
 /// Captura o ecrã `display_id` (o `CGDirectDisplayID`, igual a `xcap::Monitor::id()`) em píxeis físicos.
-/// Devolve a imagem em sRGB e os números das janelas normais no ecrã (camada 0).
+/// Devolve a imagem em sRGB e os números das janelas de aplicação no ecrã (camadas 0–19).
 pub fn capture_display(display_id: u32) -> Result<(image::RgbaImage, Vec<u32>), String> {
     capture(display_id, None)
 }
@@ -119,10 +119,52 @@ pub fn capture_rect(display_id: u32, x: f64, y: f64, w: f64, h: f64) -> Result<i
 const FILTER_TTL: Duration = Duration::from_secs(1);
 static FILTER: std::sync::Mutex<Option<Sendable<(u32, Instant, Retained<SCContentFilter>)>>> = std::sync::Mutex::new(None);
 
-/// Números das janelas normais no ecrã (camada 0).
+/// Números das janelas «de aplicação» no ecrã: camadas 0–19 (normais, flutuantes, painéis e utilitários).
+/// Ficam de fora o Dock (20), a barra de menus (24), os menus (101) e o que está acima.
 pub fn normal_window_ids() -> Result<Vec<u32>, String> {
     let content = shareable_content()?;
-    Ok(unsafe { content.windows() }.iter().filter(|w| unsafe { w.windowLayer() } == 0).map(|w| unsafe { w.windowID() }).collect())
+    Ok(unsafe { content.windows() }.iter().filter(|w| unsafe { w.windowLayer() } < 20).map(|w| unsafe { w.windowID() }).collect())
+}
+
+/// Janela vista pelo `xcap` e pelo ScreenCaptureKit: retângulo em pontos globais e processo dono.
+pub struct TopWindow {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub pid: u32,
+}
+
+/// A janela de aplicação (camadas 0–19) de cima no ponto `x`, `y` (pontos globais), pela ordem do `xcap`.
+pub fn top_window_at(x: f64, y: f64) -> Option<TopWindow> {
+    let normal = normal_window_ids().ok()?;
+    for w in xcap::Window::all().ok()? {
+        if !normal.contains(&w.id().unwrap_or(0)) || w.is_minimized().unwrap_or(false) {
+            continue;
+        }
+        let (Ok(wx), Ok(wy), Ok(ww), Ok(wh)) = (w.x(), w.y(), w.width(), w.height()) else { continue };
+        let (wx, wy, ww, wh) = (wx as f64, wy as f64, ww as f64, wh as f64);
+        if x >= wx && y >= wy && x < wx + ww && y < wy + wh {
+            return Some(TopWindow { x: wx, y: wy, w: ww, h: wh, pid: w.pid().unwrap_or(0) });
+        }
+    }
+    None
+}
+
+/// Menus abertos (CAP-06): janelas na camada dos menus (`kCGPopUpMenuWindowLevel` = 101) e no ecrã, com o
+/// retângulo em pontos globais e o processo dono.
+pub fn menu_windows() -> Result<Vec<TopWindow>, String> {
+    let content = shareable_content()?;
+    let windows = unsafe { content.windows() };
+    Ok(windows
+        .iter()
+        .filter(|w| unsafe { w.windowLayer() } == 101 && unsafe { w.isOnScreen() })
+        .map(|w| {
+            let f = unsafe { w.frame() };
+            let pid = unsafe { w.owningApplication() }.map(|a| unsafe { a.processID() } as u32).unwrap_or(0);
+            TopWindow { x: f.origin.x, y: f.origin.y, w: f.size.width, h: f.size.height, pid }
+        })
+        .collect())
 }
 
 fn capture(display_id: u32, source: Option<CGRect>) -> Result<(image::RgbaImage, Vec<u32>), String> {
@@ -156,7 +198,7 @@ fn make_filter(display_id: u32) -> Result<(Retained<SCContentFilter>, Vec<u32>),
         .find(|d| unsafe { d.displayID() } == display_id)
         .ok_or("ecrã não encontrado no ScreenCaptureKit")?;
     let windows = unsafe { content.windows() };
-    let normal: Vec<u32> = windows.iter().filter(|w| unsafe { w.windowLayer() } == 0).map(|w| unsafe { w.windowID() }).collect();
+    let normal: Vec<u32> = windows.iter().filter(|w| unsafe { w.windowLayer() } < 20).map(|w| unsafe { w.windowID() }).collect();
 
     let hidden = protected_window_numbers();
     let excluded: Vec<Retained<SCWindow>> = windows.iter().filter(|w| hidden.contains(&unsafe { w.windowID() })).collect();

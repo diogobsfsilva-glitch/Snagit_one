@@ -50,6 +50,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("Nenhuma língua de reconhecimento de texto", "No text recognition language is installed in Windows (Settings → Time & language → Language)."),
     ("O reconhecimento de texto ainda não está disponível", "Text recognition isn't available on this system yet."),
     ("A captura com rolagem automática ainda não está disponível", "Automatic scrolling capture isn't available on this system yet."),
+    ("O modo passos precisa da permissão de Acessibilidade", "Steps mode needs the Accessibility permission: turn on Recorte in System Settings → Privacy & Security → Accessibility and try again."),
     ("A captura com rolagem precisa da permissão de Acessibilidade", "Scrolling capture needs the Accessibility permission: turn on Recorte in System Settings → Privacy & Security → Accessibility and try again."),
     ("Esta aplicação só rola com a roda do rato", "This app only scrolls with the mouse wheel and Windows is set to scroll one screen at a time (Settings → Bluetooth & devices → Mouse). With that option, frames don't overlap."),
     ("O conteúdo muda enquanto rola", "The content changes while scrolling (animation or video?): the frames couldn't be stitched."),

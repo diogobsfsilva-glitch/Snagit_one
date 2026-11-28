@@ -197,16 +197,8 @@ mod imp {
 
     /// Píxeis físicos do ecrã (como o Tauri) → pontos globais (como o AX e o `CGEvent`).
     pub fn to_points(x: i32, y: i32) -> (f64, f64) {
-        for m in xcap::Monitor::all().unwrap_or_default() {
-            let s = m.scale_factor().unwrap_or(1.0) as f64;
-            let (mx, my) = (m.x().unwrap_or(0) as f64, m.y().unwrap_or(0) as f64);
-            let (mw, mh) = (m.width().unwrap_or(0) as f64, m.height().unwrap_or(0) as f64);
-            let (px, py) = (x as f64 / s, y as f64 / s);
-            if px >= mx && py >= my && px < mx + mw && py < my + mh {
-                return (px, py);
-            }
-        }
-        (x as f64, y as f64)
+        let k = crate::capture::monitor_at_phys(x, y).map(|(_, k)| k).unwrap_or(1.0);
+        (x as f64 / k, y as f64 / k)
     }
 
     /// Barra vertical com valor alterável na área de rolagem do ponto (ou num antepassado).
@@ -322,18 +314,7 @@ mod imp {
     /// A janela normal de cima neste ponto (píxeis físicos) pertence a este processo?
     pub fn owned_by_us(x: i32, y: i32) -> bool {
         let (px, py) = to_points(x, y);
-        let Ok(normal) = crate::sck::normal_window_ids() else { return false };
-        let Ok(all) = xcap::Window::all() else { return false };
-        for w in all {
-            if !normal.contains(&w.id().unwrap_or(0)) || w.is_minimized().unwrap_or(false) {
-                continue;
-            }
-            let (Ok(wx), Ok(wy), Ok(ww), Ok(wh)) = (w.x(), w.y(), w.width(), w.height()) else { continue };
-            if px >= wx as f64 && py >= wy as f64 && px < (wx + ww as i32) as f64 && py < (wy + wh as i32) as f64 {
-                return w.pid().map(|p| p == std::process::id()).unwrap_or(false);
-            }
-        }
-        false
+        crate::sck::top_window_at(px, py).is_some_and(|w| w.pid == std::process::id())
     }
 }
 
@@ -382,7 +363,7 @@ pub use imp::Scroller;
 #[cfg(windows)]
 pub use imp::{owned_by_us, wheel_page_mode};
 #[cfg(target_os = "macos")]
-pub use imp::owned_by_us;
+pub use imp::{owned_by_us, to_points};
 #[cfg(all(not(windows), not(target_os = "macos")))]
 pub fn owned_by_us(_x: i32, _y: i32) -> bool {
     false
