@@ -210,7 +210,7 @@ Só estrutura e metadados do pacote, sem a abrir nem descompilar código: `Info.
 | **Editor de temas** (`ThemeEditorV2`) | ✅ «Editar…»: nome, 8 cores e fonte; temas próprios apagam-se (P17) |
 | **Mudar o nome** de uma captura na biblioteca (`RenameViewController`) | ✅ ✎ no cartão (P18) |
 | **Abrir imagens a partir do Finder/Explorador** (PNG, JPG, HEIF, TIFF, GIF, BMP, WebP, MP4, MOV em `CFBundleDocumentTypes`) | ✅ no macOS: «Abrir com» o Recorte (imagens) e os `.rcx` (P18), ensaiado à mão; no Windows, só pela linha de comandos até haver instância única |
-| **Enviar para Fotografias** (`NSPhotoLibraryUsageDescription`) | ⬜ (P18) |
+| **Enviar para Fotografias** (`NSPhotoLibraryUsageDescription`) | ✅ pela partilha do sistema no macOS (P20) |
 | Barra de ferramentas personalizável (`ToolbarCustomizeHeaderView`) | ⬜ pouco valor |
 | Atualizações automáticas (Sparkle) | ⬜ depois de haver versões publicadas e assinadas |
 | Nuvem, contas, link de partilha, iCloud, câmara virtual e fundo da webcam por IA (`TSCAccount`, `TSCSharing`, `GTL`, `NSUbiquitousContainers`, `VirtualDeviceKit`, `TSCAIEngine`) | ⛔ adiados (OUT-07, SHR-01, VID-10; sem modelos de IA) |
