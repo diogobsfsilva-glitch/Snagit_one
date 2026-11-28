@@ -1611,6 +1611,55 @@ fn selftest_video(app: &AppHandle) -> Value {
     run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
 }
 
+/// Autoteste de sair a meio (P6): uma gravação em curso da janela de ensaio é parada e guardada pelo
+/// mesmo caminho que o «Sair» (`finish_captures`); o MP4 abre, tem duração e entra na biblioteca.
+fn selftest_quit(app: &AppHandle) -> Value {
+    if !cfg!(any(windows, target_os = "macos")) {
+        return json!({ "skipped": "gravação de vídeo ainda não disponível neste sistema" });
+    }
+    let run = || -> Result<Value, String> {
+        let win = WebviewWindowBuilder::new(app, "quit-test", WebviewUrl::App("scrolltest.html?anim=1".into()))
+            .title("Recorte — ensaio de saída")
+            .inner_size(480.0, 320.0)
+            .position(100.0, 100.0)
+            .always_on_top(true)
+            .build()
+            .map_err(|e| e.to_string())?;
+        std::thread::sleep(Duration::from_millis(2000));
+        let (pos, size) = (win.inner_position().map_err(|e| e.to_string())?, win.inner_size().map_err(|e| e.to_string())?);
+        let (region, point) = test_region(&win, pos, size)?;
+        let dir = state(app).data_dir.join("sair-autoteste");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("gravacao.mp4");
+        let preset = presets::default_presets().into_iter().find(|p| p.mode == Mode::Video).ok_or("sem preset de vídeo")?;
+        let preset = Preset { open_in_studio: false, ..preset };
+        let frame = capture::Frame { width: 2, height: 2, rgba: std::sync::Arc::new(vec![0; 16]) };
+        let frozen = Frozen { frame, windows: Vec::new(), mon_x: 0, mon_y: 0, mon_w: 2, mon_h: 2, scale: 1.0, capture_ms: 0.0, windows_ms: 0.0 };
+        let session = Session { frozen, preset, cursor: None, source: Source::default(), started: Instant::now(), url_rx: None };
+        let opts = recorder::Options { mic: false, system: false, cursor: true, highlight: false, clicks: false, denoise: false, tracks: None };
+        let rec = recorder::Recording::start(point, region.clone(), opts, path.clone())?;
+        *state(app).video.lock() = Some(VideoState { session, region, point, rec: Some(rec), cam_side: 220.0, cam_full: false, tracks: None, cam_track: None });
+        std::thread::sleep(Duration::from_millis(1500));
+        let t = Instant::now();
+        finish_captures(app);
+        let ms = capture::ms(t);
+        let _ = win.close();
+        let dur = mf::Decoder::open(&path, false).map(|d| d.duration / 10_000).unwrap_or(0);
+        let id = library::item_id(&path);
+        let indexed = state(app).library.lock().as_mut().map(|l| {
+            let had = l.path_of(&id).is_some();
+            let _ = l.remove(&id);
+            had
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+        let cleared = state(app).video.lock().is_none();
+        let pass = cleared && dur > 1000 && indexed == Some(true);
+        Ok(json!({ "duration_ms": dur, "indexed": indexed, "cleared": cleared, "ms": ms, "pass": pass }))
+    };
+    run().unwrap_or_else(|e| json!({ "error": e, "pass": false }))
+}
+
 /// Autoteste multipista (VID-11): grava a janela de ensaio da própria app com pistas (sem microfone,
 /// sistema nem câmara reais), junta uma pista de câmara sintética e compõe o vídeo final. Verifica os
 /// ficheiros das pistas, a duração composta (30 fps fixos) e a câmara no sítio pedido.
@@ -3253,10 +3302,34 @@ fn restart_app(app: AppHandle) {
     app.restart();
 }
 
-/// Sai depois de o Estúdio gravar alterações pendentes e de o escritor esvaziar a fila (NF-07).
+/// Antes de sair: pára e guarda o que estiver a capturar (vídeo, passos, captura periódica ou com
+/// rolagem). Sair a meio não deixa um MP4 sem índice nem perde as capturas já feitas. Chamar fora do
+/// runtime assíncrono (usa `block_on`).
+fn finish_captures(app: &AppHandle) {
+    let st = state(app);
+    if st.video.lock().is_some() {
+        let _ = tauri::async_runtime::block_on(rec_stop(app.clone(), false));
+    }
+    let stop = |c: &AtomicU8| c.compare_exchange(scrollcap::RUNNING, scrollcap::STOP, Ordering::SeqCst, Ordering::SeqCst).is_ok();
+    if stop(&st.steps_ctl) | stop(&st.scroll_stop) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while st.busy.load(Ordering::SeqCst) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+}
+
+static QUITTING: AtomicBool = AtomicBool::new(false);
+
+/// Sai depois de guardar as capturas em curso, de o Estúdio gravar alterações pendentes e de o escritor
+/// esvaziar a fila (NF-07). Também para o Cmd+Q, a Dock e o fim da sessão (`ExitRequested`).
 fn quit_gracefully(app: &AppHandle) {
+    if QUITTING.swap(true, Ordering::SeqCst) {
+        return;
+    }
     let app = app.clone();
     std::thread::spawn(move || {
+        finish_captures(&app);
         let _ = app.emit_to("studio", "studio:flush", ());
         std::thread::sleep(Duration::from_millis(900));
         flush_writer(&app);
@@ -3559,13 +3632,14 @@ fn finish_selftest(app: &AppHandle) {
     report["scrolling"] = selftest_scroll(app);
     report["video"] = selftest_video(app);
     report["multitrack"] = selftest_multitrack(app);
+    report["quit_while_recording"] = selftest_quit(app);
     report["hdr"] = selftest_hdr();
     report["steps"] = selftest_steps(app);
     report["menu"] = selftest_menu();
     report["thumbs"] = selftest_thumbs(app);
     report["printer"] = selftest_printer(app);
     report["panorama"] = selftest_panorama(app);
-    let m4_ok = ["menu", "panorama", "thumbs", "printer", "multitrack"].iter().all(|k| report[*k]["skipped"].is_string() || report[*k]["pass"].as_bool().unwrap_or(false));
+    let m4_ok = ["menu", "panorama", "thumbs", "printer", "multitrack", "quit_while_recording"].iter().all(|k| report[*k]["skipped"].is_string() || report[*k]["pass"].as_bool().unwrap_or(false));
     let steps_ok = report["steps"]["skipped"].is_string() || report["steps"]["pass"].as_bool().unwrap_or(false);
     let video_ok = report["video"]["skipped"].is_string() || report["video"]["pass"].as_bool().unwrap_or(false);
     let hdr_ok = report["hdr"]["pass"].as_bool().unwrap_or(true);
@@ -3888,8 +3962,16 @@ pub fn run() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("erro ao iniciar o Recorte");
+        .build(tauri::generate_context!())
+        .expect("erro ao iniciar o Recorte")
+        .run(|app, event| {
+            // Saída pedida pelo sistema ou pelo utilizador (Cmd+Q, Dock, fim da sessão): guardar primeiro.
+            // A do `app.exit(0)` de `quit_gracefully` traz código e segue.
+            if let tauri::RunEvent::ExitRequested { code: None, api, .. } = event {
+                api.prevent_exit();
+                quit_gracefully(app);
+            }
+        });
 }
 
 #[cfg(test)]

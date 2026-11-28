@@ -128,7 +128,7 @@ Legenda: ✅ igual ou melhor · 🟡 parcial · ⬜ em falta · ⛔ fora de âmb
 | ICO, PSD, TGA e formatos antigos do Windows | ✅ (Windows) | ⬜ baixo valor |
 | Office, Teams, Slack, Dropbox, Google Drive, OneDrive | ✅ | 🟡 e-mail, FTP/SFTP e pasta; nuvem ⛔ (OUT-07) |
 | Link de partilha, comentários, coleções, legendas e capítulos com IA | ✅ (serviço do fabricante) | ⛔ (SHR-01) |
-| Biblioteca numa pasta sincronizada (OneDrive, Dropbox) | corrigido em 2025.3 | 🟡 escrita atómica, mas por ensaiar com uma pasta sincronizada (P6) |
+| Biblioteca numa pasta sincronizada (OneDrive, Dropbox) | corrigido em 2025.3 | ✅ escrita atómica que repete a troca se o cliente tiver o ficheiro aberto, temporários órfãos apagados, ficheiros meio descarregados ignorados até ficarem completos (P6); falta o ensaio numa pasta real |
 
 ### Plataforma e empresa
 
@@ -155,6 +155,12 @@ As correções publicadas também apontam para riscos a ensaiar aqui: gravar a b
 sincronizada, sair a meio de uma gravação automática, o cursor a aparecer nos passos com «capturar
 cursor» desligado, falhas com monitores HDR e o cursor capturado com um bocado do fundo.
 
+Feito na P6: a pasta sincronizada (acima); sair a meio (o «Sair», o Cmd+Q e o fim da sessão param e
+guardam a gravação, os passos e a captura periódica antes de fechar; ensaio `quit_while_recording` no
+autoteste); HDR (infinito, NaN e negativos no FP16 sem píxeis pretos; teste `valores_extremos`). Os passos
+não têm este risco: as capturas dos passos nunca levam o cursor (o ScreenCaptureKit captura sem ele e o
+clique fica marcado pelo número).
+
 ## 5. Propostas, por valor e esforço
 
 | # | Proposta | Valor | Esforço | Notas |
@@ -164,7 +170,7 @@ cursor» desligado, falhas com monitores HDR e o cursor capturado com um bocado 
 | **P3** ✅ | **Texto automático do passo** a partir do elemento clicado (p. ex. «Clicar em "Guardar"») — **feito** (`uia::element_at` + `step_text`, campo `note` da página) | alto | médio | O nome e o papel do elemento já vêm da UI Automation / Acessibilidade (`uia.rs`, `ax.rs`); texto em pt-PT e en-US |
 | P4 ✅ | Ocultação (**feito**, `docs/09` RED-02): escolher **ocultar a preto, desfocar ou pixelizar**; **moradas** (códigos postais portugueses, «Rua», «Av.», números de porta); **aplicar a várias capturas** escolhidas na biblioteca | médio | baixo–médio | Tudo local, sem IA |
 | P5 ✅ | Requisitos v1 em falta (**feitos**, `docs/08` §10): **intervalo** (CAP-05), **dimensões exatas** (CAP-13: campos L×A e tamanhos guardados) e **cortar fora** (RS-03, com as arestas que já existem) | médio | baixo cada | Fecham a v1 |
-| P6 | **Ensaios de robustez** sugeridos pelas correções da original: biblioteca em pasta sincronizada (OneDrive, Dropbox, iCloud), sair durante a gravação automática, passos sem cursor, monitores HDR | médio | baixo | Acrescentar ao autoteste onde der |
+| ✅ P6 | **Ensaios de robustez** sugeridos pelas correções da original: biblioteca em pasta sincronizada (OneDrive, Dropbox, iCloud), sair durante a gravação automática, passos sem cursor, monitores HDR | médio | baixo | Acrescentar ao autoteste onde der |
 | P7 | **Definições geridas para empresas**: um ficheiro de política (desligar vídeo, partilhas, OCR automático; fixar a pasta da biblioteca) lido no arranque | médio | médio | Útil antes de distribuir numa organização |
 | P8 | **Acessibilidade e ajuda local**: nomes acessíveis em todos os botões e separadores, navegação por teclado e uma ajuda em HTML local | médio | baixo–médio | |
 | P9 | **Moldura da webcam** (cor e espessura) na gravação e na multipista | baixo | baixo | |

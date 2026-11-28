@@ -214,8 +214,7 @@ impl Document {
         Ok(Document { manifest, meta, pages, assets, thumbnail })
     }
 
-    /// Grava de forma atómica (ficheiro temporário na mesma pasta + rename).
-/// Acrescenta uma página com o fundo `img` e os objetos dados (STP-01/02). Devolve o id.
+    /// Acrescenta uma página com o fundo `img` e os objetos dados (STP-01/02). Devolve o id.
     pub fn add_page(&mut self, img: &Rgba, pixel_scale: f64, objects: Vec<Value>) -> Result<String, String> {
         let bg = encode_png(img)?;
         let bg_name = asset_name(&bg);
@@ -252,6 +251,7 @@ impl Document {
         Ok(())
     }
 
+    /// Grava de forma atómica (ficheiro temporário na mesma pasta + rename).
     pub fn save(&mut self, path: &Path) -> Result<(), String> {
         self.gc_assets();
         self.manifest.modified_at = now();
@@ -317,12 +317,20 @@ pub fn is_asset_name(n: &str) -> bool {
         .unwrap_or(false)
 }
 
-fn replace_file(tmp: &Path, dest: &Path) -> Result<(), String> {
-    // `rename` substitui de forma atómica em Windows (MoveFileEx com REPLACE_EXISTING) e em Unix.
-    std::fs::rename(tmp, dest).map_err(|e| {
-        let _ = std::fs::remove_file(tmp);
-        format!("gravar {}: {e}", dest.display())
-    })
+pub fn replace_file(tmp: &Path, dest: &Path) -> Result<(), String> {
+    // `rename` substitui de forma atómica em Windows (MoveFileEx com REPLACE_EXISTING) e em Unix. Numa
+    // pasta sincronizada (OneDrive, Dropbox) o cliente pode ter o destino aberto por instantes: repete
+    // com esperas crescentes (~1,5 s no total) antes de desistir.
+    let mut last = None;
+    for wait in [0, 50, 100, 200, 400, 800] {
+        std::thread::sleep(std::time::Duration::from_millis(wait));
+        match std::fs::rename(tmp, dest) {
+            Ok(()) => return Ok(()),
+            Err(e) => last = Some(e),
+        }
+    }
+    let _ = std::fs::remove_file(tmp);
+    Err(format!("gravar {}: {}", dest.display(), last.unwrap()))
 }
 
 /// Lê só o manifesto, metadados e miniatura (para indexar sem carregar os recursos).

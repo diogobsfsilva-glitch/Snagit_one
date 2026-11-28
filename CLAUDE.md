@@ -70,6 +70,7 @@ OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
   e diz que não tem autorização. Remédio: fechar o Recorte, `tccutil reset ScreenCapture pt.recorte.app`
   (e `Accessibility`, `Microphone` se for o caso), abrir, voltar a dar a permissão e reiniciar a app.
   Solução definitiva: assinar sempre com o mesmo certificado (próprio ou «Apple Development»).
-- **Por ensaiar à mão (titular):** áudio da gravação, uma impressão real, o e-mail pelo Mail, menus em cascata de outras apps e a seleção
-  de elementos em apps nativas e navegadores.
+- **Por ensaiar à mão (titular):** áudio da gravação, uma impressão real, o e-mail pelo Mail, menus em cascata de outras apps, a seleção
+  de elementos em apps nativas e navegadores, o Cmd+Q a meio de uma gravação e a biblioteca numa pasta do
+  OneDrive ou do iCloud.
 - **Permissões a pedir:** Gravação do ecrã, Acessibilidade, Câmara e Microfone.

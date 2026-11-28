@@ -47,7 +47,8 @@ pub fn tonemap(data: &[u8], width: usize, height: usize, pitch: usize, sdr_white
             }
             let mut c = [0f32; 3];
             for (i, v) in c.iter_mut().enumerate() {
-                *v = (half_to_f32(u16::from_le_bytes([px[i * 2], px[i * 2 + 1]])) * k).max(0.0);
+                // `max`/`min` (não `clamp`) descartam NaN; o infinito passa ao maior valor finito do FP16.
+                *v = (half_to_f32(u16::from_le_bytes([px[i * 2], px[i * 2 + 1]])) * k).max(0.0).min(65504.0);
             }
             // Até ao branco SDR fica intacto; os realces HDR (> 1) reduzem-se mantendo a proporção
             // entre canais, para não mudarem de tom (um realce laranja não fica amarelo).
@@ -347,6 +348,26 @@ mod tests {
             }
             let out = tonemap(&px, 1, 1, 8, 80.0);
             assert_eq!(out[..3], reference([half_to_f32(r), half_to_f32(g), half_to_f32(b)]), "{r:#x} {g:#x} {b:#x}");
+        }
+    }
+
+    /// Sinal estranho de um monitor HDR: infinito, NaN, negativos (cores fora do sRGB em scRGB) e linhas
+    /// com enchimento no fim (`pitch` > largura × 8). Não rebenta e não fica preto onde devia ser branco.
+    #[test]
+    fn valores_extremos() {
+        let px = |r: u16, g: u16, b: u16| [r, g, b, 0x3C00].iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>();
+        let (inf, nan, neg, one) = (0x7C00u16, 0x7E00u16, 0xBC00u16, 0x3C00u16);
+        let mut row = [px(inf, inf, inf), px(nan, nan, nan), px(neg, one, neg), px(inf, 0, 0)].concat();
+        row.extend_from_slice(&[0xAB; 16]); // enchimento
+        let data = [row.clone(), row].concat();
+        for white in [80.0, 200.0] {
+            let out = super::tonemap(&data, 4, 2, 4 * 8 + 16, white);
+            assert_eq!(out.len(), 4 * 2 * 4);
+            assert_eq!(&out[0..3], &[255, 255, 255], "infinito fica branco ({white} nits)");
+            assert_eq!(&out[4..7], &[0, 0, 0], "NaN fica preto");
+            assert_eq!((out[8], out[10]), (0, 0), "negativos ficam a zero");
+            assert_eq!(&out[12..15], &[255, 0, 0], "realce infinito num canal mantém o tom");
+            assert_eq!(&out[16..32], &out[0..16], "a segunda linha ignora o enchimento");
         }
     }
 }

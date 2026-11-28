@@ -92,7 +92,7 @@ impl Library {
     pub fn scan(&mut self) -> Result<usize, String> {
         let mut seen = Vec::new();
         let mut changed = 0;
-        for path in walk(&self.dir) {
+        for path in walk(&self.dir, true) {
             let Some(ext) = path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()) else { continue };
             if ext != document::EXTENSION && !IMAGE_EXT.contains(&ext.as_str()) && ext != "mp4" {
                 continue;
@@ -282,6 +282,10 @@ impl Library {
     }
 }
 
+fn age(path: &Path) -> std::time::Duration {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).unwrap_or_default()
+}
+
 fn mtime(path: &Path) -> i64 {
     std::fs::metadata(path)
         .and_then(|m| m.modified())
@@ -291,7 +295,6 @@ fn mtime(path: &Path) -> i64 {
         .unwrap_or(0)
 }
 
-/// Percorre a pasta (até 4 níveis), ignorando ficheiros e pastas ocultos.
 /// Extensões que pertencem à biblioteca (documentos, imagens e vídeos).
 fn is_library_file(p: &Path) -> bool {
     let ext = p.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).unwrap_or_default();
@@ -302,7 +305,7 @@ fn is_library_file(p: &Path) -> bool {
 /// Devolve o número de ficheiros arquivados.
 pub fn archive(dir: &Path, out: &Path) -> Result<usize, String> {
     use std::io::Write;
-    let files: Vec<PathBuf> = walk(dir).into_iter().filter(|p| is_library_file(p)).collect();
+    let files: Vec<PathBuf> = walk(dir, false).into_iter().filter(|p| is_library_file(p)).collect();
     let tmp = out.with_extension("zip.tmp");
     let f = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
     let mut z = zip::ZipWriter::new(f);
@@ -314,7 +317,7 @@ pub fn archive(dir: &Path, out: &Path) -> Result<usize, String> {
         z.write_all(&std::fs::read(p).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     }
     z.finish().map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, out).map_err(|e| e.to_string())?;
+    document::replace_file(&tmp, out)?;
     Ok(files.len())
 }
 
@@ -343,14 +346,21 @@ pub fn restore(zip_path: &Path, dir: &Path) -> Result<(usize, usize), String> {
     Ok((added, skipped))
 }
 
-fn walk(dir: &Path) -> Vec<PathBuf> {
+/// Percorre a pasta (até 4 níveis), ignorando ficheiros e pastas ocultos (também os marcadores do
+/// iCloud, `.nome.rcx.icloud`). Com `sweep`, apaga os temporários de gravação (`.uuid.tmp`) órfãos há
+/// mais de uma hora: uma gravação interrompida deixá-los-ia a sincronizar para sempre.
+fn walk(dir: &Path, sweep: bool) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut stack = vec![(dir.to_path_buf(), 0)];
     while let Some((d, depth)) = stack.pop() {
         let Ok(rd) = std::fs::read_dir(&d) else { continue };
         for e in rd.flatten() {
             let p = e.path();
-            if p.file_name().and_then(|n| n.to_str()).map(|n| n.starts_with('.')).unwrap_or(true) {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or(".");
+            if name.starts_with('.') {
+                if sweep && name.ends_with(".tmp") && age(&p) > std::time::Duration::from_secs(3600) {
+                    let _ = std::fs::remove_file(&p);
+                }
                 continue;
             }
             if p.is_dir() {
@@ -423,5 +433,41 @@ mod tests {
         std::fs::remove_file(lib_dir.join("b.png")).unwrap();
         lib.scan().unwrap();
         assert_eq!(lib.query(&Query::default()).unwrap().len(), 1);
+    }
+
+    /// Pasta sincronizada: ficheiro meio descarregado, marcador do iCloud e temporários órfãos.
+    #[test]
+    fn pasta_sincronizada() {
+        let dir = tempfile::tempdir().unwrap();
+        let lib_dir = dir.path().join("lib");
+        let mut lib = Library::open(&dir.path().join("idx.sqlite"), lib_dir.clone()).unwrap();
+        let px = vec![90u8; 16 * 16 * 4];
+        let mut doc = Document::from_capture(&Rgba { width: 16, height: 16, data: &px }, 1.0, None, Source::default(), "t").unwrap();
+        let full = lib_dir.join("a.rcx");
+        doc.save(&full).unwrap();
+        let bytes = std::fs::read(&full).unwrap();
+        // Meio descarregado: não entra no índice nem rebenta o scan.
+        let part = lib_dir.join("b.rcx");
+        std::fs::write(&part, &bytes[..bytes.len() / 2]).unwrap();
+        std::fs::write(lib_dir.join(".c.rcx.icloud"), b"bplist").unwrap();
+        let stale = lib_dir.join(".0000.tmp");
+        let fresh = lib_dir.join(".1111.tmp");
+        std::fs::write(&stale, b"x").unwrap();
+        std::fs::write(&fresh, b"x").unwrap();
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(2 * 3600);
+        std::fs::File::options().write(true).open(&stale).unwrap().set_modified(old).unwrap();
+
+        lib.scan().unwrap();
+        assert_eq!(lib.query(&Query::default()).unwrap().len(), 1);
+        assert!(!stale.exists() && fresh.exists(), "só o temporário antigo é apagado");
+        // A sincronização acaba: o ficheiro completo entra no scan seguinte.
+        std::fs::write(&part, &bytes).unwrap();
+        std::fs::File::options().write(true).open(&part).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(5)).unwrap();
+        lib.scan().unwrap();
+        assert_eq!(lib.query(&Query::default()).unwrap().len(), 2);
+        // Destino impossível de substituir (uma pasta): erro claro e sem temporário deixado para trás.
+        std::fs::create_dir_all(lib_dir.join("d.rcx/x")).unwrap();
+        assert!(doc.save(&lib_dir.join("d.rcx")).is_err());
+        assert!(!std::fs::read_dir(&lib_dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().ends_with(".tmp") && e.path() != fresh));
     }
 }
