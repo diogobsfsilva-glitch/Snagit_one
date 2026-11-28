@@ -63,6 +63,11 @@ OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
   `tauri.macos.conf.json`).
 - **Instalar no macOS:** apagar a app antiga antes de copiar a nova (copiar por cima invalida a assinatura
   dos executáveis): `rm -rf /Applications/Recorte.app && cp -R src-tauri/target/release/bundle/macos/Recorte.app /Applications/`.
+- **Permissões e recompilações:** com a assinatura local («-»), o macOS associa as permissões (Gravação do
+  ecrã, Acessibilidade, Microfone) ao `cdhash` de cada compilação; depois de reinstalar, a app parece outra
+  e diz que não tem autorização. Remédio: fechar o Recorte, `tccutil reset ScreenCapture pt.recorte.app`
+  (e `Accessibility`, `Microphone` se for o caso), abrir, voltar a dar a permissão e reiniciar a app.
+  Solução definitiva: assinar sempre com o mesmo certificado (próprio ou «Apple Development»).
 - **Por ensaiar à mão (titular):** áudio da gravação, uma impressão real, o e-mail pelo Mail e a seleção
   de elementos em apps nativas e navegadores.
 - **Permissões a pedir:** Gravação do ecrã, Acessibilidade, Câmara e Microfone.
