@@ -4,14 +4,16 @@
 <body>
   <!-- Banco de ensaio da camada de seleção: carrega o ui/overlay.html verdadeiro com a API simulada e
        simula um ecrã congelado com duas «janelas» e, a seguir, os controlos da janela de cima (CAP-02).
-       Parâmetros: ?mode=region|window|scrolling|video|multi|panorama  ·  ?lang=en-US  ·  ?tutorial=1 (mostra o tutorial). -->
+       Parâmetros: ?mode=region|window|scrolling|video|multi|panorama  ·  ?lang=en-US  ·  ?tutorial=1 (mostra o tutorial)
+       ·  ?fixed=1280x720 (tamanho fixo da seleção, CAP-13). -->
   <script>
     const q = new URLSearchParams(location.search);
     const mode = q.get('mode') || 'region';
+    const fixed = (q.get('fixed') || '').match(/^(\d+)x(\d+)$/);
     if (q.get('tutorial') !== '1') localStorage.setItem('recorte.tutorial.' + mode, '1');
     else Object.keys(localStorage).filter((k) => k.startsWith('recorte.tutorial.')).forEach((k) => localStorage.removeItem(k));
     const driver = `<script>
-      setTimeout(() => window.__mockEmit('overlay:frame', { seq: 1, mode: '${mode}', width: 1400, height: 860, selftest: false,
+      setTimeout(() => window.__mockEmit('overlay:frame', { seq: 1, mode: '${mode}', width: 1400, height: 860, selftest: false, fixed: ${fixed ? `[${fixed[1]}, ${fixed[2]}]` : 'null'},
         windows: [{ x: 260, y: 90, w: 520, h: 360, app: 'Cartão' }, { x: 0, y: 0, w: 1400, h: 860, app: 'Painel' }] }), 300);
       // Controlos da janela de cima: barra, botão dentro da barra e um painel.
       setTimeout(() => window.__mockEmit('overlay:elements', { seq: 1, truncated: false, ms: 12,

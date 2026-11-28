@@ -61,7 +61,7 @@
     presets_get: () => presets, presets_set: (a) => { presets = a.presets; return presets.filter((p) => p.hotkey).map((p) => [`${p.name}: ${p.hotkey}`, true]); },
     app_info: () => ({ version: '0.2.0', platform: 'windows', selftest: false, screenPermission: !location.hash.includes('sem-permissao'), hotkeys: [['Região: CommandOrControl+Shift+2', true]], configDir: 'C:\\exemplo\\config' }),
     doc_current: () => (location.hash.includes('biblioteca') ? null : doc), doc_open: () => doc,
-    doc_put_asset: () => SAMPLE, doc_set_thumbnail: () => null, doc_save: (a) => { window.__savedPage = a.page; window.__savedIndex = a.index; if (a.index != null && pages[a.index]) pages[a.index] = a.page; log('doc_save', a.page.objects.length, 'objetos'); },
+    doc_put_asset: (b) => { window.__putBytes = b; return SAMPLE; }, doc_set_thumbnail: () => null, doc_save: (a) => { window.__savedPage = a.page; window.__savedIndex = a.index; if (a.index != null && pages[a.index]) pages[a.index] = a.page; log('doc_save', a.page.objects.length, 'objetos'); },
     library_query: (a) => items.filter((i) => !a.query.app || i.app === a.query.app).filter((i) => !a.query.tag || i.tags.includes(a.query.tag)).slice(0, a.query.limit || 999),
     library_facets: () => ({ apps: [['Navegador', 3], ['Folha de cálculo', 1], ['Editor de texto', 1], ['Correio', 1]], tags: [['fatura', 3]], total: items.length }),
     library_scan: () => 0, library_trash: () => null, export_image: (b, o) => { window.__lastExport = { bytes: b, headers: o?.headers }; return 'C:\\exemplo\\export.' + (o?.headers?.['x-format'] || 'png'); }, clipboard_copy: () => null,

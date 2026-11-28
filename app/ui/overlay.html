@@ -122,6 +122,7 @@
         ? t('overlay.help.panorama')
         : t('overlay.help.region');
       if (info.mode === 'region' || info.mode === 'window') help.innerHTML += ' · ' + t('overlay.help.levels');
+      if (info.fixed) help.innerHTML = t('overlay.help.fixed', { w: info.fixed[0], h: info.fixed[1] });
       showTutorial(info.mode);
       mouse = { x: info.width / 2, y: info.height / 2, inside: false };
       render();
@@ -148,7 +149,7 @@
         tctx.strokeRect(a.x + px, a.y + px, a.w - 2 * px, a.h - 2 * px);
         label(`${i + 1}  ·  ${a.w} × ${a.h}`, a.x, a.y, px);
       });
-      const r = sel || (drag ? dragRect() : (mouse.inside || info.mode === 'window' ? pick(mouse) : null));
+      const r = info.fixed && !sel ? (mouse.inside ? fixedRect(mouse) : null) : sel || (drag ? dragRect() : (mouse.inside || info.mode === 'window' ? pick(mouse) : null));
       if (r) {
         // Várias áreas: o candidato sob o cursor só tem contorno, para as áreas escolhidas se destacarem.
         if (!(info.mode === 'multi' && !drag && !sel)) tctx.clearRect(r.x, r.y, r.w, r.h);
@@ -193,6 +194,11 @@
 
     const schedule = () => { if (!raf) raf = requestAnimationFrame(render); };
 
+    // Tamanho fixo (CAP-13): o retângulo segue o ponteiro (centrado), sem sair da imagem.
+    function fixedRect(m) {
+      const w = Math.min(info.fixed[0], info.width), h = Math.min(info.fixed[1], info.height);
+      return { x: Math.max(0, Math.min(info.width - w, Math.round(m.x - w / 2))), y: Math.max(0, Math.min(info.height - h, Math.round(m.y - h / 2))), w, h };
+    }
     async function confirm(r) {
       if (!r || r.w < 2 || r.h < 2 || confirmed) return;
       confirmed = true;
@@ -220,6 +226,7 @@
       const p = toImg(e);
       if (!tut.hidden) { closeTutorial(false); return; }
       if (info.mode === 'window') return confirm(pick(p));
+      if (info.fixed) return confirm(fixedRect(p));
       drag = p; sel = null; schedule();
     });
     top_.addEventListener('mouseup', (e) => {
@@ -267,7 +274,7 @@
       const step = e.shiftKey ? 10 : 1;
       switch (e.key) {
         case 'Escape': return cancel();
-        case 'Enter': return info.mode === 'multi' ? (areas.length ? confirmAreas() : addArea(pick(mouse))) : confirm(sel || pick(mouse));
+        case 'Enter': return info.mode === 'multi' ? (areas.length ? confirmAreas() : addArea(pick(mouse))) : confirm(info.fixed ? fixedRect(mouse) : sel || pick(mouse));
         case 'Backspace': if (info.mode === 'multi') { areas.pop(); break; } return;
         case 'f': case 'F': return confirm({ x: 0, y: 0, w: info.width, h: info.height });
         case 'm': case 'M': magnifier = !magnifier; return schedule();

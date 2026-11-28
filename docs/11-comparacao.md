@@ -46,9 +46,9 @@ O que se afirma sobre a original vem do texto público; nada foi ensaiado nela p
 |---|---|---|---|
 | Modo passos (STP-01) no macOS | M6-B «feito» | `steps.rs` só tinha Windows (gancho de rato `WH_MOUSE_LL`); no macOS devolvia «ainda não disponível» | **resolvido (P1)**: `CGEventTap`, ensaiado no autoteste |
 | Menus em cascata (CAP-06) no macOS | M6-B «feito» | `menus.rs` só tinha Windows; no macOS a lista de menus vinha vazia | **resolvido (P1)**: camada dos menus pelo ScreenCaptureKit |
-| CAP-05 intervalo (captura periódica) | requisito v1 | as predefinições só têm atraso (`delay_sec`); não há intervalo | P5 |
-| CAP-13 dimensões exatas | requisito v1 | a seleção tem proporções 16:9 e 4:3 com teclas, mas não tamanho fixo em píxeis nem campos para escrever | P5 |
-| RS-03 cortar fora | requisito v1 | não há ferramenta para tirar uma faixa e juntar as partes (o «aparar» só corta margens) | P5 |
+| CAP-05 intervalo (captura periódica) | requisito v1 | as predefinições só tinham atraso (`delay_sec`) | **resolvido (P5)**: repetir a cada N s, K vezes (`docs/08` §10) |
+| CAP-13 dimensões exatas | requisito v1 | só proporções 16:9 e 4:3 com teclas | **resolvido (P5)**: tamanho fixo na predefinição |
+| RS-03 cortar fora | requisito v1 | não havia ferramenta para tirar uma faixa e juntar as partes | **resolvido (P5)**: ferramenta «Cortar fora» com junção sem marca, ondulada ou rasgada |
 | Imagem da webcam e várias áreas / panorâmica no macOS | não referidos | o código é comum, mas o autoteste só os ensaia no Windows | ensaio à mão |
 
 ## 3. Comparação por área
@@ -61,8 +61,8 @@ Legenda: ✅ igual ou melhor · 🟡 parcial · ⬜ em falta · ⛔ fora de âmb
 |---|---|---|
 | Região, janela, ecrã, todos os ecrãs | ambos | ✅ |
 | Atraso | ambos | ✅ |
-| Captura periódica | só Windows | ⬜ (CAP-05) |
-| Dimensões exatas / tamanho fixo | ambos | 🟡 proporções sim, tamanho fixo não (CAP-13) |
+| Captura periódica | só Windows | ✅ nos dois (P5) |
+| Dimensões exatas / tamanho fixo | ambos | ✅ (P5) |
 | Rolagem automática e manual | ambos | ✅ automática (UIA/AX e roda) e panorâmica manual |
 | Menus e elementos de interface | menus nos dois; elementos só Windows | ✅ nos dois |
 | Várias áreas numa captura | só Windows | ✅ Windows; macOS por ensaiar |
@@ -100,7 +100,7 @@ Legenda: ✅ igual ou melhor · 🟡 parcial · ⬜ em falta · ⛔ fora de âmb
 | Reconhecer, copiar e editar texto | ✅ | ✅ |
 | Mover elementos de interface | ✅ | ✅ «mover inteligente» |
 | Simplificar | ✅ | ✅ |
-| Cortar fora com junção | ✅ | ⬜ (RS-03, P5) |
+| Cortar fora com junção | ✅ | ✅ (P5) |
 | Bordas e arestas | ✅ | ✅ |
 | Remover fundo | ✅ (com IA no macOS) | 🟡 só em interfaces, sem IA |
 | Lote | ✅ | ✅ |
@@ -163,7 +163,7 @@ cursor» desligado, falhas com monitores HDR e o cursor capturado com um bocado 
 | **P2** ✅ | **Saídas editáveis do guia**: Markdown, Word (`.docx`) e PowerPoint (`.pptx`), um diapositivo por passo — **feito** (`office.rs`; validado com o `textutil` e o Quick Look do macOS) | alto | médio | Os três são ZIP + XML ou texto: dá com o `zip` que já existe, sem dependências novas. O Keynote e o Pages abrem `.pptx`/`.docx` |
 | **P3** ✅ | **Texto automático do passo** a partir do elemento clicado (p. ex. «Clicar em "Guardar"») — **feito** (`uia::element_at` + `step_text`, campo `note` da página) | alto | médio | O nome e o papel do elemento já vêm da UI Automation / Acessibilidade (`uia.rs`, `ax.rs`); texto em pt-PT e en-US |
 | P4 | Ocultação: escolher **ocultar a preto, desfocar ou pixelizar**; **moradas** (códigos postais portugueses, «Rua», «Av.», números de porta); **aplicar a várias capturas** escolhidas na biblioteca | médio | baixo–médio | Tudo local, sem IA |
-| P5 | Requisitos v1 em falta: **intervalo** (CAP-05), **dimensões exatas** (CAP-13: campos L×A e tamanhos guardados) e **cortar fora** (RS-03, com as arestas que já existem) | médio | baixo cada | Fecham a v1 |
+| P5 ✅ | Requisitos v1 em falta (**feitos**, `docs/08` §10): **intervalo** (CAP-05), **dimensões exatas** (CAP-13: campos L×A e tamanhos guardados) e **cortar fora** (RS-03, com as arestas que já existem) | médio | baixo cada | Fecham a v1 |
 | P6 | **Ensaios de robustez** sugeridos pelas correções da original: biblioteca em pasta sincronizada (OneDrive, Dropbox, iCloud), sair durante a gravação automática, passos sem cursor, monitores HDR | médio | baixo | Acrescentar ao autoteste onde der |
 | P7 | **Definições geridas para empresas**: um ficheiro de política (desligar vídeo, partilhas, OCR automático; fixar a pasta da biblioteca) lido no arranque | médio | médio | Útil antes de distribuir numa organização |
 | P8 | **Acessibilidade e ajuda local**: nomes acessíveis em todos os botões e separadores, navegação por teclado e uma ajuda em HTML local | médio | baixo–médio | |

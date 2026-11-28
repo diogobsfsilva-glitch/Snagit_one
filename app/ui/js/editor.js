@@ -16,6 +16,7 @@ const TOOLS = [
   ['step', t('editor.tool.step'), 'S'], ['callout', t('editor.tool.callout'), 'K'], ['magnify', t('editor.tool.magnify'), 'M'], ['pen', t('editor.tool.pen'), 'P'],
   ['spotlight', t('editor.tool.spotlight'), 'D'], ['stamp', t('editor.tool.stamp'), 'G'], ['erase', t('editor.tool.erase'), 'X'],
   ['smartmove', t('editor.tool.smartmove'), 'J'], ['textedit', t('editor.tool.textedit'), 'Y'], ['crop', t('editor.tool.crop'), 'C'],
+  ['cutout', t('editor.tool.cutout'), 'U'],
 ];
 // Nomes dos objetos no painel de propriedades.
 const OBJECT_NAMES = {
@@ -34,6 +35,7 @@ const ICONS = {
   callout: 'M4 5h16v10H10l-4 4v-4H4z', magnify: 'M10 4a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM14.5 14.5L20 20',
   pen: 'M4 20c3-1 4-5 7-8s6-6 9-8', spotlight: 'M3 3h18v18H3zM8 8h8v8H8z', stamp: 'M9 4h6l-1 6h3l1 4H6l1-4h3zM5 18h14v2H5z',
   erase: 'M4 15l7-7 6 6-4 4H8zM13 18h7', smartmove: 'M4 4h8v8H4zM14 14l6 6M20 14v6h-6', textedit: 'M4 7V5h10v2M9 5v12M7 17h4M14 13l6 6M20 13l-6 6',
+  cutout: 'M3 8h18M3 16h18M7 4l2 4M15 4l-2 4M7 20l2-4M15 20l-2-4',
 };
 const svg = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 
@@ -62,6 +64,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   // Documento de várias páginas (STP-02): `pages` guarda todas; `page` é a que se edita.
   let pages = [], pageIndex = 0;
   let tool = 'select', selected = null, drag = null, editingText = null, cropRect = null;
+  // Cortar fora (RS-03): faixa a tirar { axis: 'x'|'y', from, to } e estilo da junção.
+  let cutBand = null, cutStyle = 'none';
   let erasedCount = 0; // zonas apagadas desde que a ferramenta Apagar foi escolhida (aviso no painel)
   let zoom = 'fit', dirty = false, saveTimer = 0, renderPending = false, lastOx = 0, lastOy = 0;
   let stamps = null, stampQuery = '';
@@ -108,6 +112,14 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     uctx.clearRect(0, 0, ui.width, ui.height);
     const r = ratio(), hs = 5 * r;
     uctx.lineWidth = 1.5 * r;
+    if (cutBand) {
+      const [W, H] = page.size, y = cutBand.axis === 'y';
+      const a = toCanvas(y ? [0, cutBand.from] : [cutBand.from, 0]), b = toCanvas(y ? [W, cutBand.to] : [cutBand.to, H]);
+      uctx.fillStyle = 'rgba(229,72,77,.35)';
+      uctx.fillRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1]));
+      uctx.strokeStyle = '#E5484D'; uctx.setLineDash([6 * r, 4 * r]);
+      uctx.strokeRect(Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.abs(b[0] - a[0]), Math.abs(b[1] - a[1])); uctx.setLineDash([]);
+    }
     if (cropRect) {
       const a = toCanvas([cropRect.x, cropRect.y]), b = toCanvas([cropRect.x + cropRect.w, cropRect.y + cropRect.h]);
       const x = Math.min(a[0], b[0]), y = Math.min(a[1], b[1]), w = Math.abs(b[0] - a[0]), h = Math.abs(b[1] - a[1]);
@@ -260,6 +272,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (t === 'textedit') { selected = null; pickedLine = null; if (!ocrLines && page) loadOcrLines(); }
     commitText();
     if (t !== 'crop') cropRect = null;
+    if (t !== 'cutout') cutBand = null;
     tool = t;
     erasedCount = 0;
     root.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
@@ -316,6 +329,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       return;
     }
     if (tool === 'crop') { drag = { kind: 'crop', start: p }; cropRect = { x: p[0], y: p[1], w: 0, h: 0 }; return; }
+    if (tool === 'cutout') { drag = { kind: 'cutout', start: p }; cutBand = null; drawUi(); return; }
     if (tool === 'step') {
       snapshot();
       const o = { id: uid(), ...defaultsFor('step', style.color, style.width), x: p[0], y: p[1] };
@@ -354,6 +368,13 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       cropRect = { x: Math.min(drag.start[0], p[0]), y: Math.min(drag.start[1], p[1]), w: Math.abs(p[0] - drag.start[0]), h: Math.abs(p[1] - drag.start[1]) };
       drawUi(); return;
     }
+    if (drag.kind === 'cutout') {
+      // Arrastar sobretudo na vertical tira uma faixa horizontal; na horizontal, uma faixa vertical.
+      const dx = Math.abs(p[0] - drag.start[0]), dy = Math.abs(p[1] - drag.start[1]);
+      const axis = dy >= dx ? 'y' : 'x', i = axis === 'y' ? 1 : 0, max = page.size[i];
+      cutBand = { axis, from: Math.max(0, Math.min(drag.start[i], p[i])), to: Math.min(max, Math.max(drag.start[i], p[i])) };
+      drawUi(); return;
+    }
     if (drag.kind === 'pen') {
       const o = drag.obj, last = o.points[o.points.length - 1];
       if (!page.objects.includes(o)) { snapshot(); page.objects.push(o); }
@@ -380,6 +401,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   ui.addEventListener('pointerup', () => {
     if (!drag) return;
     const d = drag; drag = null;
+    if (d.kind === 'cutout') { if (cutBand && cutBand.to - cutBand.from < 4) cutBand = null; drawUi(); return renderProps(); }
     if (d.kind === 'pen') {
       const o = d.obj;
       if (!page.objects.includes(o) || o.points.length < 2) { page.objects = page.objects.filter((x) => x !== o); render(); return; }
@@ -530,6 +552,42 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     for (const o of page.objects) moveBy(o, -x, -y);
     page.size = page.rotation % 180 === 0 ? [Math.round(w), Math.round(h)] : [Math.round(h), Math.round(w)];
     cropRect = null; setTool('select'); change();
+  }
+  /** Junção do cortar fora: uma linha transparente ondulada ou rasgada ao longo do corte. */
+  function cutSeam(ctx, w, h, axis, at, kind) {
+    const len = axis === 'y' ? w : h, amp = Math.max(3, Math.round(Math.min(w, h) * 0.006));
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    ctx.save(); ctx.globalCompositeOperation = 'destination-out'; ctx.lineWidth = Math.max(2, amp * 0.8); ctx.beginPath();
+    for (let i = 0; i <= len; i += 4) {
+      const d = kind === 'wave' ? Math.sin((i / (amp * 6)) * Math.PI) * amp : (rnd() - 0.5) * 2 * amp;
+      const [px, py] = axis === 'y' ? [i, at + d] : [at + d, i];
+      if (i) ctx.lineTo(px, py); else ctx.moveTo(px, py);
+    }
+    ctx.stroke(); ctx.restore();
+  }
+  /** Cortar fora (RS-03): tira a faixa e junta as partes. O fundo novo já leva o espelho e os ajustes;
+   *  as anotações dentro da faixa saem e as que estão depois dela recuam. Desfazer repõe tudo. */
+  async function applyCutout() {
+    if (!cutBand || (page.rotation || 0) % 360) return;
+    const [W, H] = page.size, { axis } = cutBand;
+    const a = Math.round(cutBand.from), b = Math.round(cutBand.to), gap = b - a;
+    if (gap < 4 || gap >= (axis === 'y' ? H : W)) return;
+    const full = bgCanvas(0, 0, W, H), c = document.createElement('canvas');
+    c.width = axis === 'x' ? W - gap : W; c.height = axis === 'y' ? H - gap : H;
+    const x = c.getContext('2d');
+    if (axis === 'y') { x.drawImage(full, 0, 0, W, a, 0, 0, W, a); x.drawImage(full, 0, b, W, H - b, 0, a, W, H - b); }
+    else { x.drawImage(full, 0, 0, a, H, 0, 0, a, H); x.drawImage(full, b, 0, W - b, H, a, 0, W - b, H); }
+    if (cutStyle !== 'none') cutSeam(x, c.width, c.height, axis, a, cutStyle);
+    const bytes = new Uint8Array(await (await new Promise((ok) => c.toBlob(ok, 'image/png'))).arrayBuffer());
+    const asset = await invokeRaw('doc_put_asset', bytes);
+    images = await ensureAssets({ ...page, background: { ...page.background, asset } });
+    snapshot();
+    page.background = { asset, at: [0, 0], size: [c.width, c.height] };
+    page.size = [c.width, c.height];
+    const span = (o) => { const bb = bbox(o); return axis === 'y' ? [bb.y, bb.y + bb.h] : [bb.x, bb.x + bb.w]; };
+    page.objects = page.objects.filter((o) => { const [lo, hi] = span(o); return !(lo >= a && hi <= b); });
+    for (const o of page.objects) if (span(o)[0] >= b) moveBy(o, axis === 'x' ? -gap : 0, axis === 'y' ? -gap : 0);
+    cutBand = null; selected = null; setTool('select'); change();
   }
   async function flip(axis) {
     snapshot();
@@ -809,6 +867,13 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         <div class="stamps">${stamps ? list.map((s) => `<button class="stamp" data-stamp="${s.id}" title="${stampName(s)}"><img src="${new URL('../stamps/' + s.file, import.meta.url)}" alt="${stampName(s)}"></button>`).join('') || `<p class="hint">${t('editor.stamps.none')}</p>` : `<p class="hint">${t('common.loading')}</p>`}</div>`;
       if (!stamps) fetch(new URL('../stamps/index.json', import.meta.url)).then((r) => r.json()).then((j) => { stamps = j; renderProps(); });
       h += cursorGallery('insert');
+    } else if (tool === 'cutout' && !selected) {
+      h += `<h3>${t('editor.tool.cutout')}</h3>`;
+      if ((page.rotation || 0) % 360) h += `<p class="hint">${t('editor.cutout.rotated')}</p>`;
+      else if (!cutBand) h += `<p class="hint">${t('editor.cutout.hint')}</p>`;
+      else h += `<p class="hint">${t(cutBand.axis === 'y' ? 'editor.cutout.bandH' : 'editor.cutout.bandV', { n: Math.round(cutBand.to - cutBand.from) })}</p>
+        <label>${t('editor.cutout.seam')}</label><select data-a="cutstyle">${[['none', t('editor.cutout.seam.none')], ['wave', t('editor.cutout.seam.wave')], ['torn', t('editor.cutout.seam.torn')]].map(([k, l]) => `<option value="${k}" ${cutStyle === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+        <div class="row"><button data-a="cut-apply" class="primary">${t('editor.cutout.apply')}</button><button data-a="cut-cancel">${t('common.cancel')}</button></div>`;
     } else if (cropRect) {
       h += `<h3>${t('editor.tool.crop')}</h3><p class="hint">${Math.round(cropRect.w)} × ${Math.round(cropRect.h)} px</p>
         <div class="row"><button data-a="crop-apply" class="primary">${t('editor.crop.apply')}</button><button data-a="crop-cancel">${t('common.cancel')}</button></div>`;
@@ -1015,6 +1080,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       case 'themeexport': return onThemeIO('export', currentTheme());
       case 'themeimport': return onThemeIO('import');
       case 'crop-apply': return applyCrop();
+      case 'cut-apply': return applyCutout();
+      case 'cut-cancel': cutBand = null; drawUi(); return renderProps();
       case 'crop-cancel': cropRect = null; return setTool('select');
       case 'fav': {
         const src = selected || { type: tool };
@@ -1029,6 +1096,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     const out = el.previousElementSibling?.querySelector?.('output');
     switch (a) {
       // Sem voltar a desenhar o painel (perderia o foco do campo): só marcar e gravar mais tarde.
+      case 'cutstyle': cutStyle = v; return;
       case 'pagenote': page.note = v; dirty = true; clearTimeout(saveTimer); saveTimer = setTimeout(save, 700); return;
       case 'color': return edit((o) => { setColor(o, v.toUpperCase() + 'FF'); });
       case 'magscale': return edit((o) => { o.scale = v; });

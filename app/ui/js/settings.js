@@ -44,7 +44,7 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
       <header><h2>${t('settings.title')}</h2><button value="cancel" class="icon" aria-label="${t('common.close')}">✕</button></header>
       <div class="tabs"><button type="button" data-tab="presets" class="on">${t('settings.tab.presets')}</button><button type="button" data-tab="geral">${t('settings.tab.general')}</button><button type="button" data-tab="partilha">${t('settings.tab.sharing')}</button></div>
       <section data-pane="presets">
-        <table class="presets"><thead><tr><th>${t('settings.col.name')}</th><th>${t('settings.col.mode')}</th><th>${t('settings.col.delay')}</th><th>${t('settings.col.cursor')}</th><th>${t('settings.col.copy')}</th><th>${t('settings.col.openInStudio')}</th><th>${t('settings.col.effects')}</th><th>${t('settings.col.hotkey')}</th><th></th></tr></thead>
+        <table class="presets"><thead><tr><th>${t('settings.col.name')}</th><th>${t('settings.col.mode')}</th><th>${t('settings.col.delay')}</th><th>${t('settings.col.cursor')}</th><th>${t('settings.col.copy')}</th><th>${t('settings.col.openInStudio')}</th><th>${t('settings.col.effects')}</th><th>${t('settings.col.options')}</th><th>${t('settings.col.hotkey')}</th><th></th></tr></thead>
         <tbody>${presets.map((p, i) => `<tr data-i="${i}">
           <td><input data-f="name" value="${esc(p.name)}" required maxlength="40"></td>
           <td><select data-f="mode">${Object.entries(MODES).map(([k, v]) => `<option value="${k}" ${p.mode === k ? 'selected' : ''}>${v}</option>`).join('')}</select></td>
@@ -54,6 +54,8 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
           <td><input data-f="openInStudio" type="checkbox" ${p.openInStudio ? 'checked' : ''}></td>
           <td class="fx"><label title="${t('settings.fx.border')}"><input data-fx="border" type="checkbox" ${hasFx(p, 'border') ? 'checked' : ''}> ${t('settings.fx.border')}</label>
               <label title="${t('settings.fx.shadow.title')}"><input data-fx="shadow" type="checkbox" ${hasFx(p, 'shadow') ? 'checked' : ''}> ${t('settings.fx.shadow')}</label></td>
+          <td class="fx"><label title="${t('settings.preset.size.title')}">${t('settings.preset.size')} <input data-f="fixedW" type="number" min="0" max="10000" value="${p.fixedSize?.[0] || ''}" placeholder="—" style="width:4.5em"> × <input data-f="fixedH" type="number" min="0" max="10000" value="${p.fixedSize?.[1] || ''}" placeholder="—" style="width:4.5em"> px</label>
+              <label title="${t('settings.preset.repeat.title')}">${t('settings.preset.repeat')} <input data-f="repeatSec" type="number" min="0" max="3600" value="${p.repeatSec || ''}" placeholder="—" style="width:4.5em"> s, <input data-f="repeatCount" type="number" min="0" max="100" value="${p.repeatSec ? p.repeatCount || 10 : ''}" placeholder="—" style="width:3.5em"> ${t('settings.preset.repeat.times')}</label></td>
           <td><input data-f="hotkey" class="hotkey" readonly placeholder="${t('settings.hotkey.placeholder')}" value="${esc(hotkeyLabel(p.hotkey))}" data-raw="${esc(p.hotkey || '')}">
               <button type="button" data-clear="${i}" class="icon" title="${t('settings.hotkey.clear')}">⌫</button></td>
           <td><button type="button" data-del="${i}" class="icon" title="${t('settings.preset.delete')}">🗑</button></td></tr>`).join('')}</tbody></table>
@@ -253,9 +255,13 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
         const f = el.dataset.f;
         if (f === 'hotkey') p.hotkey = el.dataset.raw || null;
         else if (el.type === 'checkbox') p[f] = el.checked;
-        else if (el.type === 'number') p[f] = Math.max(0, Math.min(60, Number(el.value) || 0));
+        else if (el.type === 'number') p[f] = Math.max(0, Math.min(Number(el.max) || 60, Number(el.value) || 0));
         else p[f] = el.value.trim();
       });
+      // Tamanho fixo (CAP-13) e repetição (CAP-05): campos vazios = desligado.
+      p.fixedSize = p.fixedW >= 8 && p.fixedH >= 8 ? [p.fixedW, p.fixedH] : null;
+      delete p.fixedW; delete p.fixedH;
+      if (p.repeatSec > 0) p.repeatCount = Math.max(1, p.repeatCount || 10); else { p.repeatSec = 0; p.repeatCount = 0; }
     });
     const s = (k) => dialog.querySelector(`[data-s="${k}"]`);
     if (s('libraryDir')) {
@@ -291,6 +297,9 @@ export function parsePresets(text, existing) {
       id, name: p.name.slice(0, 40), mode: p.mode, delaySec: Math.max(0, Math.min(60, Number(p.delaySec) || 0)),
       captureCursor: !!p.captureCursor, copyToClipboard: !!p.copyToClipboard, openInStudio: p.openInStudio !== false,
       hotkey, effects: Array.isArray(p.effects) ? p.effects.filter((e) => e && typeof e.type === 'string').slice(0, 10) : [],
+      fixedSize: Array.isArray(p.fixedSize) && p.fixedSize.length === 2 && p.fixedSize.every((v) => Number.isInteger(v) && v >= 8 && v <= 10000) ? p.fixedSize : null,
+      repeatSec: Math.max(0, Math.min(3600, Number(p.repeatSec) || 0)),
+      repeatCount: Number(p.repeatSec) > 0 ? Math.max(1, Math.min(100, Number(p.repeatCount) || 10)) : 0,
     };
   });
 }

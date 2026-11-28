@@ -198,6 +198,8 @@ struct OverlayPayload {
     height: u32,
     windows: Vec<capture::WinRect>,
     selftest: bool,
+    /// Tamanho fixo da seleção em píxeis da imagem (CAP-13), nos modos região e vídeo.
+    fixed: Option<[u32; 2]>,
 }
 
 /// Inicia uma captura com um preset. Corre numa thread própria (não bloqueia o ciclo de eventos).
@@ -253,6 +255,7 @@ fn run_capture(app: &AppHandle, preset: Preset) -> Result<(), String> {
         ..Default::default()
     };
     let mode = preset.mode;
+    let fixed = preset.fixed_size.filter(|_| matches!(preset.mode, Mode::Region | Mode::Video));
     let payload = OverlayPayload {
         seq,
         mode,
@@ -260,6 +263,7 @@ fn run_capture(app: &AppHandle, preset: Preset) -> Result<(), String> {
         height: frozen.frame.height,
         windows: frozen.windows.clone(),
         selftest: st.selftest,
+        fixed,
     };
     let (w, h) = (frozen.frame.width as i32, frozen.frame.height as i32);
     if mode == Mode::Menu {
@@ -373,6 +377,16 @@ fn finish_selection_inner(app: &AppHandle, x: i32, y: i32, w: i32, h: i32) -> Re
         std::thread::spawn(move || {
             if let Err(e) = run_scrolling(&app2, session, x, y, w, h) {
                 eprintln!("[recorte] rolagem: {e}");
+                state(&app2).busy.store(false, Ordering::SeqCst);
+                let _ = app2.emit("capture:error", loc(&app2, &e));
+            }
+        });
+        return Ok(());
+    }
+    if session.preset.repeat_sec > 0 && matches!(session.preset.mode, Mode::Region | Mode::Window | Mode::Fullscreen) {
+        let app2 = app.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = run_interval(&app2, session, x, y, w, h) {
                 state(&app2).busy.store(false, Ordering::SeqCst);
                 let _ = app2.emit("capture:error", loc(&app2, &e));
             }
@@ -1736,6 +1750,76 @@ fn capture_step(c: steps::Click, allow_own: bool) -> Option<StepShot> {
     }
     let img = image::imageops::crop_imm(&full, x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32).to_image();
     Some(StepShot { img, at: (c.x - mx - x0, c.y - my - y0), note: String::new() })
+}
+
+/// Captura periódica (CAP-05): a mesma zona a cada `repeat_sec` s, até `repeat_count` capturas; Esc pára
+/// e guarda o que houver. Um documento com uma página por captura e a hora no texto de cada página.
+/// ponytail: sem HUD de progresso (só o Esc); acrescentar um se as sessões longas o pedirem.
+fn run_interval(app: &AppHandle, session: Session, x: i32, y: i32, w: i32, h: i32) -> Result<(), String> {
+    let st = state(app);
+    let preset = session.preset.clone();
+    let count = preset.repeat_count.clamp(1, 100) as usize;
+    let f = &session.frozen;
+    let mut shots = vec![(capture::crop(&f.frame, x, y, w, h)?, chrono::Local::now())];
+    let monitor = xcap::Monitor::from_point(f.mon_x + 1, f.mon_y + 1).map_err(|e| e.to_string())?;
+    st.scroll_stop.store(scrollcap::RUNNING, Ordering::SeqCst);
+    st.scrolling.store(true, Ordering::SeqCst);
+    let _ = app.global_shortcut().register(escape_shortcut());
+    let (fw, fh) = (f.frame.width, f.frame.height);
+    let result = interval_loop(&mut shots, count, Duration::from_secs(preset.repeat_sec as u64), &st.scroll_stop, || {
+        let (img, _) = capture::grab_monitor(&monitor)?;
+        if (img.width(), img.height()) != (fw, fh) {
+            return Ok(None); // o ecrã mudou de resolução: guardar o que já há
+        }
+        let frame = capture::Frame { width: img.width(), height: img.height(), rgba: std::sync::Arc::new(img.into_raw()) };
+        Ok(Some(capture::crop(&frame, x, y, w, h)?))
+    });
+    let _ = app.global_shortcut().unregister(escape_shortcut());
+    st.scrolling.store(false, Ordering::SeqCst);
+    st.busy.store(false, Ordering::SeqCst);
+    result?;
+    fn rgba(c: &capture::Frame) -> Rgba<'_> {
+        Rgba { width: c.width, height: c.height, data: &c.rgba }
+    }
+    let mut doc = Document::from_capture(&rgba(&shots[0].0), 1.0, None, session.source.clone(), APP_VERSION)?;
+    for (c, _) in &shots[1..] {
+        doc.add_page(&rgba(c), 1.0, Vec::new())?;
+    }
+    for ((_, p), (_, when)) in doc.pages.iter_mut().zip(&shots) {
+        p["note"] = json!(when.format("%H:%M:%S").to_string());
+    }
+    if preset.open_in_studio {
+        open_new_document(app, doc);
+    } else {
+        let path = new_library_path(&st.settings.lock().library_dir);
+        queue_write(app, WriteJob::Save { path, doc: Box::new(doc) });
+    }
+    Ok(())
+}
+
+/// Ciclo da captura periódica: espera `every`, chama `grab` e junta, até `count` capturas, `stop` deixar de
+/// ser `RUNNING` (Esc) ou `grab` devolver `None`.
+fn interval_loop(
+    shots: &mut Vec<(capture::Frame, chrono::DateTime<chrono::Local>)>,
+    count: usize,
+    every: Duration,
+    stop: &AtomicU8,
+    mut grab: impl FnMut() -> Result<Option<capture::Frame>, String>,
+) -> Result<(), String> {
+    while shots.len() < count {
+        let until = Instant::now() + every;
+        while Instant::now() < until {
+            if stop.load(Ordering::SeqCst) != scrollcap::RUNNING {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(10).min(every));
+        }
+        match grab()? {
+            Some(c) => shots.push((c, chrono::Local::now())),
+            None => return Ok(()),
+        }
+    }
+    Ok(())
 }
 
 /// Documento com uma página por passo e o marcador numerado no ponto do clique (STP-02).
@@ -3749,6 +3833,33 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn captura_periodica_conta_e_para() {
+        use std::sync::atomic::{AtomicU8, Ordering};
+        let frame = || crate::capture::Frame { width: 1, height: 1, rgba: std::sync::Arc::new(vec![0, 0, 0, 255]) };
+        let stop = AtomicU8::new(crate::scrollcap::RUNNING);
+        let mut shots = vec![(frame(), chrono::Local::now())];
+        super::interval_loop(&mut shots, 3, std::time::Duration::from_millis(5), &stop, || Ok(Some(frame()))).unwrap();
+        assert_eq!(shots.len(), 3);
+        // Esc (STOP) a meio: fica o que já havia.
+        let mut shots = vec![(frame(), chrono::Local::now())];
+        let mut n = 0;
+        super::interval_loop(&mut shots, 10, std::time::Duration::from_millis(5), &stop, || {
+            n += 1;
+            if n == 2 {
+                stop.store(crate::scrollcap::STOP, Ordering::SeqCst);
+            }
+            Ok(Some(frame()))
+        })
+        .unwrap();
+        assert_eq!(shots.len(), 3);
+        // Ecrã mudou (None): pára sem erro.
+        stop.store(crate::scrollcap::RUNNING, Ordering::SeqCst);
+        let mut shots = vec![(frame(), chrono::Local::now())];
+        super::interval_loop(&mut shots, 10, std::time::Duration::from_millis(5), &stop, || Ok(None)).unwrap();
+        assert_eq!(shots.len(), 1);
+    }
+
     use super::percent_decode;
 
     #[test]

@@ -47,6 +47,15 @@ pub struct Preset {
     /// Efeitos aplicados ao documento criado (mesmo esquema que `page.effects`).
     #[serde(default)]
     pub effects: Vec<serde_json::Value>,
+    /// Tamanho fixo da seleção, em píxeis (CAP-13), nos modos região e vídeo; `None` = livre.
+    #[serde(default)]
+    pub fixed_size: Option<[u32; 2]>,
+    /// Captura periódica (CAP-05): repetir a cada `repeat_sec` segundos (0 = desligado), até
+    /// `repeat_count` capturas, nos modos região, janela e ecrã.
+    #[serde(default)]
+    pub repeat_sec: u32,
+    #[serde(default)]
+    pub repeat_count: u32,
 }
 
 fn yes() -> bool {
@@ -195,6 +204,9 @@ pub fn default_presets() -> Vec<Preset> {
         name: name.into(),
         mode,
         delay_sec: 0,
+        fixed_size: None,
+        repeat_sec: 0,
+        repeat_count: 0,
         capture_cursor: true,
         copy_to_clipboard: copy,
         open_in_studio: open,
@@ -285,6 +297,14 @@ pub fn validate(presets: &[Preset]) -> Result<(), String> {
         if p.delay_sec > 60 {
             return Err(format!("{}: atraso máximo de 60 s", p.name));
         }
+        if let Some([w, h]) = p.fixed_size {
+            if !(8..=10_000).contains(&w) || !(8..=10_000).contains(&h) {
+                return Err(format!("{}: tamanho fixo entre 8 e 10 000 px", p.name));
+            }
+        }
+        if p.repeat_sec > 3600 || (p.repeat_sec > 0 && !(1..=100).contains(&p.repeat_count)) {
+            return Err(format!("{}: repetição até 3600 s, com 1 a 100 capturas", p.name));
+        }
         if let Some(k) = &p.hotkey {
             k.parse::<tauri_plugin_global_shortcut::Shortcut>()
                 .map_err(|_| format!("{}: atalho inválido «{k}»", p.name))?;
@@ -327,6 +347,23 @@ mod tests {
         assert!(!s.capture_metadata.window_title && !s.capture_metadata.url);
         store.save_settings(&s).unwrap();
         assert_eq!(store.settings(), s);
+    }
+
+    #[test]
+    fn tamanho_fixo_e_repeticao() {
+        let mut p = default_presets();
+        p[0].fixed_size = Some([1280, 720]);
+        p[0].repeat_sec = 5;
+        p[0].repeat_count = 10;
+        validate(&p).unwrap();
+        p[0].fixed_size = Some([4, 720]);
+        assert!(validate(&p).unwrap_err().contains("tamanho fixo"));
+        p[0].fixed_size = None;
+        p[0].repeat_count = 0;
+        assert!(validate(&p).unwrap_err().contains("repetição"));
+        // Predefinições antigas (sem os campos novos) continuam a ler-se.
+        let old: Preset = serde_json::from_str(r#"{"id":"a","name":"A","mode":"region"}"#).unwrap();
+        assert_eq!((old.fixed_size, old.repeat_sec, old.repeat_count), (None, 0, 0));
     }
 
     #[test]
