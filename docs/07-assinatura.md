@@ -31,6 +31,13 @@ Com estas variáveis, a CLI do Tauri cria um *keychain* temporário, assina com 
 para a notarização da Apple e agrafa o bilhete ao `.app`/`.dmg`. É preciso uma conta Apple Developer
 (paga).
 
+**Sem certificado** (compilações locais, ou o CI sem estes segredos), o `tauri.conf.json` tem
+`bundle.macOS.signingIdentity: "-"`: o pacote sai com **assinatura local** («ad hoc»), completa e válida
+(`codesign -v`), que só serve para esta máquina. Sem ela, o Tauri assinava só o executável e o
+`codesign -v` falhava («code has no resources but signature indicates they must be present»), o que pode
+impedir o macOS de guardar as permissões (Gravação do ecrã, Acessibilidade, Microfone). Com o segredo, a
+`APPLE_SIGNING_IDENTITY` sobrepõe-se a este valor.
+
 ## Verificação depois de assinar
 
 ```powershell
