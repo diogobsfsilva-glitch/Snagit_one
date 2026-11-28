@@ -31,7 +31,7 @@ fn error_text(e: *mut NSError) -> String {
     }
 }
 
-fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
+pub(crate) fn shareable_content() -> Result<Retained<SCShareableContent>, String> {
     let (tx, rx) = mpsc::channel();
     let block = RcBlock::new(move |c: *mut SCShareableContent, e: *mut NSError| {
         let r = unsafe { Retained::retain(c) }.ok_or_else(|| error_text(e));

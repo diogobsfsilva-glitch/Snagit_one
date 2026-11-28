@@ -53,8 +53,8 @@ OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
 - ~~OCR com o Vision~~ (feito, também os rostos; `src/ocr.rs`).
 - ~~Rolagem pela Acessibilidade~~ (feita: `src/scroll.rs`, AX e, em recurso, a roda em píxeis).
 - ~~Vídeo com o AVFoundation~~ (feito: `src/mf.rs` tem as duas implementações, com a mesma API).
-- **Áudio da gravação** no macOS (`wasapi.rs` é só Windows): microfone e sistema. Os ensaios automáticos
-  não podem captar som real; o titular ensaia à mão.
+- ~~Áudio da gravação~~ (feito: `src/wasapi.rs` com `SCStream`; microfone só no macOS 15+). **Falta o
+  ensaio à mão** pelo titular: os ensaios automáticos não podem captar som real.
 - **Equivalentes macOS** do que hoje é só Windows: miniaturas (Quick Look no lugar de `thumbs`), a
   impressora virtual (`printer.rs`), os elementos de interface na seleção (`uia.rs`), o áudio
   (`wasapi.rs`) e o HDR (`hdr.rs`).
