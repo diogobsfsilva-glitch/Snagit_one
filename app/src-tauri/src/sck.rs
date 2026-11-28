@@ -7,7 +7,7 @@
 
 use std::ptr::NonNull;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -100,10 +100,24 @@ pub fn capture_display(display_id: u32) -> Result<(image::RgbaImage, Vec<u32>), 
     capture(display_id, None)
 }
 
-/// Captura só um retângulo do ecrã (em pontos, relativo ao canto do ecrã), p. ex. na rolagem.
+/// Captura só um retângulo do ecrã (em pontos, relativo ao canto do ecrã): rolagem e gravação.
+/// Reutiliza o filtro durante `FILTER_TTL` (pedir a lista de janelas em cada fotograma limitava a gravação
+/// a ~23 fps; assim chega aos 30).
+/// ponytail: uma janela protegida aberta há menos de 1 s pode aparecer; usar um `SCStream` se isso incomodar.
 pub fn capture_rect(display_id: u32, x: f64, y: f64, w: f64, h: f64) -> Result<image::RgbaImage, String> {
-    capture(display_id, Some(CGRect::new(CGPoint::new(x, y), CGSize::new(w, h)))).map(|(img, _)| img)
+    let rect = CGRect::new(CGPoint::new(x, y), CGSize::new(w, h));
+    let mut cache = FILTER.lock().unwrap_or_else(|p| p.into_inner());
+    let fresh = cache.as_ref().is_some_and(|c| c.0 .0 == display_id && c.0 .1.elapsed() < FILTER_TTL);
+    if !fresh {
+        *cache = Some(Sendable((display_id, Instant::now(), make_filter(display_id)?.0)));
+    }
+    let filter = cache.as_ref().map(|c| c.0 .2.clone()).expect("filtro");
+    drop(cache);
+    shoot(&filter, Some(rect))
 }
+
+const FILTER_TTL: Duration = Duration::from_secs(1);
+static FILTER: std::sync::Mutex<Option<Sendable<(u32, Instant, Retained<SCContentFilter>)>>> = std::sync::Mutex::new(None);
 
 /// Números das janelas normais no ecrã (camada 0).
 pub fn normal_window_ids() -> Result<Vec<u32>, String> {
@@ -112,6 +126,12 @@ pub fn normal_window_ids() -> Result<Vec<u32>, String> {
 }
 
 fn capture(display_id: u32, source: Option<CGRect>) -> Result<(image::RgbaImage, Vec<u32>), String> {
+    let (filter, normal) = make_filter(display_id)?;
+    Ok((shoot(&filter, source)?, normal))
+}
+
+/// Filtro do ecrã sem as janelas protegidas desta app, e os números das janelas normais.
+fn make_filter(display_id: u32) -> Result<(Retained<SCContentFilter>, Vec<u32>), String> {
     let content = shareable_content()?;
     let display = unsafe { content.displays() }
         .iter()
@@ -124,7 +144,10 @@ fn capture(display_id: u32, source: Option<CGRect>) -> Result<(image::RgbaImage,
     let excluded: Vec<Retained<SCWindow>> = windows.iter().filter(|w| hidden.contains(&unsafe { w.windowID() })).collect();
     let excluded = NSArray::from_retained_slice(&excluded);
     let filter = unsafe { SCContentFilter::initWithDisplay_excludingWindows(SCContentFilter::alloc(), &display, &excluded) };
+    Ok((filter, normal))
+}
 
+fn shoot(filter: &SCContentFilter, source: Option<CGRect>) -> Result<image::RgbaImage, String> {
     let scale = unsafe { filter.pointPixelScale() } as f64;
     let rect = source.unwrap_or(unsafe { filter.contentRect() });
     let config = unsafe { SCStreamConfiguration::new() };
@@ -143,7 +166,7 @@ fn capture(display_id: u32, source: Option<CGRect>) -> Result<(image::RgbaImage,
         let r = NonNull::new(img).map(|p| unsafe { CFRetained::retain(p) }).ok_or_else(|| error_text(e));
         let _ = tx.send(Sendable(r));
     });
-    unsafe { SCScreenshotManager::captureImageWithFilter_configuration_completionHandler(&filter, &config, Some(&block)) };
+    unsafe { SCScreenshotManager::captureImageWithFilter_configuration_completionHandler(filter, &config, Some(&block)) };
     let img = rx.recv_timeout(TIMEOUT).map_err(|_| "ScreenCaptureKit: a captura não respondeu".to_string())?.0?;
-    Ok((to_srgb_rgba(&img)?, normal))
+    to_srgb_rgba(&img)
 }

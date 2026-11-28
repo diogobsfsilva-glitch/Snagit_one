@@ -944,13 +944,15 @@ fn rec_info(app: AppHandle) -> Result<RecInfo, String> {
     let g = st.video.lock();
     let v = g.as_ref().ok_or("nenhuma gravação preparada")?;
     let s = st.settings.lock();
+    // No macOS a região vem em pontos e o vídeo fica em píxeis (como no Windows).
+    let k = if cfg!(target_os = "macos") { v.session.frozen.scale } else { 1.0 };
     Ok(RecInfo {
-        width: v.region.w & !1,
-        height: v.region.h & !1,
+        width: (v.region.w as f64 * k) as u32 & !1,
+        height: (v.region.h as f64 * k) as u32 & !1,
         mic: s.video_mic,
         system: s.video_system,
         hotkey: v.session.preset.hotkey.clone(),
-        platform_ok: cfg!(windows),
+        platform_ok: cfg!(any(windows, target_os = "macos")),
         highlight: s.video_highlight,
         clicks: s.video_clicks,
         denoise: s.video_denoise,
@@ -1488,10 +1490,29 @@ async fn video_export(app: AppHandle, id: String) -> Result<Option<String>, Stri
     Ok(Some(dst.to_string_lossy().to_string()))
 }
 
-/// Autoteste do vídeo (Windows): grava 2 s de uma janela da app com animação e verifica o MP4,
+/// Região de gravação de uma janela de ensaio: nas unidades do xcap (píxeis físicos no Windows, pontos no
+/// macOS), com a origem em píxeis físicos, como `video_region`; e um ponto do monitor (unidades do xcap).
+fn test_region(win: &tauri::WebviewWindow, pos: tauri::PhysicalPosition<i32>, size: tauri::PhysicalSize<u32>) -> Result<(recorder::Region, (i32, i32)), String> {
+    let k = if cfg!(target_os = "macos") { win.scale_factor().unwrap_or(1.0) } else { 1.0 };
+    let u = |v: i32| (v as f64 / k).round() as i32;
+    let point = (u(pos.x) + 10, u(pos.y) + 10);
+    let m = xcap::Monitor::from_point(point.0, point.1).map_err(|e| e.to_string())?;
+    let (mx, my) = (m.x().unwrap_or(0), m.y().unwrap_or(0));
+    let region = recorder::Region {
+        x: (u(pos.x) - mx).max(0) as u32,
+        y: (u(pos.y) - my).max(0) as u32,
+        w: u(size.width as i32) as u32,
+        h: u(size.height as i32) as u32,
+        screen_x: pos.x,
+        screen_y: pos.y,
+    };
+    Ok((region, point))
+}
+
+/// Autoteste do vídeo: grava 2 s de uma janela da app com animação e verifica o MP4,
 /// o corte e o GIF. Sem áudio: os runners de CI não têm dispositivos de som.
 fn selftest_video(app: &AppHandle) -> Value {
-    if !cfg!(windows) {
+    if !cfg!(any(windows, target_os = "macos")) {
         return json!({ "skipped": "gravação de vídeo ainda não disponível neste sistema" });
     }
     let run = || -> Result<Value, String> {
@@ -1504,9 +1525,7 @@ fn selftest_video(app: &AppHandle) -> Value {
             .map_err(|e| e.to_string())?;
         std::thread::sleep(Duration::from_millis(2000));
         let (pos, size) = (win.inner_position().map_err(|e| e.to_string())?, win.inner_size().map_err(|e| e.to_string())?);
-        let m = xcap::Monitor::from_point(pos.x + 10, pos.y + 10).map_err(|e| e.to_string())?;
-        let (mx, my) = (m.x().unwrap_or(0), m.y().unwrap_or(0));
-        let region = recorder::Region { x: (pos.x - mx) as u32, y: (pos.y - my) as u32, w: size.width, h: size.height, screen_x: pos.x, screen_y: pos.y };
+        let (region, point) = test_region(&win, pos, size)?;
         // Desenho por cima (VID-05): a camada de desenho real, com um retângulo vermelho cheio.
         let scale = win.scale_factor().unwrap_or(1.0);
         let draw = WebviewWindowBuilder::new(app, "draw-test", WebviewUrl::App("draw.html".into()))
@@ -1528,7 +1547,7 @@ fn selftest_video(app: &AppHandle) -> Value {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let path = dir.join("gravacao.mp4");
         let t = Instant::now();
-        let rec = recorder::Recording::start((pos.x + 10, pos.y + 10), region, recorder::Options { mic: false, system: false, cursor: true, highlight: true, clicks: true, denoise: false, tracks: None }, path.clone())?;
+        let rec = recorder::Recording::start(point, region, recorder::Options { mic: false, system: false, cursor: true, highlight: true, clicks: true, denoise: false, tracks: None }, path.clone())?;
         std::thread::sleep(Duration::from_millis(1000));
         // Fotograma a meio da gravação (VID-06).
         let snap = rec.snapshot().map(|(sw, sh, px)| sw * sh * 4 == px.len() as u32 && sw == size.width & !1);
@@ -1568,7 +1587,7 @@ fn selftest_video(app: &AppHandle) -> Value {
 /// sistema nem câmara reais), junta uma pista de câmara sintética e compõe o vídeo final. Verifica os
 /// ficheiros das pistas, a duração composta (30 fps fixos) e a câmara no sítio pedido.
 fn selftest_multitrack(app: &AppHandle) -> Value {
-    if !cfg!(windows) {
+    if !cfg!(any(windows, target_os = "macos")) {
         return json!({ "skipped": "gravação de vídeo ainda não disponível neste sistema" });
     }
     let run = || -> Result<Value, String> {
@@ -1581,9 +1600,7 @@ fn selftest_multitrack(app: &AppHandle) -> Value {
             .map_err(|e| e.to_string())?;
         std::thread::sleep(Duration::from_millis(2000));
         let (pos, size) = (win.inner_position().map_err(|e| e.to_string())?, win.inner_size().map_err(|e| e.to_string())?);
-        let m = xcap::Monitor::from_point(pos.x + 10, pos.y + 10).map_err(|e| e.to_string())?;
-        let (mx, my) = (m.x().unwrap_or(0), m.y().unwrap_or(0));
-        let region = recorder::Region { x: (pos.x - mx) as u32, y: (pos.y - my) as u32, w: size.width, h: size.height, screen_x: pos.x, screen_y: pos.y };
+        let (region, point) = test_region(&win, pos, size)?;
         let root = state(app).data_dir.join("multipista-autoteste");
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
@@ -1591,7 +1608,7 @@ fn selftest_multitrack(app: &AppHandle) -> Value {
         let dir = multitrack::tracks_dir(&path);
         let t = Instant::now();
         let opts = recorder::Options { mic: false, system: false, cursor: true, highlight: false, clicks: true, denoise: false, tracks: Some(dir.clone()) };
-        let rec = recorder::Recording::start((pos.x + 10, pos.y + 10), region, opts, path.clone())?;
+        let rec = recorder::Recording::start(point, region, opts, path.clone())?;
         std::thread::sleep(Duration::from_millis(2000));
         let o = rec.finish(false)?.ok_or("cancelada")?;
         let _ = win.close();

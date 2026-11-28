@@ -214,7 +214,7 @@ mod tests {
     }
 
     /// Vídeo a partir de três imagens sintéticas (sem áudio): duração, tamanho e cores no tempo certo.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn video_de_imagens() {
         use crate::mf::Decoder;

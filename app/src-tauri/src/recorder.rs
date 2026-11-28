@@ -169,8 +169,10 @@ fn run(
             return Err(e.to_string());
         }
     };
-    // Dimensões pares (exigência do H.264, VID-01).
-    let (w, h) = (region.w & !1, region.h & !1);
+    // Dimensões pares (exigência do H.264, VID-01). No macOS a região vem em pontos e o vídeo fica em
+    // píxeis (o ScreenCaptureKit captura à escala do ecrã), como no Windows.
+    let k = if cfg!(target_os = "macos") { monitor.scale_factor().unwrap_or(1.0) as f64 } else { 1.0 };
+    let (w, h) = ((region.w as f64 * k).round() as u32 & !1, (region.h as f64 * k).round() as u32 & !1);
     let mut warnings = Vec::new();
     let mut sources: Vec<Source> = Vec::new();
     for (on, kind, label) in [(opts.mic, Kind::Mic, "microfone"), (opts.system, Kind::System, "áudio do sistema")] {
@@ -210,6 +212,9 @@ fn run(
     let _ = ready.send(Ok(()));
 
     let grab = || -> Result<Vec<u8>, String> {
+        #[cfg(target_os = "macos")]
+        let img = crate::sck::capture_rect(monitor.id().map_err(|e| e.to_string())?, region.x as f64, region.y as f64, region.w as f64, region.h as f64)?;
+        #[cfg(not(target_os = "macos"))]
         let img = monitor.capture_region(region.x, region.y, region.w, region.h).map_err(|e| e.to_string())?;
         let (iw, ih) = (img.width(), img.height());
         let raw = img.into_raw();

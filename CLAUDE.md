@@ -52,9 +52,9 @@ OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
   `nil`, recorre à seta (alternativa: duas capturas SCK, com e sem `showsCursor`).
 - ~~OCR com o Vision~~ (feito, também os rostos; `src/ocr.rs`).
 - ~~Rolagem pela Acessibilidade~~ (feita: `src/scroll.rs`, AX e, em recurso, a roda em píxeis).
-- **Vídeo** com o AVFoundation. Hoje `src/mf.rs` (Media Foundation) é só Windows, e a gravação
-  (`recorder.rs`), a edição de vídeo (`videoedit.rs`) e a multipista (`multitrack.rs`) dependem dele.
-  Precisa de um equivalente com a mesma API (`Encoder`, `Decoder`).
+- ~~Vídeo com o AVFoundation~~ (feito: `src/mf.rs` tem as duas implementações, com a mesma API).
+- **Áudio da gravação** no macOS (`wasapi.rs` é só Windows): microfone e sistema. Os ensaios automáticos
+  não podem captar som real; o titular ensaia à mão.
 - **Equivalentes macOS** do que hoje é só Windows: miniaturas (Quick Look no lugar de `thumbs`), a
   impressora virtual (`printer.rs`), os elementos de interface na seleção (`uia.rs`), o áudio
   (`wasapi.rs`) e o HDR (`hdr.rs`).

@@ -4,7 +4,8 @@
 //! - `Encoder`: fotogramas RGBA com carimbo de tempo (frame rate variável) e PCM 16 bits 48 kHz estéreo.
 //! - `Decoder`: lê fotogramas RGBA e PCM, com procura por tempo (cortar, juntar, GIF, miniaturas).
 //!
-//! Noutros sistemas, os construtores devolvem «ainda não disponível» (AVFoundation fica para o M6).
+//! macOS (M6-B): a mesma API com o AVFoundation — `AVAssetWriter` (H.264 + AAC) e `AVAssetReader`.
+//! Noutros sistemas, os construtores devolvem «ainda não disponível».
 
 pub const AUDIO_RATE: u32 = 48_000;
 pub const SECOND: i64 = 10_000_000;
@@ -360,7 +361,491 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "macos")]
+mod imp {
+    use super::{AUDIO_RATE, SECOND};
+    use std::ffi::c_void;
+    use std::path::Path;
+    use std::time::{Duration, Instant};
+
+    use objc2::rc::{autoreleasepool, Retained};
+    use objc2::runtime::AnyObject;
+    use objc2_av_foundation::{
+        AVAssetReader, AVAssetReaderOutput, AVAssetReaderStatus, AVAssetReaderTrackOutput, AVAssetTrack, AVAssetWriter, AVAssetWriterInput,
+        AVAssetWriterInputPixelBufferAdaptor, AVAssetWriterStatus, AVFileTypeMPEG4, AVMediaTypeAudio, AVMediaTypeVideo, AVURLAsset,
+        AVVideoAverageBitRateKey, AVVideoCodecKey, AVVideoColorPrimariesKey, AVVideoColorPrimaries_ITU_R_709_2,
+        AVVideoColorPropertiesKey, AVVideoTransferFunctionKey, AVVideoTransferFunction_ITU_R_709_2, AVVideoYCbCrMatrixKey,
+        AVVideoYCbCrMatrix_ITU_R_709_2, AVVideoCodecTypeH264, AVVideoCompressionPropertiesKey, AVVideoHeightKey,
+        AVVideoProfileLevelH264HighAutoLevel, AVVideoProfileLevelKey, AVVideoWidthKey,
+    };
+    use objc2_core_media::{CMSampleBuffer, CMTime, CMTimeRange};
+    use objc2_core_video::CVPixelBuffer;
+    use objc2_foundation::{NSDictionary, NSError, NSNumber, NSString, NSURL};
+
+    // CoreMedia / CoreVideo: funções C usadas diretamente (ponteiros CF crus, libertados com CFRelease).
+    #[repr(C)]
+    struct Asbd {
+        sample_rate: f64,
+        format_id: u32,
+        format_flags: u32,
+        bytes_per_packet: u32,
+        frames_per_packet: u32,
+        bytes_per_frame: u32,
+        channels_per_frame: u32,
+        bits_per_channel: u32,
+        reserved: u32,
+    }
+    #[link(name = "CoreMedia", kind = "framework")]
+    #[link(name = "CoreVideo", kind = "framework")]
+    #[link(name = "CoreFoundation", kind = "framework")]
+    extern "C" {
+        fn CFRelease(cf: *const c_void);
+        fn CMAudioFormatDescriptionCreate(
+            alloc: *const c_void, asbd: *const Asbd, layout_size: usize, layout: *const c_void, cookie_size: usize,
+            cookie: *const c_void, extensions: *const c_void, out: *mut *const c_void,
+        ) -> i32;
+        fn CMBlockBufferCreateWithMemoryBlock(
+            alloc: *const c_void, block: *mut c_void, block_len: usize, block_alloc: *const c_void, custom: *const c_void,
+            offset: usize, data_len: usize, flags: u32, out: *mut *const c_void,
+        ) -> i32;
+        fn CMBlockBufferReplaceDataBytes(src: *const c_void, dest: *const c_void, offset: usize, len: usize) -> i32;
+        fn CMAudioSampleBufferCreateReadyWithPacketDescriptions(
+            alloc: *const c_void, data: *const c_void, format: *const c_void, num_samples: isize, pts: CMTime,
+            packets: *const c_void, out: *mut *const c_void,
+        ) -> i32;
+        fn CMSampleBufferGetImageBuffer(sb: *const c_void) -> *const c_void;
+        fn CMSampleBufferGetDataBuffer(sb: *const c_void) -> *const c_void;
+        fn CMSampleBufferGetPresentationTimeStamp(sb: *const c_void) -> CMTime;
+        fn CMBlockBufferGetDataLength(bb: *const c_void) -> usize;
+        fn CMBlockBufferCopyDataBytes(bb: *const c_void, offset: usize, len: usize, dest: *mut c_void) -> i32;
+        fn CVPixelBufferPoolCreatePixelBuffer(alloc: *const c_void, pool: *const c_void, out: *mut *const c_void) -> i32;
+        fn CVPixelBufferLockBaseAddress(pb: *const c_void, flags: u64) -> i32;
+        fn CVPixelBufferUnlockBaseAddress(pb: *const c_void, flags: u64) -> i32;
+        fn CVPixelBufferGetBaseAddress(pb: *const c_void) -> *mut u8;
+        fn CVPixelBufferGetBytesPerRow(pb: *const c_void) -> usize;
+        fn CVPixelBufferGetWidth(pb: *const c_void) -> usize;
+        fn CVPixelBufferGetHeight(pb: *const c_void) -> usize;
+    }
+
+    const BGRA: u32 = 0x4247_5241; // kCVPixelFormatType_32BGRA
+    const LPCM: u32 = 0x6C70_636D; // kAudioFormatLinearPCM
+    const AAC: u32 = 0x6161_6320; // kAudioFormatMPEG4AAC
+    const READ_ONLY: u64 = 1; // kCVPixelBufferLock_ReadOnly
+    /// CMTime em unidades de 100 ns, como na Media Foundation.
+    const SCALE: i32 = SECOND as i32;
+
+    fn cm(t: i64) -> CMTime {
+        unsafe { CMTime::new(t, SCALE) }
+    }
+    fn from_cm(t: CMTime) -> i64 {
+        if t.timescale == 0 { 0 } else { (t.value as i128 * SECOND as i128 / t.timescale as i128) as i64 }
+    }
+    fn ns(e: Retained<NSError>) -> String {
+        format!("AVFoundation: {}", e.localizedDescription())
+    }
+    fn key(k: Option<&'static NSString>) -> Result<&'static NSString, String> {
+        k.ok_or_else(|| "AVFoundation: constante em falta".into())
+    }
+    fn s(v: &str) -> Retained<NSString> {
+        NSString::from_str(v)
+    }
+    fn dict(pairs: &[(&NSString, &AnyObject)]) -> Retained<NSDictionary<NSString, AnyObject>> {
+        let (k, v): (Vec<&NSString>, Vec<&AnyObject>) = pairs.iter().copied().unzip();
+        NSDictionary::from_slices(&k, &v)
+    }
+    fn url(path: &Path) -> Result<Retained<NSURL>, String> {
+        Ok(NSURL::fileURLWithPath(&s(path.to_str().ok_or("caminho inválido")?)))
+    }
+    fn cf<T>(r: &T) -> *const c_void {
+        r as *const T as *const c_void
+    }
+
+    pub struct Encoder {
+        pub width: u32,
+        pub height: u32,
+        writer: Retained<AVAssetWriter>,
+        video: Retained<AVAssetWriterInput>,
+        adaptor: Retained<AVAssetWriterInputPixelBufferAdaptor>,
+        audio: Option<Retained<AVAssetWriterInput>>,
+        audio_fmt: *const c_void,
+        /// Fim do último fotograma ou bloco de áudio (duração do ficheiro).
+        end: i64,
+    }
+
+    // O AVAssetWriter pode ser usado noutra thread, desde que uma de cada vez (o `&mut self` garante-o).
+    unsafe impl Send for Encoder {}
+
+    impl Encoder {
+        pub fn new(path: &Path, width: u32, height: u32, fps: u32, audio: bool) -> Result<Self, String> {
+            let _ = std::fs::remove_file(path); // o AVAssetWriter não substitui ficheiros
+            unsafe {
+                let writer = AVAssetWriter::assetWriterWithURL_fileType_error(&*url(path)?, key(AVFileTypeMPEG4)?).map_err(ns)?;
+                // ~0,1 bit por píxel a 30 fps, como no Windows.
+                let bitrate = ((width as u64 * height as u64 * fps as u64) / 8).clamp(1_500_000, 16_000_000);
+                let compression = dict(&[
+                    (key(AVVideoAverageBitRateKey)?, &NSNumber::new_u64(bitrate)),
+                    (key(AVVideoProfileLevelKey)?, key(AVVideoProfileLevelH264HighAutoLevel)?),
+                ]);
+                let (w, h) = (NSNumber::new_u32(width), NSNumber::new_u32(height));
+                // BT.709 explícito: sem marcação, a conversão para YUV e a de volta usam matrizes diferentes
+                // e as cores saturadas desviam-se (vermelho 220,30,30 voltava 201,10,31).
+                let color = dict(&[
+                    (key(AVVideoColorPrimariesKey)?, key(AVVideoColorPrimaries_ITU_R_709_2)?),
+                    (key(AVVideoTransferFunctionKey)?, key(AVVideoTransferFunction_ITU_R_709_2)?),
+                    (key(AVVideoYCbCrMatrixKey)?, key(AVVideoYCbCrMatrix_ITU_R_709_2)?),
+                ]);
+                let settings = dict(&[
+                    (key(AVVideoColorPropertiesKey)?, &color),
+                    (key(AVVideoCodecKey)?, key(AVVideoCodecTypeH264)?),
+                    (key(AVVideoWidthKey)?, &w),
+                    (key(AVVideoHeightKey)?, &h),
+                    (key(AVVideoCompressionPropertiesKey)?, &compression),
+                ]);
+                let video = AVAssetWriterInput::assetWriterInputWithMediaType_outputSettings(key(AVMediaTypeVideo)?, Some(&settings));
+                video.setExpectsMediaDataInRealTime(true);
+                let attrs = dict(&[(&s("PixelFormatType"), &NSNumber::new_u32(BGRA)), (&s("Width"), &w), (&s("Height"), &h)]);
+                let adaptor = AVAssetWriterInputPixelBufferAdaptor::assetWriterInputPixelBufferAdaptorWithAssetWriterInput_sourcePixelBufferAttributes(&video, Some(&attrs));
+                if !writer.canAddInput(&video) {
+                    return Err("AVFoundation: entrada de vídeo recusada".into());
+                }
+                writer.addInput(&video);
+
+                let (mut audio_in, mut audio_fmt) = (None, std::ptr::null());
+                if audio {
+                    let a = dict(&[
+                        (&s("AVFormatIDKey"), &NSNumber::new_u32(AAC)),
+                        (&s("AVSampleRateKey"), &NSNumber::new_u32(AUDIO_RATE)),
+                        (&s("AVNumberOfChannelsKey"), &NSNumber::new_u32(2)),
+                        (&s("AVEncoderBitRateKey"), &NSNumber::new_u32(160_000)),
+                    ]);
+                    let input = AVAssetWriterInput::assetWriterInputWithMediaType_outputSettings(key(AVMediaTypeAudio)?, Some(&a));
+                    input.setExpectsMediaDataInRealTime(true);
+                    if writer.canAddInput(&input) {
+                        writer.addInput(&input);
+                        let asbd = Asbd {
+                            sample_rate: AUDIO_RATE as f64,
+                            format_id: LPCM,
+                            format_flags: 0x4 | 0x8, // inteiro com sinal, compacto
+                            bytes_per_packet: 4,
+                            frames_per_packet: 1,
+                            bytes_per_frame: 4,
+                            channels_per_frame: 2,
+                            bits_per_channel: 16,
+                            reserved: 0,
+                        };
+                        let null = std::ptr::null();
+                        if CMAudioFormatDescriptionCreate(null, &asbd, 0, null, 0, null, null, &mut audio_fmt) != 0 {
+                            return Err("CoreMedia: formato de áudio".into());
+                        }
+                        audio_in = Some(input);
+                    }
+                }
+                if !writer.startWriting() {
+                    return Err(writer.error().map(ns).unwrap_or_else(|| "AVFoundation: startWriting".into()));
+                }
+                writer.startSessionAtSourceTime(cm(0));
+                Ok(Encoder { width, height, writer, video, adaptor, audio: audio_in, audio_fmt, end: 0 })
+            }
+        }
+
+        /// Espera que a entrada aceite mais dados (até 3 s).
+        fn ready(&self, input: &AVAssetWriterInput) -> Result<(), String> {
+            let t = Instant::now();
+            unsafe {
+                while !input.isReadyForMoreMediaData() {
+                    if self.writer.status() == AVAssetWriterStatus::Failed {
+                        return Err(self.writer.error().map(ns).unwrap_or_else(|| "AVFoundation: falha".into()));
+                    }
+                    if t.elapsed() > Duration::from_secs(3) {
+                        return Err("AVFoundation: o codificador deixou de aceitar dados".into());
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+            Ok(())
+        }
+
+        /// Fotograma RGBA (`width`×`height`), visível de `ts` até `ts + dur`.
+        pub fn write_video(&mut self, rgba: &[u8], ts: i64, dur: i64) -> Result<(), String> {
+            if rgba.len() != (self.width * self.height * 4) as usize {
+                return Err("fotograma com tamanho errado".into());
+            }
+            self.ready(&self.video)?;
+            autoreleasepool(|_| unsafe {
+                let pool = self.adaptor.pixelBufferPool().ok_or("AVFoundation: sem pixelBufferPool")?;
+                let mut pb = std::ptr::null();
+                if CVPixelBufferPoolCreatePixelBuffer(std::ptr::null(), cf(&*pool), &mut pb) != 0 || pb.is_null() {
+                    return Err("CoreVideo: sem memória para o fotograma".to_string());
+                }
+                CVPixelBufferLockBaseAddress(pb, 0);
+                let (base, stride) = (CVPixelBufferGetBaseAddress(pb), CVPixelBufferGetBytesPerRow(pb));
+                let row = self.width as usize * 4;
+                for y in 0..self.height as usize {
+                    let dst = std::slice::from_raw_parts_mut(base.add(y * stride), row);
+                    for (d, p) in dst.chunks_exact_mut(4).zip(rgba[y * row..(y + 1) * row].chunks_exact(4)) {
+                        d.copy_from_slice(&[p[2], p[1], p[0], 255]);
+                    }
+                }
+                CVPixelBufferUnlockBaseAddress(pb, 0);
+                let ok = self.adaptor.appendPixelBuffer_withPresentationTime(&*(pb as *const CVPixelBuffer), cm(ts));
+                CFRelease(pb);
+                if !ok {
+                    return Err(self.writer.error().map(ns).unwrap_or_else(|| "AVFoundation: fotograma recusado".into()));
+                }
+                Ok(())
+            })?;
+            self.end = self.end.max(ts + dur.max(1));
+            Ok(())
+        }
+
+        /// PCM 16 bits estéreo intercalado, a 48 kHz.
+        pub fn write_audio(&mut self, pcm: &[i16], ts: i64) -> Result<(), String> {
+            let Some(input) = &self.audio else { return Ok(()) };
+            let frames = pcm.len() / 2;
+            if frames == 0 {
+                return Ok(());
+            }
+            self.ready(input)?;
+            let len = frames * 4;
+            autoreleasepool(|_| unsafe {
+                let null = std::ptr::null();
+                let (mut bb, mut sb) = (null, null);
+                // kCMBlockBufferAssureMemoryNowFlag = 1
+                if CMBlockBufferCreateWithMemoryBlock(null, std::ptr::null_mut(), len, null, null, 0, len, 1, &mut bb) != 0 {
+                    return Err("CoreMedia: bloco de áudio".to_string());
+                }
+                CMBlockBufferReplaceDataBytes(pcm.as_ptr() as *const c_void, bb, 0, len);
+                let r = CMAudioSampleBufferCreateReadyWithPacketDescriptions(null, bb, self.audio_fmt, frames as isize, cm(ts), null, &mut sb);
+                CFRelease(bb);
+                if r != 0 || sb.is_null() {
+                    return Err("CoreMedia: amostra de áudio".into());
+                }
+                let ok = input.appendSampleBuffer(&*(sb as *const CMSampleBuffer));
+                CFRelease(sb);
+                if !ok {
+                    return Err(self.writer.error().map(ns).unwrap_or_else(|| "AVFoundation: áudio recusado".into()));
+                }
+                Ok(())
+            })?;
+            self.end = self.end.max(ts + frames as i64 * SECOND / AUDIO_RATE as i64);
+            Ok(())
+        }
+
+        pub fn has_audio(&self) -> bool {
+            self.audio.is_some()
+        }
+
+        pub fn finish(self) -> Result<(), String> {
+            unsafe {
+                self.video.markAsFinished();
+                if let Some(a) = &self.audio {
+                    a.markAsFinished();
+                }
+                self.writer.endSessionAtSourceTime(cm(self.end));
+                #[allow(deprecated)]
+                let ok = self.writer.finishWriting();
+                if !ok || self.writer.status() != AVAssetWriterStatus::Completed {
+                    return Err(self.writer.error().map(ns).unwrap_or_else(|| "AVFoundation: finishWriting".into()));
+                }
+            }
+            Ok(())
+        }
+    }
+
+    impl Drop for Encoder {
+        fn drop(&mut self) {
+            if !self.audio_fmt.is_null() {
+                unsafe { CFRelease(self.audio_fmt) };
+            }
+        }
+    }
+
+    /// Leitor de uma pista a partir de um instante (o AVAssetReader não procura: recria-se).
+    struct Reader {
+        reader: Retained<AVAssetReader>,
+        output: Retained<AVAssetReaderTrackOutput>,
+    }
+
+    impl Reader {
+        fn new(asset: &AVURLAsset, track: &AVAssetTrack, settings: &NSDictionary<NSString, AnyObject>, from: i64, duration: i64) -> Result<Self, String> {
+            unsafe {
+                let reader = AVAssetReader::assetReaderWithAsset_error(asset).map_err(ns)?;
+                let output = AVAssetReaderTrackOutput::assetReaderTrackOutputWithTrack_outputSettings(track, Some(settings));
+                output.setAlwaysCopiesSampleData(false);
+                reader.addOutput(&output);
+                if from > 0 {
+                    reader.setTimeRange(CMTimeRange { start: cm(from), duration: cm((duration - from).max(0) + SECOND) });
+                }
+                if !reader.startReading() {
+                    return Err(reader.error().map(ns).unwrap_or_else(|| "AVFoundation: startReading".into()));
+                }
+                Ok(Reader { reader, output })
+            }
+        }
+
+        /// Próxima amostra (`None` no fim da pista).
+        fn next(&self) -> Result<Option<Retained<CMSampleBuffer>>, String> {
+            unsafe {
+                match self.output.copyNextSampleBuffer() {
+                    Some(sb) => Ok(Some(sb)),
+                    None if self.reader.status() == AVAssetReaderStatus::Failed => {
+                        Err(self.reader.error().map(ns).unwrap_or_else(|| "AVFoundation: leitura".into()))
+                    }
+                    None => Ok(None),
+                }
+            }
+        }
+    }
+
+    impl Drop for Reader {
+        fn drop(&mut self) {
+            unsafe { self.reader.cancelReading() };
+        }
+    }
+
+    pub struct Decoder {
+        pub width: u32,
+        pub height: u32,
+        pub duration: i64,
+        pub has_audio: bool,
+        asset: Retained<AVURLAsset>,
+        vtrack: Retained<AVAssetTrack>,
+        atrack: Option<Retained<AVAssetTrack>>,
+        pos: i64,
+        video_on: bool,
+        audio_on: bool,
+        vr: Option<Reader>,
+        ar: Option<Reader>,
+    }
+
+    unsafe impl Send for Decoder {}
+
+    impl Decoder {
+        pub fn open(path: &Path, want_audio: bool) -> Result<Self, String> {
+            if !path.exists() {
+                return Err(format!("ficheiro não encontrado: {}", path.display()));
+            }
+            unsafe {
+                let asset = AVURLAsset::URLAssetWithURL_options(&*url(path)?, None);
+                #[allow(deprecated)]
+                let vtrack = asset.tracksWithMediaType(key(AVMediaTypeVideo)?).firstObject().ok_or("o ficheiro não tem vídeo")?;
+                let size = vtrack.naturalSize();
+                #[allow(deprecated)]
+                let duration = from_cm(asset.duration());
+                #[allow(deprecated)]
+                let atrack = if want_audio { asset.tracksWithMediaType(key(AVMediaTypeAudio)?).firstObject() } else { None };
+                Ok(Decoder {
+                    width: size.width.round() as u32,
+                    height: size.height.round() as u32,
+                    duration,
+                    has_audio: atrack.is_some(),
+                    asset,
+                    vtrack,
+                    atrack,
+                    pos: 0,
+                    video_on: true,
+                    audio_on: true,
+                    vr: None,
+                    ar: None,
+                })
+            }
+        }
+
+        /// Vai para o instante `ts` (o próximo fotograma lido é o chave anterior ou o próprio).
+        pub fn seek(&mut self, ts: i64) -> Result<(), String> {
+            self.pos = ts.max(0);
+            self.vr = None;
+            self.ar = None;
+            Ok(())
+        }
+
+        /// Próximo fotograma: (instante, RGBA `width`×`height`).
+        pub fn next_video(&mut self) -> Result<Option<(i64, Vec<u8>)>, String> {
+            if !self.video_on {
+                return Ok(None);
+            }
+            if self.vr.is_none() {
+                let settings = dict(&[(&s("PixelFormatType"), &NSNumber::new_u32(BGRA))]);
+                self.vr = Some(Reader::new(&self.asset, &self.vtrack, &settings, self.pos, self.duration)?);
+            }
+            let reader = self.vr.as_ref().expect("leitor de vídeo");
+            let (w, h) = (self.width as usize, self.height as usize);
+            autoreleasepool(|_| unsafe {
+                let Some(sb) = reader.next()? else { return Ok(None) };
+                let sbp = cf(&*sb);
+                let ts = from_cm(CMSampleBufferGetPresentationTimeStamp(sbp));
+                let pb = CMSampleBufferGetImageBuffer(sbp);
+                if pb.is_null() {
+                    return Err("fotograma sem imagem".to_string());
+                }
+                CVPixelBufferLockBaseAddress(pb, READ_ONLY);
+                let (base, stride) = (CVPixelBufferGetBaseAddress(pb), CVPixelBufferGetBytesPerRow(pb));
+                let (pw, ph) = (CVPixelBufferGetWidth(pb), CVPixelBufferGetHeight(pb));
+                let mut out = vec![0u8; w * h * 4];
+                for y in 0..h.min(ph) {
+                    let src = std::slice::from_raw_parts(base.add(y * stride), w.min(pw) * 4);
+                    for (d, p) in out[y * w * 4..].chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+                        d.copy_from_slice(&[p[2], p[1], p[0], 255]);
+                    }
+                }
+                CVPixelBufferUnlockBaseAddress(pb, READ_ONLY);
+                Ok(Some((ts, out)))
+            })
+        }
+
+        /// Próximo bloco de áudio: (instante, PCM 16 bits estéreo 48 kHz).
+        pub fn next_audio(&mut self) -> Result<Option<(i64, Vec<i16>)>, String> {
+            let Some(track) = self.atrack.as_ref().filter(|_| self.audio_on) else { return Ok(None) };
+            if self.ar.is_none() {
+                let no = NSNumber::new_bool(false);
+                let settings = dict(&[
+                    (&s("AVFormatIDKey"), &NSNumber::new_u32(LPCM)),
+                    (&s("AVSampleRateKey"), &NSNumber::new_u32(AUDIO_RATE)),
+                    (&s("AVNumberOfChannelsKey"), &NSNumber::new_u32(2)),
+                    (&s("AVLinearPCMBitDepthKey"), &NSNumber::new_u32(16)),
+                    (&s("AVLinearPCMIsFloatKey"), &no),
+                    (&s("AVLinearPCMIsBigEndianKey"), &no),
+                    (&s("AVLinearPCMIsNonInterleaved"), &no),
+                ]);
+                self.ar = Some(Reader::new(&self.asset, track, &settings, self.pos, self.duration)?);
+            }
+            let reader = self.ar.as_ref().expect("leitor de áudio");
+            autoreleasepool(|_| unsafe {
+                let Some(sb) = reader.next()? else { return Ok(None) };
+                let sbp = cf(&*sb);
+                let ts = from_cm(CMSampleBufferGetPresentationTimeStamp(sbp));
+                let bb = CMSampleBufferGetDataBuffer(sbp);
+                if bb.is_null() {
+                    return Ok(Some((ts, Vec::new())));
+                }
+                let len = CMBlockBufferGetDataLength(bb);
+                let mut pcm = vec![0i16; len / 2];
+                CMBlockBufferCopyDataBytes(bb, 0, pcm.len() * 2, pcm.as_mut_ptr() as *mut c_void);
+                Ok(Some((ts, pcm)))
+            })
+        }
+
+        /// Seleciona/desseleciona as pistas (cada uma tem o seu leitor).
+        pub fn select(&mut self, video: bool, audio: bool) -> Result<(), String> {
+            self.video_on = video;
+            self.audio_on = audio;
+            if !video {
+                self.vr = None;
+            }
+            if !audio {
+                self.ar = None;
+            }
+            Ok(())
+        }
+    }
+
+    #[allow(dead_code)]
+    fn _output_is_reader_output(o: &AVAssetReaderTrackOutput) -> &AVAssetReaderOutput {
+        o
+    }
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 mod imp {
     use std::path::Path;
     const NA: &str = "A gravação e a edição de vídeo ainda não estão disponíveis neste sistema.";
@@ -413,7 +898,7 @@ mod imp {
 
 pub use imp::{Decoder, Encoder};
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, any(windows, target_os = "macos")))]
 mod tests {
     use super::*;
 
@@ -490,9 +975,11 @@ mod tests {
         let reds: Vec<(u32, u32)> = (0..h).flat_map(|y| (0..w).map(move |x| (x, y))).filter(|&(x, y)| { let p = px(x, y); p[0] > 150 && p[1] < 100 }).collect();
         if let (Some(a), Some(b)) = (reds.first(), reds.last()) { eprintln!("vermelho de {a:?} a {b:?} ({} px)", reds.len()); }
         if let Ok(out) = std::env::var("RECORTE_MF_DUMP") { image::RgbaImage::from_raw(w, h, last.clone()).unwrap().save(out).unwrap(); }
-        // Posição e área exatas (o H.264 é com perdas, mas um bloco liso volta igual).
+        // Posição e área (o H.264 é com perdas: um bloco liso volta igual, mas a borda pode perder uma
+        // linha — o descodificador do macOS suaviza a borda junto ao limite do macrobloco).
         assert!((1500..=1700).contains(&reds.len()), "área vermelha: {}", reds.len());
-        assert_eq!((reds.first().unwrap().1, reds.last().unwrap().1), (40, 79));
+        let (top, bottom) = (reds.first().unwrap().1, reds.last().unwrap().1);
+        assert!((40..=41).contains(&top) && (78..=79).contains(&bottom), "linhas vermelhas {top}..{bottom}");
         let red = px(250, 60);
         assert!(red[0] > 150 && red[1] < 100, "esperava vermelho: {red:?}");
         let grey = px(20, 60);

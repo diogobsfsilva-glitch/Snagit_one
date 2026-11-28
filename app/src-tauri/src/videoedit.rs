@@ -251,7 +251,7 @@ mod tests {
         assert!(normalize(&[(30, 30), (-5, 0)], 100).is_empty());
     }
 
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn cortar_juntar_e_gif() {
         let dir = std::env::temp_dir().join(format!("recorte-edit-{}", uuid::Uuid::new_v4()));

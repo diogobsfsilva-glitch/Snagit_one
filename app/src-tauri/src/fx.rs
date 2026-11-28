@@ -45,14 +45,23 @@ pub fn click_ring(frame: &mut [u8], w: u32, h: u32, x: f32, y: f32, t_ms: u64) {
     disc(frame, w, h, x, y, r, r - 4.0, [229, 72, 77, alpha]);
 }
 
-/// Estado do botão esquerdo (Windows). Noutros sistemas: nunca premido.
+/// Estado do botão esquerdo (Windows e macOS). Noutros sistemas: nunca premido.
 pub fn left_down() -> bool {
     #[cfg(windows)]
     unsafe {
         use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_LBUTTON};
         (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16 & 0x8000) != 0
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "CoreGraphics", kind = "framework")]
+        extern "C" {
+            fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
+        }
+        // kCGEventSourceStateCombinedSessionState = 0, kCGMouseButtonLeft = 0
+        unsafe { CGEventSourceButtonState(0, 0) }
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
     false
 }
 

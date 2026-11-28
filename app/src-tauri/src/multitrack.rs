@@ -641,7 +641,7 @@ mod tests {
     /// Pistas sintéticas → composição real: o cursor aparece onde a pista manda (e onde a edição o
     /// A janela da câmara grava com o MediaRecorder do WebView2 (MP4 fragmentado, H.264): o Media Foundation
     /// tem de o ler. A amostra foi gravada pelo Chromium: fundo azul com um quadrado amarelo a mexer.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn le_mp4_fragmentado_do_mediarecorder() {
         let f = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests-data/camara-mediarecorder.mp4");
@@ -662,7 +662,7 @@ mod tests {
     }
 
     /// desloca), a câmara no canto e o áudio com o volume pedido.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     #[test]
     fn compoe_video_das_pistas() {
         use crate::mf::{Decoder, Encoder, SECOND};
