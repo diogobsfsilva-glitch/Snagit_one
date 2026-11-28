@@ -399,7 +399,8 @@ export function drawObject(ctx, o, images, page, k = 1) {
       ctx.globalCompositeOperation = 'destination-out';
       if (o.points) {
         // Borracha (P15): o traço, com pontas redondas (um clique só apaga um círculo).
-        ctx.lineCap = ctx.lineJoin = 'round'; ctx.lineWidth = o.width; ctx.strokeStyle = '#000';
+        if (o.cap === 'square') { ctx.lineCap = 'square'; ctx.lineJoin = 'miter'; } else ctx.lineCap = ctx.lineJoin = 'round'; // ponta quadrada (P24)
+        ctx.lineWidth = o.width; ctx.strokeStyle = '#000';
         ctx.beginPath(); o.points.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo'](x, y));
         if (o.points.length === 1) ctx.lineTo(o.points[0][0] + 0.01, o.points[0][1]);
         ctx.stroke(); break;
@@ -426,6 +427,7 @@ export function drawObject(ctx, o, images, page, k = 1) {
     case 'pen': {
       const p = o.points;
       if (p.length < 2) break;
+      if (o.marker) ctx.globalCompositeOperation = 'multiply'; // realce à mão livre (P24)
       ctx.strokeStyle = o.stroke.color; ctx.lineWidth = o.stroke.width; dash(ctx, o.stroke);
       ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]);
       for (let i = 1; i < p.length - 1; i++) {
@@ -531,7 +533,8 @@ function drawBlur(ctx, o, images, page) {
   const x = Math.round(Math.min(o.x, o.x + o.w)), y = Math.round(Math.min(o.y, o.y + o.h));
   const w = Math.round(Math.abs(o.w)), h = Math.round(Math.abs(o.h));
   if (w < 2 || h < 2) return;
-  if (o.mode === 'solid') { ctx.fillStyle = o.color; ctx.fillRect(x, y, w, h); return; }
+  const area = () => { ctx.beginPath(); if (o.shape === 'ellipse') ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2); else ctx.rect(x, y, w, h); }; // oval (P24)
+  if (o.mode === 'solid') { ctx.fillStyle = o.color; area(); ctx.fill(); return; }
   const bg = backgroundOf(page, images);
   if (!bg) return;
   const [ax, ay] = page.background.at;
@@ -541,7 +544,7 @@ function drawBlur(ctx, o, images, page) {
   sx.imageSmoothingEnabled = o.mode === 'blur';
   sx.drawImage(bg, x - ax, y - ay, w, h, 0, 0, sw, sh);
   ctx.save();
-  ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  area(); ctx.clip();
   ctx.imageSmoothingEnabled = o.mode === 'blur';
   if (o.mode === 'blur') {
     // Duas passagens de redução/ampliação dão um desfoque suave e funcionam em todos os WebViews.

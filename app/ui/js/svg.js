@@ -83,7 +83,7 @@ function objectSvg(o, page, ctx) {
       let d = `M${n(p[0][0])} ${n(p[0][1])}`;
       for (let i = 1; i < p.length - 1; i++) d += `Q${n(p[i][0])} ${n(p[i][1])} ${n((p[i][0] + p[i + 1][0]) / 2)} ${n((p[i][1] + p[i + 1][1]) / 2)}`;
       d += `L${n(p[p.length - 1][0])} ${n(p[p.length - 1][1])}`;
-      return g(`<path d="${d}" fill="none" ${paint(o.stroke.color, 'stroke')} stroke-width="${n(o.stroke.width)}" stroke-linecap="round" stroke-linejoin="round"${dashArr(o.stroke)}/>`);
+      return g(`<path d="${d}" fill="none" ${paint(o.stroke.color, 'stroke')} stroke-width="${n(o.stroke.width)}" stroke-linecap="round" stroke-linejoin="round"${dashArr(o.stroke)}${o.marker ? ' style="mix-blend-mode:multiply"' : ''}/>`);
     }
     case 'spotlight': {
       const [cw, ch] = contentSize(page);

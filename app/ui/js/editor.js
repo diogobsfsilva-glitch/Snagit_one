@@ -39,6 +39,12 @@ const SHAPE_ICONS = {
 };
 const shapeSvg = (k) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true">${SHAPE_ICONS[k] || ''}</svg>`;
 /** Grupo de botões com ícone: [[valor, nome]], o atributo de dados e o valor atual. */
+// Suaviza o tremor da mão num traço da caneta (P24): média móvel de 5 pontos, com as pontas fixas.
+const smoothPoints = (pts) => pts.map((p, i) => {
+  if (i === 0 || i === pts.length - 1) return p;
+  const w = pts.slice(Math.max(0, i - 2), i + 3);
+  return [w.reduce((s, q) => s + q[0], 0) / w.length, w.reduce((s, q) => s + q[1], 0) / w.length];
+});
 const iconSeg = (items, attr, cur) => `<div class="seg icons">${items.map(([k, label, icon]) => `<button data-${attr}="${k}" title="${label}" class="${cur === k ? 'on' : ''}">${shapeSvg(icon || k)}</button>`).join('')}</div>`;
 const ptShapeOf = (o) => Object.keys(SHAPE_PTS).find((k) => JSON.stringify(SHAPE_PTS[k]) === JSON.stringify(o.pts ?? null));
 const stampName = (s) => t(`stamp.${s.id}`);
@@ -96,6 +102,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   let wandGlobal = false, fillGlobal = false, fillOpacity = 100;
   // Borracha (P15): espessura do traço, em píxeis da captura.
   let eraserWidth = 24;
+  // P24: borracha redonda ou quadrada, desfocar em retângulo ou oval, realce em retângulo ou à mão livre,
+  // caneta com o traço suavizado.
+  let eraserCap = 'round', blurShape = 'rect', hlShape = 'rect', penSmooth = true;
   // Objetos (P19): seleção de vários (Shift+clique, arrastar à volta, Ctrl/⌘+A ou um grupo) e a cópia
   // interna de objetos para colar (também no mesmo lugar).
   let multi = [], objClip = null;
@@ -410,7 +419,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (tool === 'stamp') return;
     if (tool === 'textedit') { pickedLine = lineAt(p); render(); renderProps(); return; }
     if (tool === 'fill') return bucketAt(p);
-    if (tool === 'eraser') { drag = { kind: 'eraserbrush', obj: { id: uid(), type: 'clear', points: [[...p]], width: eraserWidth } }; return; }
+    if (tool === 'eraser') { drag = { kind: 'eraserbrush', obj: { id: uid(), type: 'clear', points: [[...p]], width: eraserWidth, ...(eraserCap === 'square' ? { cap: 'square' } : {}) } }; return; }
     if (tool === 'pixsel' && selShape === 'wand') return wandAt(p);
     if (tool === 'pixsel' && selShape !== 'polygon') { pixSel = null; drag = { kind: selShape === 'free' ? 'selfree' : 'selrect', start: p, points: [[...p]] }; drawUi(); return; }
     if (tool === 'pixsel' && !poly) poly = { obj: null, points: [], sel: true }; // a seleção não é um objeto
@@ -425,14 +434,16 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       poly.points.push([...p]); return previewPolygon(p);
     }
     if (tool === 'erase' && eraseShape === 'free') { drag = { kind: 'free', obj: { id: uid(), type: 'patch', pts: [] }, points: [[...p]] }; return; }
-    if (tool === 'pen') {
+    if (tool === 'pen' || (tool === 'highlight' && hlShape === 'free')) {
       const o = { id: uid(), ...defaultsFor('pen', style.color, style.width), points: [[...p]] };
+      if (tool === 'highlight') Object.assign(o, { marker: true, opacity: 0.5, stroke: { color: defaultsFor('highlight').color, width: Math.max(16, style.width * 4), dash: 'solid' } });
       drag = { kind: 'pen', obj: o };
       return;
     }
     const base = defaultsFor(tool, style.color, style.width);
     const o = { id: uid(), ...base };
     if (tool === 'erase' && eraseShape === 'ellipse') o.shape = 'ellipse';
+    if (tool === 'blur' && blurShape === 'ellipse') o.shape = 'ellipse';
     if (o.type === 'arrow' || o.type === 'line') { o.a = [...p]; o.b = [...p]; } else { o.x = p[0]; o.y = p[1]; o.w = 0; o.h = 0; }
     drag = { kind: 'create', obj: o, start: p };
   });
@@ -533,6 +544,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (d.kind === 'pen') {
       const o = d.obj;
       if (!page.objects.includes(o) || o.points.length < 2) { page.objects = page.objects.filter((x) => x !== o); render(); return; }
+      if (penSmooth && !o.marker) o.points = smoothPoints(o.points);
       selected = o; change(); return;
     }
     if (d.kind === 'create') {
@@ -1381,7 +1393,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
           <label>${t('editor.replace.tolerance')} <output>${wandTol}</output></label><input type="range" min="0" max="128" value="${wandTol}" data-a="wandtol">
           <label>${t('editor.props.opacity')} <output>${fillOpacity}%</output></label><input type="range" min="10" max="100" value="${fillOpacity}" data-a="fillopacity">
           <label class="check"><input type="checkbox" data-c="fillglobal" ${fillGlobal ? 'checked' : ''}> ${t('editor.sel.global')}</label>`;
-      } else h += `<label>${t('editor.props.width')} <output>${eraserWidth}</output></label><input type="range" min="2" max="200" value="${eraserWidth}" data-a="erasewidth">`;
+      } else h += `<label>${t('editor.props.width')} <output>${eraserWidth}</output></label><input type="range" min="2" max="200" value="${eraserWidth}" data-a="erasewidth">
+        <label>${t('editor.props.shape')}</label>${iconSeg([['round', t('editor.eraser.round'), 'ellipse'], ['square', t('editor.eraser.square'), 'rect']], 'ercap', eraserCap)}`;
     } else if (tool === 'pixsel' && !selected) {
       // Seleção de píxeis (P14, painel como o da P24): forma por ícones, fundo para apagar e mover, ações.
       h += `<h3>${t('editor.tool.pixsel')}</h3><p class="hint">${t(pixSel ? 'editor.sel.ready' : 'editor.sel.hint')}</p>
@@ -1460,6 +1473,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
             <label>${t('editor.props.outlineWidth')} <output>${Math.round(o.outlineWidth || o.font.size / 7)}</output></label><input type="range" min="1" max="24" value="${Math.round(o.outlineWidth || o.font.size / 7)}" data-a="outlinewidth">` : ''}
           <button data-a="edittext">${t('editor.props.editText')}</button>`;
       }
+      if (o.type === 'blur') h += `<label>${t('editor.props.shape')}</label>${iconSeg([['rect', t('editor.shape.rect')], ['ellipse', t('editor.shape.ellipse')]], 'blurshape', o._tool ? blurShape : o.shape || 'rect')}`;
+      if (o._tool && o.type === 'highlight') h += `<label>${t('editor.props.shape')}</label>${iconSeg([['rect', t('editor.shape.rect')], ['free', t('editor.erase.free')]], 'hlshape', hlShape)}`;
+      if (o._tool && o.type === 'pen') h += `<label class="check"><input type="checkbox" data-c="pensmooth" ${penSmooth ? 'checked' : ''}> ${t('editor.pen.smooth')}</label>`;
       if (o.type === 'blur' && !o._tool) {
         h += `<label>${t('editor.props.mode')}</label><div class="seg">${['pixelate', 'blur', 'solid'].map((m) => `<button data-mode="${m}" class="${o.mode === m ? 'on' : ''}">${{ pixelate: t('editor.blur.pixelate'), blur: t('editor.blur.blur'), solid: t('editor.blur.solid') }[m]}</button>`).join('')}</div>
           ${o.mode !== 'solid' ? `<label>${t('editor.props.strength')} <output>${o.strength}</output></label><input type="range" min="3" max="40" value="${o.strength}" data-a="strength">` : ''}`;
@@ -1643,6 +1659,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (b.dataset.seq) return edit((o) => { o.seq = b.dataset.seq; });
     if (b.dataset.eshape) { if (poly) finishPolygon(true); eraseShape = b.dataset.eshape; return renderProps(); }
     if (b.dataset.shape) return edit((o) => { o.shape = b.dataset.shape; });
+    if (b.dataset.ercap) { eraserCap = b.dataset.ercap; return renderProps(); }
+    if (b.dataset.hlshape) { hlShape = b.dataset.hlshape; return renderProps(); }
+    if (b.dataset.blurshape) { if (!selected) { blurShape = b.dataset.blurshape; return renderProps(); } return edit((o) => { o.shape = b.dataset.blurshape === 'ellipse' ? 'ellipse' : undefined; }); }
     if (b.dataset.ptshape) return edit((o) => { o.pts = structuredClone(SHAPE_PTS[b.dataset.ptshape]); });
     if (b.dataset.stamp) return insertStamp(stamps.find((x) => x.id === b.dataset.stamp));
     if (b.dataset.ustamp) {
@@ -1835,6 +1854,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (c === 'captext') { snapshot(); fxOf('caption').text = v; return change(); }
     if (c === 'fontfamily') return edit((o) => { if (o.font) o.font.family = v; });
     if (c === 'wandglobal') { wandGlobal = v; return; }
+    if (c === 'pensmooth') { penSmooth = v; return; }
     if (c === 'fillglobal') { fillGlobal = v; return; }
     if (c.startsWith('themecol:') && themeDraft) { themeDraft.colors[+c.slice(9)] = v.toUpperCase() + 'FF'; return; }
     if (c === 'theme') { localStorage.setItem('recorte.theme', v); style.color = currentTheme().colors[0]; return renderProps(); }
