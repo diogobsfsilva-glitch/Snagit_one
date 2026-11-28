@@ -761,7 +761,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   }
   async function loadOcrLines() {
     onStatus({ info: t('editor.textedit.busy') });
-    try { ocrLines = await invoke('ocr_layout_current'); }
+    try { ocrLines = await invoke('ocr_layout_current', { index: pageIndex }); }
     catch (e) { ocrLines = []; onStatus({ error: String(e) }); }
     render(); renderProps();
   }
@@ -808,9 +808,19 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   // ---------- ocultação automática por categoria (RED-01/02) ----------
   async function scanRedactions() {
     redactScan = { busy: true }; renderProps();
-    try { redactScan = await invoke('redact_scan_current'); }
+    try { redactScan = await invoke('redact_scan_current', { index: pageIndex }); }
     catch (e) { redactScan = { error: String(e) }; }
     renderProps();
+  }
+  /** Estilo da ocultação automática (P4): pixelizar, desfocar ou tapar; lembrado entre sessões. */
+  function redactStyle() {
+    try { const s = localStorage.getItem('recorte.redactStyle'); return ['pixelate', 'blur', 'solid'].includes(s) ? s : 'pixelate'; } catch { return 'pixelate'; }
+  }
+  function setRedactStyle(s) {
+    try { localStorage.setItem('recorte.redactStyle', s); } catch { /* sem armazenamento: só esta vez */ }
+    snapshot();
+    for (const o of page.objects) if (o.redact) o.mode = s;
+    change();
   }
   function setRedactCategory(cat, on) {
     snapshot();
@@ -818,7 +828,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (on) {
       for (const d of redactScan.detections.filter((x) => x.category === cat)) {
         const [x, y, w, h] = bgRect(d.rect), m = Math.max(3, h * 0.2);
-        page.objects.push({ id: uid(), type: 'blur', mode: 'pixelate', strength: 12, color: '#1C2024FF', x: x - m, y: y - m, w: w + 2 * m, h: h + 2 * m, redact: cat });
+        page.objects.push({ id: uid(), type: 'blur', mode: redactStyle(), strength: 12, color: '#1C2024FF', x: x - m, y: y - m, w: w + 2 * m, h: h + 2 * m, redact: cat });
       }
     }
     change();
@@ -962,9 +972,11 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       if (redactScan.error) return `<p class="err">${escAttr(redactScan.error)}</p><button data-a="redactscan">${t('editor.redact.scan')}</button>`;
       const counts = {}; for (const d of redactScan.detections) counts[d.category] = (counts[d.category] || 0) + 1;
       const cats = Object.keys(counts);
-      const labels = { face: t('redact.cat.face'), email: t('redact.cat.email'), phone: t('redact.cat.phone'), nif: t('redact.cat.nif'), niss: t('redact.cat.niss'), iban: t('redact.cat.iban'), card: t('redact.cat.card'), ip: t('redact.cat.ip'), url: t('redact.cat.url'), date: t('redact.cat.date') };
+      const labels = { face: t('redact.cat.face'), email: t('redact.cat.email'), phone: t('redact.cat.phone'), nif: t('redact.cat.nif'), niss: t('redact.cat.niss'), iban: t('redact.cat.iban'), card: t('redact.cat.card'), ip: t('redact.cat.ip'), url: t('redact.cat.url'), date: t('redact.cat.date'), address: t('redact.cat.address') };
+      const st = redactStyle();
+      const styleSel = `<label>${t('editor.redact.style')}</label><select data-c="redactstyle">${[['pixelate', t('editor.redact.style.pixelate')], ['blur', t('editor.redact.style.blur')], ['solid', t('editor.redact.style.solid')]].map(([k, l]) => `<option value="${k}" ${st === k ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
       return (cats.length ? cats.map((c) => `<label class="check"><input type="checkbox" data-c="redact:${c}" ${page.objects.some((o) => o.redact === c) ? 'checked' : ''}> ${labels[c] || c} <small>(${counts[c]})</small></label>`).join('')
-        + `<div class="row"><button data-a="redactall">${t('editor.redact.all')}</button><button data-a="redactscan">${t('editor.redact.rescan')}</button></div>`
+        + styleSel + `<div class="row"><button data-a="redactall">${t('editor.redact.all')}</button><button data-a="redactscan">${t('editor.redact.rescan')}</button></div>`
         : `<p class="hint">${t('editor.redact.nothing')}</p><button data-a="redactscan">${t('editor.redact.rescan')}</button>`)
         + (redactScan.facesError ? `<p class="hint">${t('editor.redact.noFaces')}</p>` : '');
     })();
@@ -1141,6 +1153,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       if (k === 'palsel' && v) { const pal = v === 'extracted' ? page.simplify.extracted : savedPalettes()[+v].colors; return setSimplify({ palette: [...pal], custom: v !== 'extracted' }); }
       return;
     }
+    if (c === 'redactstyle') return setRedactStyle(v);
     if (c.startsWith('redact:')) return setRedactCategory(c.slice(7), v);
     if (c.startsWith('rep:')) { const k = c.slice(4); replaceDraft[k] = k === 'to' ? v.toUpperCase() + 'FF' : v; return renderProps(); }
     if (c.startsWith('fx:')) { const [, type, key] = c.split(':'); snapshot(); fxOf(type)[key] = v; return change(); }

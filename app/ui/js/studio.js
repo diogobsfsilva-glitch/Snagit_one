@@ -61,7 +61,7 @@ const webcam = createWebcam($('#webcam'), { toast: (m, k) => toast(m, k) });
 const slides = createSlides($('#slides'), { toast: (m, k) => toast(m, k), onDone: (id) => openItem(id, 'video') });
 const videoView = createVideoView($('#video'), { toast: (m, k) => toast(m, k), openById: (id) => openItem(id, 'video') });
 const library = createLibrary($('#library'), {
-  onOpen: openItem, ask, onCombine: (ids) => combine.open(ids), onBatch: (ids) => batch.open(ids), onSlides: (ids) => slides.openItems(ids),
+  onOpen: openItem, ask, onCombine: (ids) => combine.open(ids), onBatch: (ids) => batch.open(ids), onSlides: (ids) => slides.openItems(ids), onRedact: redactItems,
   onJoin: async (ids) => {
     toast(t('studio.join.busy', { n: ids.length }));
     try { openItem(await invoke('video_join', { ids }), 'video'); toast(t('studio.join.done')); } catch (e) { toast(t('studio.join.error', { error: e }), 'err'); }
@@ -175,6 +175,17 @@ async function exportAs(format) {
     if (path) toast(t('common.exported', { path }));
   } catch (e) { toast(t('studio.export.error', { error: e }), 'err'); }
 }
+/** Ocultar dados pessoais em várias capturas (P4), com o estilo escolhido no editor. */
+async function redactItems(ids) {
+  if (!(await ask(t('library.redact.confirm', { n: ids.length })))) return;
+  let style = 'pixelate'; try { style = localStorage.getItem('recorte.redactStyle') || style; } catch { /* omissão */ }
+  toast(t('library.redact.busy', { n: ids.length }));
+  try {
+    const r = await invoke('redact_items', { ids, style });
+    toast(t('library.redact.done', { found: r.found, docs: r.docs }) + (r.skipped ? ' ' + t('library.redact.skipped', { n: r.skipped }) : ''));
+    library.refresh();
+  } catch (e) { toast(t('library.redact.error', { error: e }), 'err'); }
+}
 $('#copy-btn').addEventListener('click', copyImage);
 async function copyImage() {
   if (!editor.page) return;
@@ -286,7 +297,7 @@ $('#ocr').addEventListener('click', async (e) => {
   if (b.dataset.ocr === 'table' || b.dataset.ocr === 'csv') {
     // OCR-02: tabela reconhecida → TSV na área de transferência (cola numa folha de cálculo) ou CSV.
     try {
-      const tb = await invoke('ocr_table_current');
+      const tb = await invoke('ocr_table_current', { index: editor.pageIndex });
       if (!tb) return toast(t('studio.ocr.noTable'), 'err');
       if (b.dataset.ocr === 'table') { await invoke('clipboard_text', { text: tb.tsv }); return toast(t('studio.ocr.tableCopied', { rows: tb.rows.length, cols: tb.rows[0].length })); }
       const p = await invoke('save_text_file', { name: (editor.name || 'tabela') + '-tabela', content: '\ufeff' + tb.csv, filter: 'CSV', ext: 'csv' });

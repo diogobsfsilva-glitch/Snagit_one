@@ -2617,19 +2617,20 @@ async fn ocr_current(app: AppHandle) -> Result<String, String> {
 }
 
 /// PNG do fundo original do documento aberto.
-fn current_background(app: &AppHandle) -> Result<Vec<u8>, String> {
+/// Fundo (PNG) da página `index` do documento aberto (a primeira, se `None`).
+fn current_background(app: &AppHandle, index: Option<usize>) -> Result<Vec<u8>, String> {
     let st = state(app);
     let g = st.open_doc.lock();
     let o = g.as_ref().ok_or("nenhum documento aberto")?;
-    let page = o.doc.first_page().ok_or("documento sem páginas")?;
+    let page = o.doc.pages.get(index.unwrap_or(0)).map(|(_, p)| p).ok_or("documento sem páginas")?;
     let name = page["background"]["asset"].as_str().unwrap_or_default().to_string();
     o.doc.assets.get(&name).cloned().ok_or_else(|| "fundo em falta".into())
 }
 
 /// Linhas e palavras do fundo com posição, em píxeis do fundo (OCR-02/05).
 #[tauri::command]
-async fn ocr_layout_current(app: AppHandle) -> Result<Vec<ocr::Line>, String> {
-    let png = current_background(&app)?;
+async fn ocr_layout_current(app: AppHandle, index: Option<usize>) -> Result<Vec<ocr::Line>, String> {
+    let png = current_background(&app, index)?;
     tauri::async_runtime::spawn_blocking(move || {
         let img = image::load_from_memory(&png).map_err(|e| e.to_string())?.to_rgba8();
         ocr::layout(img.width(), img.height(), img.as_raw())
@@ -2650,25 +2651,84 @@ struct RedactScan {
 
 /// Dados pessoais no fundo (RED-01): texto (OCR + regras PT/UE) e rostos.
 #[tauri::command]
-async fn redact_scan_current(app: AppHandle) -> Result<RedactScan, String> {
-    let png = current_background(&app)?;
+async fn redact_scan_current(app: AppHandle, index: Option<usize>) -> Result<RedactScan, String> {
+    let png = current_background(&app, index)?;
     let t = Instant::now();
-    let (mut detections, faces) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
-        let img = image::load_from_memory(&png).map_err(|e| e.to_string())?.to_rgba8();
-        let lines = ocr::layout(img.width(), img.height(), img.as_raw())?;
-        Ok((redact::detect(&lines), ocr::faces(img.width(), img.height(), img.as_raw())))
+    let (detections, faces) = tauri::async_runtime::spawn_blocking(move || scan_png(&png)).await.map_err(|e| e.to_string())?.map_err(|e| loc(&app, &e))?;
+    Ok(RedactScan { detections, faces_error: faces.err().map(|e| loc(&app, &e)), ms: capture::ms(t) })
+}
+
+/// Dados pessoais (texto e rostos) num PNG. Os rostos podem não existir no sistema: o erro vem à parte.
+fn scan_png(png: &[u8]) -> Result<(Vec<redact::Detection>, Result<(), String>), String> {
+    let img = image::load_from_memory(png).map_err(|e| e.to_string())?.to_rgba8();
+    let lines = ocr::layout(img.width(), img.height(), img.as_raw())?;
+    let mut detections = redact::detect(&lines);
+    let faces = ocr::faces(img.width(), img.height(), img.as_raw()).map(|f| {
+        detections.extend(f.into_iter().map(|rect| redact::Detection { category: "face", text: String::new(), rect }));
+    });
+    Ok((detections, faces))
+}
+
+/// Objeto «Ocultar» de uma deteção, como no editor: em coordenadas da página (fundo + `at`), com margem.
+fn redact_object(d: &redact::Detection, at: (f64, f64), style: &str) -> Value {
+    let [x, y, w, h] = d.rect;
+    let m = (h * 0.2).max(3.0);
+    json!({ "id": uuid::Uuid::new_v4().to_string(), "type": "blur", "mode": style, "strength": 12, "color": "#1C2024FF",
+            "x": x + at.0 - m, "y": y + at.1 - m, "w": w + 2.0 * m, "h": h + 2.0 * m, "redact": d.category })
+}
+
+/// Substitui os objetos «Ocultar» automáticos de uma página pelos destas deteções; devolve quantos ficaram.
+fn apply_redactions(page: &mut Value, detections: &[redact::Detection], style: &str) -> usize {
+    let at = (page["background"]["at"][0].as_f64().unwrap_or(0.0), page["background"]["at"][1].as_f64().unwrap_or(0.0));
+    let mut objects: Vec<Value> = page["objects"].as_array().cloned().unwrap_or_default().into_iter().filter(|o| o.get("redact").is_none()).collect();
+    objects.extend(detections.iter().map(|d| redact_object(d, at, style)));
+    page["objects"] = Value::Array(objects);
+    detections.len()
+}
+
+/// Ocultar dados pessoais em várias capturas da biblioteca (`docs/11` P4): em cada página, os objetos
+/// «Ocultar» automáticos anteriores dão lugar aos de uma procura nova (por isso repetir não duplica).
+/// Fica de fora o documento aberto no Estúdio (o editor gravaria por cima) e as imagens soltas.
+#[tauri::command]
+async fn redact_items(app: AppHandle, ids: Vec<String>, style: String) -> Result<Value, String> {
+    let style = match style.as_str() {
+        "pixelate" | "blur" | "solid" => style,
+        _ => "pixelate".to_string(),
+    };
+    let st = state(&app);
+    let open_path = st.open_doc.lock().as_ref().map(|o| o.path.clone());
+    let paths: Vec<PathBuf> = {
+        let lib = st.library.lock();
+        let lib = lib.as_ref().ok_or("biblioteca indisponível")?;
+        ids.iter().take(200).filter_map(|id| lib.path_of(id)).collect()
+    };
+    let app2 = app.clone();
+    let (docs, found, skipped) = tauri::async_runtime::spawn_blocking(move || -> Result<(usize, usize, usize), String> {
+        let (mut docs, mut found, mut skipped) = (0, 0, 0);
+        for path in paths {
+            let is_doc = path.extension().map(|e| e == document::EXTENSION).unwrap_or(false);
+            if !is_doc || open_path.as_deref() == Some(path.as_path()) {
+                skipped += 1;
+                continue;
+            }
+            let mut doc = Document::load(&path)?;
+            let mut n = 0;
+            for i in 0..doc.pages.len() {
+                let asset = doc.pages[i].1["background"]["asset"].as_str().unwrap_or_default().to_string();
+                let Some(png) = doc.assets.get(&asset).cloned() else { continue };
+                let (detections, _) = scan_png(&png)?;
+                n += apply_redactions(&mut doc.pages[i].1, &detections, &style);
+            }
+            found += n;
+            docs += 1;
+            queue_write(&app2, WriteJob::Save { path, doc: Box::new(doc) });
+        }
+        Ok((docs, found, skipped))
     })
     .await
     .map_err(|e| e.to_string())?
     .map_err(|e| loc(&app, &e))?;
-    let faces_error = match faces {
-        Ok(f) => {
-            detections.extend(f.into_iter().map(|rect| redact::Detection { category: "face", text: String::new(), rect }));
-            None
-        }
-        Err(e) => Some(loc(&app, &e)),
-    };
-    Ok(RedactScan { detections, faces_error, ms: capture::ms(t) })
+    Ok(json!({ "docs": docs, "found": found, "skipped": skipped }))
 }
 
 #[derive(Serialize)]
@@ -2680,8 +2740,8 @@ struct TableOut {
 
 /// Tabela do fundo (OCR-02), em CSV e TSV; `None` se o texto não tiver forma de tabela.
 #[tauri::command]
-async fn ocr_table_current(app: AppHandle) -> Result<Option<TableOut>, String> {
-    let lines = ocr_layout_current(app).await?;
+async fn ocr_table_current(app: AppHandle, index: Option<usize>) -> Result<Option<TableOut>, String> {
+    let lines = ocr_layout_current(app, index).await?;
     Ok(redact::table(&lines).map(|rows| TableOut { csv: redact::to_csv(&rows, ','), tsv: redact::to_csv(&rows, '\t'), rows }))
 }
 
@@ -3663,6 +3723,7 @@ pub fn run() {
             doc_pages,
             export_pages,
             export_document,
+            redact_items,
             slides_narration,
             slides_make,
             set_ui_lang,
@@ -3833,6 +3894,26 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ocultacoes_em_lote_substituem_as_anteriores() {
+        use serde_json::json;
+        let d = |cat: &'static str, rect: [f64; 4]| crate::redact::Detection { category: cat, text: String::new(), rect };
+        let mut page = json!({ "background": { "asset": "a.png", "at": [10, 20] },
+            "objects": [{ "type": "arrow" }, { "type": "blur", "redact": "email" }] });
+        let n = super::apply_redactions(&mut page, &[d("email", [100.0, 50.0, 80.0, 20.0]), d("address", [0.0, 0.0, 30.0, 10.0])], "solid");
+        assert_eq!(n, 2);
+        let objs = page["objects"].as_array().unwrap();
+        // A seta fica; a ocultação antiga sai; as novas vêm em coordenadas da página (fundo + `at`), com margem.
+        assert_eq!(objs.len(), 3);
+        assert_eq!(objs[0]["type"], "arrow");
+        let e = &objs[1];
+        assert_eq!((e["mode"].as_str(), e["redact"].as_str()), (Some("solid"), Some("email")));
+        assert_eq!((e["x"].as_f64(), e["y"].as_f64(), e["w"].as_f64(), e["h"].as_f64()), (Some(106.0), Some(66.0), Some(88.0), Some(28.0)));
+        // Repetir não duplica.
+        super::apply_redactions(&mut page, &[d("email", [100.0, 50.0, 80.0, 20.0])], "blur");
+        assert_eq!(page["objects"].as_array().unwrap().len(), 2);
+    }
+
     #[test]
     fn captura_periodica_conta_e_para() {
         use std::sync::atomic::{AtomicU8, Ordering};

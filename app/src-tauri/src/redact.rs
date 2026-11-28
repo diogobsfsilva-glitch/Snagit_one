@@ -166,10 +166,62 @@ fn classify(spaced: &str) -> Option<&'static str> {
     None
 }
 
+/// Primeiras palavras de uma morada portuguesa (sem acentos nem ponto final, em minúsculas).
+const STREETS: &[&str] = &[
+    "rua", "r", "avenida", "av", "travessa", "tv", "trav", "largo", "lg", "praca", "pc", "praceta", "estrada", "estr", "alameda",
+    "calcada", "beco", "bairro", "urbanizacao", "urb", "quinta", "lugar", "rotunda", "caminho", "azinhaga", "vila",
+];
+
+fn fold(s: &str) -> String {
+    s.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'á' | 'à' | 'â' | 'ã' => 'a',
+            'é' | 'ê' => 'e',
+            'í' => 'i',
+            'ó' | 'ô' | 'õ' => 'o',
+            'ú' => 'u',
+            'ç' => 'c',
+            c => c,
+        })
+        .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
+/// Código postal português: «1000-001» (aceita o travessão «–»).
+fn is_postal(t: &str) -> bool {
+    let t = t.trim_matches(|c: char| c == ',' || c == '.');
+    let mut parts = t.split(|c| c == '-' || c == '–');
+    matches!((parts.next(), parts.next(), parts.next()), (Some(a), Some(b), None)
+        if a.len() == 4 && b.len() == 3 && a.chars().chain(b.chars()).all(|c| c.is_ascii_digit()))
+}
+
+/// Morada numa linha (RED-01, `docs/11` P4): o código postal e o que vem a seguir (a localidade), ou uma
+/// linha que começa por «Rua», «Av.», «Travessa»… e tem um número de porta ou uma vírgula.
+fn address(line: &Line) -> Option<Detection> {
+    let w = &line.words;
+    let first = w.first()?;
+    let key = fold(&first.text);
+    let abbreviated = first.text.ends_with('.');
+    let street = w.len() >= 2
+        && STREETS.contains(&key.as_str())
+        && (key.len() > 2 || abbreviated)
+        && (line.text.chars().any(|c| c.is_ascii_digit()) || line.text.contains(','));
+    if street {
+        return Some(Detection { category: "address", text: line.text.clone(), rect: line.rect });
+    }
+    let i = w.iter().position(|x| is_postal(&x.text))?;
+    let rect = union(w[i..].iter().map(|x| x.rect))?;
+    Some(Detection { category: "address", text: w[i..].iter().map(|x| x.text.as_str()).collect::<Vec<_>>().join(" "), rect })
+}
+
 /// Deteções numa lista de linhas do OCR.
 pub fn detect(lines: &[Line]) -> Vec<Detection> {
     let mut out = Vec::new();
     for line in lines {
+        if let Some(a) = address(line) {
+            out.push(a);
+        }
         let w = &line.words;
         let mut i = 0;
         while i < w.len() {
@@ -366,6 +418,22 @@ mod tests {
         assert!(iban.rect[2] > 250.0, "{:?}", iban.rect);
         // Valores e referências não são confundidos com dados pessoais.
         assert!(!d.iter().any(|x| x.text.contains("1.250")));
+    }
+
+    #[test]
+    fn deteta_moradas() {
+        let lines = vec![
+            line(0.0, 0.0, "Rua das Flores, 12 3.º Esq."),
+            line(30.0, 0.0, "1000-001 Lisboa"),
+            line(60.0, 0.0, "Av. da Liberdade 245"),
+            line(90.0, 0.0, "Entregar em 4050–123 Porto"),
+            // Não são moradas: «Rua» sem número nem vírgula, referência com 4 algarismos, abreviatura sem ponto.
+            line(120.0, 0.0, "Rua principal"),
+            line(150.0, 0.0, "ref 2026-0042"),
+            line(180.0, 0.0, "R 2 contas"),
+        ];
+        let a: Vec<String> = detect(&lines).into_iter().filter(|d| d.category == "address").map(|d| d.text).collect();
+        assert_eq!(a, vec!["Rua das Flores, 12 3.º Esq.", "1000-001 Lisboa", "Av. da Liberdade 245", "4050–123 Porto"]);
     }
 
     #[test]

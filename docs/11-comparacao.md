@@ -96,7 +96,7 @@ Legenda: ✅ igual ou melhor · 🟡 parcial · ⬜ em falta · ⛔ fora de âmb
 | Informações da captura (app, data) | ✅ | ✅ legenda pré-preenchida |
 | Modelos | ✅ (biblioteca online) | ✅ locais, importar/exportar |
 | Estilos rápidos e temas da equipa | ✅ | ✅ temas (importar/exportar JSON) e favoritos |
-| Ocultação automática de dados | endereços, cartões, datas, emails, rostos, IP, telefones, números de segurança social, URL; escolher ocultar/desfocar/pixelizar; procurar o mesmo noutras capturas (2026.0, macOS) | 🟡 cartões, datas, emails, rostos, IP, telefones, URL, **NIF, NISS, IBAN**; falta **moradas**, a **escolha do estilo** e a aplicação **a várias capturas** (P4) |
+| Ocultação automática de dados | endereços, cartões, datas, emails, rostos, IP, telefones, números de segurança social, URL; escolher ocultar/desfocar/pixelizar; procurar o mesmo noutras capturas (2026.0, macOS) | ✅ (P4) cartões, datas, emails, rostos, IP, telefones, URL, **NIF, NISS, IBAN, moradas**; estilo à escolha; várias capturas de uma vez na biblioteca |
 | Reconhecer, copiar e editar texto | ✅ | ✅ |
 | Mover elementos de interface | ✅ | ✅ «mover inteligente» |
 | Simplificar | ✅ | ✅ |
@@ -162,7 +162,7 @@ cursor» desligado, falhas com monitores HDR e o cursor capturado com um bocado 
 | **P1** | **Modo passos e menus em cascata no macOS** | alto | médio | Cliques globais por `CGEventTap` (pede Acessibilidade, já tratada); janela sob o clique pelo `ax.rs`/xcap; captura pelo ScreenCaptureKit. Menus: janelas de menu na camada de menus do ScreenCaptureKit. Fecha o M6-B de verdade |
 | **P2** ✅ | **Saídas editáveis do guia**: Markdown, Word (`.docx`) e PowerPoint (`.pptx`), um diapositivo por passo — **feito** (`office.rs`; validado com o `textutil` e o Quick Look do macOS) | alto | médio | Os três são ZIP + XML ou texto: dá com o `zip` que já existe, sem dependências novas. O Keynote e o Pages abrem `.pptx`/`.docx` |
 | **P3** ✅ | **Texto automático do passo** a partir do elemento clicado (p. ex. «Clicar em "Guardar"») — **feito** (`uia::element_at` + `step_text`, campo `note` da página) | alto | médio | O nome e o papel do elemento já vêm da UI Automation / Acessibilidade (`uia.rs`, `ax.rs`); texto em pt-PT e en-US |
-| P4 | Ocultação: escolher **ocultar a preto, desfocar ou pixelizar**; **moradas** (códigos postais portugueses, «Rua», «Av.», números de porta); **aplicar a várias capturas** escolhidas na biblioteca | médio | baixo–médio | Tudo local, sem IA |
+| P4 ✅ | Ocultação (**feito**, `docs/09` RED-02): escolher **ocultar a preto, desfocar ou pixelizar**; **moradas** (códigos postais portugueses, «Rua», «Av.», números de porta); **aplicar a várias capturas** escolhidas na biblioteca | médio | baixo–médio | Tudo local, sem IA |
 | P5 ✅ | Requisitos v1 em falta (**feitos**, `docs/08` §10): **intervalo** (CAP-05), **dimensões exatas** (CAP-13: campos L×A e tamanhos guardados) e **cortar fora** (RS-03, com as arestas que já existem) | médio | baixo cada | Fecham a v1 |
 | P6 | **Ensaios de robustez** sugeridos pelas correções da original: biblioteca em pasta sincronizada (OneDrive, Dropbox, iCloud), sair durante a gravação automática, passos sem cursor, monitores HDR | médio | baixo | Acrescentar ao autoteste onde der |
 | P7 | **Definições geridas para empresas**: um ficheiro de política (desligar vídeo, partilhas, OCR automático; fixar a pasta da biblioteca) lido no arranque | médio | médio | Útil antes de distribuir numa organização |

@@ -110,6 +110,7 @@
       { text: 'Receita a subir', rect: [720, 400, 220, 34], words: [] },
       { text: 'Cliente 01 fatura@exemplo.pt', rect: [175, 655, 230, 16], words: [] },
     ]), 200)),
+    redact_items: (a) => { window.__lastRedactItems = a; return { docs: a.ids.length, found: a.ids.length * 3, skipped: 0 }; },
     redact_scan_current: () => new Promise((ok) => setTimeout(() => ok({ ms: 210, facesError: null, detections: [
       { category: 'email', text: 'fatura@exemplo.pt', rect: [255, 655, 150, 16] }, { category: 'email', text: 'fatura@exemplo.pt', rect: [255, 690, 150, 16] },
       { category: 'phone', text: '+351 900 000 001', rect: [420, 655, 130, 16] }, { category: 'face', text: '', rect: [300, 140, 80, 80] },
