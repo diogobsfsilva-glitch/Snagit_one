@@ -225,9 +225,9 @@ Recorte:
 
 | Na original (menu) | Recorte |
 |---|---|
-| Objetos: agrupar e desagrupar, bloquear, alinhar entre si, «achatar» (fundir as anotações na imagem) e desfazer o achatamento (Imagem) | ⬜ só a ordem (para a frente/para trás) e espelhar (P19) |
-| Colar no mesmo lugar, colar com o mesmo estilo, selecionar todos os objetos, inverter a seleção (Editar) | ⬜ (P19) |
-| Reverter para o guardado e para a captura original (Editar) | ⬜ só desfazer (P19) |
+| Objetos: agrupar e desagrupar, bloquear, alinhar entre si, «achatar» (fundir as anotações na imagem) e desfazer o achatamento (Imagem) | ✅ seleção de vários (Shift+clique, arrastar no vazio, Ctrl/⌘+A), agrupar, bloquear, alinhar entre si, achatar e desachatar (P19) |
+| Colar no mesmo lugar, colar com o mesmo estilo, selecionar todos os objetos, inverter a seleção (Editar) | ✅ copiar/colar objetos, colar no mesmo lugar, selecionar todos (P19); sem «colar com o mesmo estilo» nem inverter |
+| Reverter para o guardado e para a captura original (Editar) | ✅ reverter para o original (P19); o guardado é o próprio desfazer |
 | Duplicar uma captura (Arquivo) | ⬜ (P18) |
 | Partilha do sistema: AirDrop, Mail, Mensagens, Notas, Fotografias, Lembretes… (Compartilhar) | ⬜ só e-mail e «Abrir com» (P20) |
 | Vídeo: velocidade de reprodução, silenciar e «criar cópia sem som» (Vídeo) | ⬜ (P21) |
@@ -256,7 +256,7 @@ Recorte:
 | P16 | **Tela e geometria**: cor e margem da tela, rodar por ângulo, redimensionar em píxeis, efeito reflexo | médio | baixo–médio | |
 | P17 | **Conteúdos próprios**: imagem nova em branco, carimbos próprios com palavras-chave, editor de temas | médio | médio | |
 | P18 | **Integração no sistema**: mudar o nome e duplicar na biblioteca, abrir imagens a partir do Finder/Explorador | médio | baixo–médio | as associações mexem na configuração do Tauri |
-| P19 | **Objetos**: agrupar, bloquear, alinhar entre si, achatar/desachatar, colar no mesmo lugar, selecionar todos, reverter para a captura original | médio | médio | |
+| ✅ P19 | **Objetos**: agrupar, bloquear, alinhar entre si, achatar/desachatar, colar no mesmo lugar, selecionar todos, reverter para a captura original | médio | médio | |
 | P20 | **Partilha do sistema** (macOS: AirDrop, Mensagens, Notas, Fotografias…; Windows: Partilhar) | médio | baixo–médio | `NSSharingServicePicker` / `DataTransferManager` |
 | P21 | **Pormenores**: velocidade e silêncio no vídeo, cópia sem som; texto sublinhado e rasurado, alinhamento vertical | baixo | baixo | |
 

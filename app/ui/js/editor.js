@@ -6,7 +6,7 @@ import {
   History, bbox, contentSize, defaultsFor, hitTest, moveBy, normRect, normalizePage, renumberSteps, stepLabel, uid, SHAPE_PTS, polygonFrom,
   currentTheme, allThemes, contrastOn, themeName,
 } from './model.js';
-import { compose, ensureAssets, ensureDerived, renderPng, renderThumbnail, rotatePoint, unrotatePoint, layoutText, trimBounds, backgroundOf } from './render.js';
+import { compose, ensureAssets, ensureDerived, renderPng, renderThumbnail, rotatePoint, unrotatePoint, layoutText, trimBounds, backgroundOf, drawObject } from './render.js';
 import { t, lang } from './i18n.js';
 import { simplify as simplifyImage, toEditorObjects, toHex, fromHex } from './simplify.js';
 
@@ -80,6 +80,11 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   let selShape = 'rect', wandTol = 32, pixSel = null;
   // Borracha (P15): espessura do traço, em píxeis da captura.
   let eraserWidth = 24;
+  // Objetos (P19): seleção de vários (Shift+clique, arrastar à volta, Ctrl/⌘+A ou um grupo) e a cópia
+  // interna de objetos para colar (também no mesmo lugar).
+  let multi = [], objClip = null;
+  const BG_LEVEL = ['clear', 'fill', 'patch'];
+  const leadingBg = () => { let k = 0; while (k < page.objects.length && BG_LEVEL.includes(page.objects[k].type)) k++; return k; };
   let erasedCount = 0; // zonas apagadas desde que a ferramenta Apagar foi escolhida (aviso no painel)
   let zoom = 'fit', dirty = false, saveTimer = 0, renderPending = false, lastOx = 0, lastOy = 0;
   let stamps = null, stampQuery = '';
@@ -141,6 +146,12 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       uctx.strokeStyle = '#fff'; uctx.setLineDash([6 * r, 4 * r]); uctx.strokeRect(x, y, w, h); uctx.setLineDash([]);
     }
     if (pixSel) drawSelection(r);
+    const box = (b, color, dash) => {
+      const a = toCanvas([b.x, b.y]), c = toCanvas([b.x + b.w, b.y + b.h]);
+      uctx.strokeStyle = color; uctx.setLineDash(dash); uctx.strokeRect(Math.min(a[0], c[0]), Math.min(a[1], c[1]), Math.abs(c[0] - a[0]), Math.abs(c[1] - a[1])); uctx.setLineDash([]);
+    };
+    if (drag?.kind === 'marquee' && drag.rect) box(drag.rect, '#14b8a6', [5 * r, 4 * r]);
+    for (const m of multi) box(bbox(m), '#14b8a6', [3 * r, 3 * r]);
     if (tool === 'textedit' && ocrLines) {
       uctx.setLineDash([4 * r, 3 * r]);
       for (const l of ocrLines) {
@@ -290,6 +301,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (t !== 'cutout') cutBand = null;
     if (poly) finishPolygon();
     if (t !== 'pixsel') pixSel = null;
+    if (t !== 'select') multi = [];
     tool = t;
     erasedCount = 0;
     root.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('on', b.dataset.tool === t));
@@ -336,11 +348,23 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (picking) { picking = false; ui.style.cursor = ''; pickColor(p); return; }
     ui.setPointerCapture(e.pointerId);
     if (tool === 'select') {
-      const h = handleAt(e);
+      const h = !multi.length && handleAt(e);
       if (h) { drag = { kind: 'resize', h, start: p, orig: structuredClone(selected), snap: false }; return; }
       const o = hitTest(page, p, 6 * ratio());
+      // Vários objetos: Shift+clique junta ou tira; clicar num deles (ou num grupo) arrasta todos.
+      if (o && e.shiftKey) {
+        const set = new Set(multi.length ? multi : selected ? [selected] : []);
+        for (const m of groupOf(o)) if (set.has(m)) set.delete(m); else set.add(m);
+        setMulti([...set]); render(); return renderProps();
+      }
+      if (o && (multi.includes(o) || groupOf(o).length > 1)) {
+        if (!multi.includes(o)) setMulti(groupOf(o));
+        drag = { kind: 'movemulti', last: p, snap: false }; render(); return renderProps();
+      }
+      multi = [];
       selected = o;
       if (o) drag = { kind: 'move', last: p, snap: false };
+      else drag = { kind: 'marquee', start: p, rect: null }; // arrastar no vazio: escolher vários
       render(); renderProps();
       if (o && e.detail === 2 && (o.type === 'text' || o.type === 'callout')) startTextEdit(o);
       return;
@@ -452,7 +476,15 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       }
       render(); return;
     }
+    if (drag.kind === 'marquee') {
+      const a = drag.start; drag.rect = { x: Math.min(a[0], p[0]), y: Math.min(a[1], p[1]), w: Math.abs(p[0] - a[0]), h: Math.abs(p[1] - a[1]) };
+      return drawUi();
+    }
     if (!drag.snap) { snapshot(); drag.snap = true; }
+    if (drag.kind === 'movemulti') {
+      for (const m of multi) moveBy(m, p[0] - drag.last[0], p[1] - drag.last[1]);
+      drag.last = p; return render();
+    }
     if (drag.kind === 'move') {
       moveBy(selected, p[0] - drag.last[0], p[1] - drag.last[1]); drag.last = p;
     } else if (drag.kind === 'resize') resize(selected, drag, p, e.shiftKey);
@@ -492,6 +524,15 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       selected = o; change(); return;
     }
     if (d.kind === 'crop') { renderProps(); return; }
+    if (d.kind === 'marquee') {
+      const r = d.rect;
+      if (r && r.w > 3 && r.h > 3) {
+        const inside = page.objects.filter((o) => !o.locked && !BG_LEVEL.includes(o.type)).filter((o) => { const b = bbox(o); return b.x >= r.x && b.y >= r.y && b.x + b.w <= r.x + r.w && b.y + b.h <= r.y + r.h; });
+        setMulti([...new Set(inside.flatMap(groupOf))]);
+      }
+      render(); return renderProps();
+    }
+    if (d.kind === 'movemulti') { if (d.snap) change(); return; }
     if (selected && !selected.a && !selected.points && selected.type !== 'step' && selected.type !== 'text') normRect(selected);
     if (d.snap) change();
   });
@@ -606,8 +647,21 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); return eraseSel('fill'); }
       if (mod && k === 'c') { e.preventDefault(); return copySel(); }
     }
-    if (e.key === 'Escape') { cropRect = null; selected = null; render(); return renderProps(); }
+    if (e.key === 'Escape') { cropRect = null; selected = null; multi = []; render(); return renderProps(); }
     if (e.key === 'Enter' && cropRect) return applyCrop();
+    if (mod && k === 'a') { e.preventDefault(); return selectAllObjects(); }
+    if (mod && k === 'g') { e.preventDefault(); return groupSel(!e.shiftKey); }
+    if (mod && e.shiftKey && k === 'v') { e.preventDefault(); return pasteObjects(true); }
+    if (mod && k === 'c' && !pixSel && copyObjects()) { markClipboard(); e.preventDefault(); return; }
+    if (multi.length) {
+      if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); return removeMulti(); }
+      if (e.key === 'Escape') { multi = []; render(); return renderProps(); }
+      if (e.key.startsWith('Arrow')) {
+        e.preventDefault();
+        const s = e.shiftKey ? 10 : 1, dx = { ArrowLeft: -s, ArrowRight: s }[e.key] || 0, dy = { ArrowUp: -s, ArrowDown: s }[e.key] || 0;
+        snapshot(); for (const m of multi) moveBy(m, dx, dy); return change();
+      }
+    }
     if (selected && e.key.startsWith('Arrow')) {
       e.preventDefault();
       const s = e.shiftKey ? 10 : 1, dx = { ArrowLeft: -s, ArrowRight: s }[e.key] || 0, dy = { ArrowUp: -s, ArrowDown: s }[e.key] || 0;
@@ -620,14 +674,17 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
   });
   document.addEventListener('paste', async (e) => {
     if (!page || editingText || root.offsetParent === null) return;
+    // Objetos copiados aqui (P19): a área de transferência tem a marca deles; senão, uma imagem colada.
+    if (objClip && e.clipboardData?.getData('text/plain') === clipMark) { e.preventDefault(); return pasteObjects(false); }
     const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
     if (item) { e.preventDefault(); await insertImage(new Uint8Array(await item.getAsFile().arrayBuffer())); }
+    else if (objClip) { e.preventDefault(); pasteObjects(false); }
   });
 
   // ---------- ações ----------
   function undo() { const p = history.undo(page); if (p) { page = p; selected = null; afterHistory(); } }
   function redo() { const p = history.redo(page); if (p) { page = p; selected = null; afterHistory(); } }
-  async function afterHistory() { images = await ensureAssets(page); change(); }
+  async function afterHistory() { multi = []; images = await ensureAssets(page); change(); }
   function removeSelected() {
     snapshot();
     page.objects = page.objects.filter((o) => o !== selected);
@@ -644,10 +701,108 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     snapshot();
     const i = page.objects.indexOf(selected);
     page.objects.splice(i, 1);
-    page.objects.splice(dir > 0 ? page.objects.length : 0, 0, selected);
+    page.objects.splice(dir > 0 ? page.objects.length : leadingBg(), 0, selected); // por cima das zonas do fundo
     if (selected.type === 'step') renumberSteps(page);
     change();
   }
+  // ---------- objetos: grupos, bloquear, alinhar, colar, achatar, reverter (P19) ----------
+  const groupOf = (o) => (o.group ? page.objects.filter((x) => x.group === o.group) : [o]);
+  /** Vários objetos selecionados; com um só, volta à seleção normal. */
+  function setMulti(list) {
+    multi = list.length > 1 ? list : [];
+    selected = list.length === 1 ? list[0] : null;
+  }
+  function groupSel(on) {
+    if (multi.length < 2) return;
+    snapshot();
+    const g = on ? 'g-' + uid() : null;
+    for (const m of multi) { if (g) m.group = g; else delete m.group; }
+    change();
+  }
+  function lockSel() {
+    const list = multi.length ? multi : selected ? [selected] : []; if (!list.length) return;
+    snapshot(); for (const m of list) m.locked = true;
+    multi = []; selected = null; change();
+  }
+  function unlockAll() { snapshot(); for (const o of page.objects) delete o.locked; change(); }
+  /** Alinhar entre si pela caixa de todos: esquerda, centro, direita, topo, meio, baixo. */
+  function alignSel(how) {
+    if (multi.length < 2) return;
+    snapshot();
+    const bs = multi.map(bbox), x0 = Math.min(...bs.map((b) => b.x)), y0 = Math.min(...bs.map((b) => b.y));
+    const x1 = Math.max(...bs.map((b) => b.x + b.w)), y1 = Math.max(...bs.map((b) => b.y + b.h));
+    multi.forEach((m, i) => {
+      const b = bs[i];
+      const dx = { left: x0 - b.x, center: (x0 + x1) / 2 - (b.x + b.w / 2), right: x1 - (b.x + b.w) }[how] ?? 0;
+      const dy = { top: y0 - b.y, middle: (y0 + y1) / 2 - (b.y + b.h / 2), bottom: y1 - (b.y + b.h) }[how] ?? 0;
+      moveBy(m, dx, dy);
+    });
+    change();
+  }
+  function removeMulti() {
+    snapshot(); const gone = new Set(multi);
+    page.objects = page.objects.filter((o) => !gone.has(o)); multi = []; renumberSteps(page); change();
+  }
+  function selectAllObjects() {
+    setTool('select');
+    setMulti(page.objects.filter((o) => !o.locked && !BG_LEVEL.includes(o.type)));
+    render(); renderProps();
+  }
+  // Marca na área de transferência do sistema: assim um Ctrl/⌘+V sabe se cola os objetos ou outra coisa copiada depois.
+  let clipMark = '';
+  function markClipboard() { clipMark = 'recorte-objetos:' + uid(); navigator.clipboard?.writeText(clipMark).catch(() => {}); }
+  function copyObjects() {
+    const list = multi.length ? multi : selected ? [selected] : []; if (!list.length) return false;
+    objClip = structuredClone(list); onStatus({ info: t('editor.obj.copied', { n: list.length }) }); renderProps();
+    return true;
+  }
+  /** Colar os objetos copiados; `inPlace` no mesmo sítio, senão um pouco ao lado. Um grupo copiado fica grupo novo. */
+  function pasteObjects(inPlace) {
+    if (!objClip) return;
+    snapshot();
+    const groups = new Map();
+    const list = structuredClone(objClip).map((o) => {
+      o.id = uid(); if (!inPlace) moveBy(o, 16, 16);
+      if (o.group) { if (!groups.has(o.group)) groups.set(o.group, 'g-' + uid()); o.group = groups.get(o.group); }
+      return o;
+    });
+    page.objects.push(...list); renumberSteps(page);
+    setTool('select'); setMulti(list); change();
+  }
+  /** Achatar: as anotações passam a fazer parte da imagem (o estado anterior fica guardado para desachatar). */
+  async function flattenAll() {
+    if (!page.objects.length) return;
+    const [cw, ch] = contentSize(page), bg = backgroundOf(page, images);
+    const c = document.createElement('canvas'); c.width = Math.round(cw); c.height = Math.round(ch);
+    const cx = c.getContext('2d');
+    if (bg) cx.drawImage(bg, page.background.at[0], page.background.at[1]);
+    for (const o of page.objects) drawObject(cx, o, images, page, page.pixelScale || 1);
+    const asset = await invokeRaw('doc_put_asset', await pngBytes(c));
+    snapshot();
+    page.unflatten = { background: structuredClone(page.background), objects: structuredClone(page.objects), simplify: page.simplify ?? null, prev: page.unflatten ?? null };
+    page.background = { asset, size: [c.width, c.height], at: [0, 0] };
+    page.objects = []; page.simplify = null; selected = null; multi = [];
+    await reloadAssets(); change();
+  }
+  async function unflatten() {
+    const u = page.unflatten; if (!u) return;
+    snapshot();
+    page.background = u.background; page.objects = u.objects; page.simplify = u.simplify;
+    if (u.prev) page.unflatten = u.prev; else delete page.unflatten;
+    await reloadAssets(); change();
+  }
+  /** Voltar à captura original: sem anotações, efeitos, recorte, rotação, espelho nem ajustes (Ctrl+Z repõe). */
+  async function revertToOriginal() {
+    snapshot();
+    let u = page.unflatten, b = page.background;
+    while (u) { b = u.background; u = u.prev; } // antes do primeiro achatamento
+    page.background = { asset: b.asset, size: [...b.size], at: [0, 0] };
+    page.size = [...b.size]; page.rotation = 0; page.crop = null; page.objects = []; page.effects = [];
+    page.simplify = null; delete page.unflatten; selected = null; multi = [];
+    page.counters = { 'step.numeric': 1, 'step.lower': 1, 'step.upper': 1 };
+    await reloadAssets(); change();
+  }
+
   function applyCrop() {
     if (!cropRect || cropRect.w < 4 || cropRect.h < 4) return;
     snapshot();
@@ -1129,6 +1284,13 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         h += `<h3>${t('editor.erase.selected')}</h3><p class="hint">${t('editor.erase.selectedHint')}</p>
           <div class="row"><button data-a="deselect" class="primary">${t('editor.erase.finish')}</button><button data-a="del" title="${t('editor.erase.restore.title')}">${t('editor.erase.restore')}</button></div>`;
       }
+    } else if (multi.length > 1) {
+      const grouped = multi[0].group && multi.every((m) => m.group === multi[0].group);
+      h += `<h3>${t('editor.obj.multi', { n: multi.length })}</h3>
+        <div class="row">${grouped ? `<button data-a="ungroup">${t('editor.obj.ungroup')}</button>` : `<button data-a="group" class="primary">${t('editor.obj.group')}</button>`}<button data-a="lock">${t('editor.obj.lock')}</button></div>
+        <label>${t('editor.obj.align')}</label><div class="seg">${[['left', '⇤', t('editor.obj.align.left')], ['center', '↔', t('editor.obj.align.center')], ['right', '⇥', t('editor.obj.align.right')], ['top', '⤒', t('editor.obj.align.top')], ['middle', '↕', t('editor.obj.align.middle')], ['bottom', '⤓', t('editor.obj.align.bottom')]].map(([k, sym, tip]) => `<button data-align2="${k}" title="${tip}">${sym}</button>`).join('')}</div>
+        <div class="row"><button data-a="copyobj">${t('editor.sel.copy')}</button><button data-a="delmulti" class="danger">${t('editor.props.delete')}</button></div>
+        <p class="hint">${t('editor.obj.hint')}</p>`;
     } else if (o) {
       const name = o.type === 'rect' && o.pts ? t('editor.shape.shape') : OBJECT_NAMES[o.type];
       h += `<h3>${name}${o._tool ? ` <small>${t('editor.props.toolStyle')}</small>` : ''}</h3>`;
@@ -1193,7 +1355,8 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         h += `<label>${t('editor.props.opacity')} <output>${Math.round((o.opacity ?? 1) * 100)}%</output></label><input type="range" min="10" max="100" value="${Math.round((o.opacity ?? 1) * 100)}" data-a="opacity">`;
       }
       if (!o._tool) h += `<div class="row"><button data-a="front">${t('editor.props.front')}</button><button data-a="back">${t('editor.props.back')}</button></div>
-        <div class="row"><button data-a="dup">${t('editor.props.duplicate')}</button><button data-a="del" class="danger">${t('editor.props.delete')}</button></div>`;
+        <div class="row"><button data-a="dup">${t('editor.props.duplicate')}</button><button data-a="del" class="danger">${t('editor.props.delete')}</button></div>
+        <div class="row"><button data-a="copyobj">${t('editor.sel.copy')}</button><button data-a="lock" title="${t('editor.obj.lock.title')}">${t('editor.obj.lock')}</button></div>`;
       if (o._tool || selected) h += `<div class="row"><button data-a="fav">${t('editor.props.saveStyle')}</button></div>`;
     }
     if (o && o.type === 'cursor' && !o._tool) h += cursorGallery('replace');
@@ -1222,6 +1385,11 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
         : `<p class="hint">${t('editor.redact.nothing')}</p><button data-a="redactscan">${t('editor.redact.rescan')}</button>`)
         + (redactScan.facesError ? `<p class="hint">${t('editor.redact.noFaces')}</p>` : '');
     })();
+    const nLocked = page.objects.filter((x) => x.locked).length;
+    h += `<h3>${t('editor.section.objects')}</h3>
+      <div class="row"><button data-a="selall" title="${t('editor.obj.selectAll.title')}">${t('editor.obj.selectAll')}</button>${objClip ? `<button data-a="pasteinplace" title="${t('editor.obj.pasteInPlace.title')}">${t('editor.obj.pasteInPlace')}</button>` : ''}</div>
+      <div class="row"><button data-a="flatten" title="${t('editor.obj.flatten.title')}" ${page.objects.length ? '' : 'disabled'}>${t('editor.obj.flatten')}</button>${page.unflatten ? `<button data-a="unflatten">${t('editor.obj.unflatten')}</button>` : ''}${nLocked ? `<button data-a="unlockall">${t('editor.obj.unlockAll', { n: nLocked })}</button>` : ''}</div>
+      <div class="row"><button data-a="revert" title="${t('editor.obj.revert.title')}">${t('editor.obj.revert')}</button></div>`;
     h += `<h3>${t('editor.section.image')}</h3>
       <div class="row"><button data-a="rotl" title="${t('editor.image.rotateLeft')}">⟲ 90°</button><button data-a="rotr" title="${t('editor.image.rotateRight')}">⟳ 90°</button><button data-a="croptool">${t('editor.tool.crop')}</button></div>
       <div class="row"><button data-a="fliph" class="${page.background.flip?.h ? 'on' : ''}" title="${t('editor.image.flipH.title')}">${t('editor.image.flipH')}</button><button data-a="flipv" class="${page.background.flip?.v ? 'on' : ''}" title="${t('editor.image.flipV.title')}">${t('editor.image.flipV')}</button></div>
@@ -1299,6 +1467,18 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (b.dataset.stamp) return insertStamp(stamps.find((x) => x.id === b.dataset.stamp));
     if (b.dataset.cursor) return applyCursor(cursors.find((c) => c.id === b.dataset.cursor), b.dataset.cmode);
     if (b.dataset.icon) return insertIcon(icons.find((c) => c.id === b.dataset.icon));
+    if (b.dataset.align2) return alignSel(b.dataset.align2);
+    if (a === 'group') return groupSel(true);
+    if (a === 'ungroup') return groupSel(false);
+    if (a === 'lock') return lockSel();
+    if (a === 'unlockall') return unlockAll();
+    if (a === 'delmulti') return removeMulti();
+    if (a === 'copyobj') { if (copyObjects()) markClipboard(); return; }
+    if (a === 'pasteinplace') return pasteObjects(true);
+    if (a === 'selall') return selectAllObjects();
+    if (a === 'flatten') return flattenAll();
+    if (a === 'unflatten') return unflatten();
+    if (a === 'revert') return revertToOriginal();
     if (b.dataset.sshape) { if (poly) finishPolygon(true); selShape = b.dataset.sshape; pixSel = null; drawUi(); return renderProps(); }
     if (a === 'selmove') return liftSel(false);
     if (a === 'seldup') return liftSel(true);

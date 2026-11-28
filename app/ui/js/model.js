@@ -122,7 +122,7 @@ export function hitTest(page, p, tol) {
       if (distToSegment(p, o.a, o.b) <= Math.max(tol, o.stroke.width)) return o;
       continue;
     }
-    if (o.type === 'clear' || o.type === 'fill') continue; // zonas transparentes e pintadas (P14, P15) não se agarram; desfazem-se com Ctrl+Z
+    if (o.locked || o.type === 'clear' || o.type === 'fill') continue; // bloqueados (P19) também não // zonas transparentes e pintadas (P14, P15) não se agarram; desfazem-se com Ctrl+Z
     if (o.type === 'step') { if (Math.hypot(p[0] - o.x, p[1] - o.y) <= o.r + tol) return o; continue; }
     if (o.type === 'pen') { if (distToPolyline(p, o.points) <= Math.max(tol, o.stroke.width)) return o; continue; }
     if (o.type === 'callout' && distToSegment(p, o.tail, [o.x + o.w / 2, o.y + o.h / 2]) <= tol) return o;
