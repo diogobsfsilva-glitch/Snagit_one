@@ -52,7 +52,7 @@ use document::{Document, Rgba, Source};
 use library::Library;
 use parking_lot::Mutex;
 use presets::{Mode, Preset, Settings, Store};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{
     http, ipc::InvokeBody, menu::{Menu, MenuItem, PredefinedMenuItem}, tray::TrayIconBuilder, AppHandle, Emitter,
@@ -171,7 +171,15 @@ struct CamTrack {
     start_ms: i64,
     rect: [f32; 3],
     shape: String,
+    /// Moldura escolhida na barra de gravação (P9): cor `#RRGGBB` e espessura.
+    border: (String, f32),
     ended: bool,
+}
+
+#[derive(Deserialize)]
+struct CamBorder {
+    color: String,
+    width: f32,
 }
 
 fn state(app: &AppHandle) -> State<'_, AppState> {
@@ -953,7 +961,7 @@ fn show_rec_windows(app: &AppHandle, f: &Frozen, r: &recorder::Region) {
         }
     }
     let div = if cfg!(target_os = "macos") { 1.0 } else { app.get_webview_window("studio").and_then(|s| s.scale_factor().ok()).unwrap_or(1.0) };
-    let (hw, hh) = (820.0, 112.0);
+    let (hw, hh) = (960.0, 112.0);
     let lx = (f.mon_x as f64 + f.mon_w as f64 / 2.0) / div - hw / 2.0;
     let ly = f.mon_y as f64 / div + 12.0;
     let hud = WebviewWindowBuilder::new(app, "rec-hud", WebviewUrl::App("rec.html".into()))
@@ -1207,7 +1215,7 @@ fn rec_cam_should_record(app: AppHandle) -> bool {
 /// Devolve `false` se já houver uma pista: só o primeiro troço da câmara é guardado (reabrir a câmara
 /// a meio não apaga o que já foi gravado).
 #[tauri::command]
-fn rec_cam_begin(app: AppHandle, ext: String, shape: Option<String>) -> Result<bool, String> {
+fn rec_cam_begin(app: AppHandle, ext: String, shape: Option<String>, border: Option<CamBorder>) -> Result<bool, String> {
     let st = state(&app);
     let mut g = st.video.lock();
     let v = g.as_mut().ok_or("nenhuma gravação preparada")?;
@@ -1227,7 +1235,8 @@ fn rec_cam_begin(app: AppHandle, ext: String, shape: Option<String>) -> Result<b
         }
     }
     let shape = if shape.as_deref() == Some("circle") { "circle" } else { "rect" }.to_string();
-    v.cam_track = Some(CamTrack { file, start_ms: rec.status().elapsed_ms as i64, rect, shape, ended: false });
+    let border = border.map(|b| (b.color.to_uppercase(), b.width)).unwrap_or(("#FFFFFF".into(), 3.0));
+    v.cam_track = Some(CamTrack { file, start_ms: rec.status().elapsed_ms as i64, rect, shape, border, ended: false });
     Ok(true)
 }
 
@@ -1294,6 +1303,8 @@ async fn rec_stop(app: AppHandle, cancel: bool) -> Result<(), String> {
                     project.camera = Some(multitrack::Camera { file: c.file.file_name().unwrap_or_default().to_string_lossy().to_string(), start_ms: c.start_ms });
                     project.edit.camera = c.rect;
                     project.edit.camera_shape = c.shape.clone();
+                    (project.edit.camera_border_color, project.edit.camera_border_width) = c.border.clone();
+                    project.edit = project.edit.clone().clamped();
                 }
             }
             let _ = multitrack::save_project(dir, &project);
@@ -1901,6 +1912,8 @@ struct StepShot {
     at: (i32, i32),
     /// Texto automático do passo («Clicar em «Guardar».»), a partir do elemento clicado.
     note: String,
+    /// Ponteiro do rato no momento do clique, se o preset captura o cursor.
+    cursor: Option<cursor::CursorImage>,
 }
 
 /// Captura a janela onde se clicou (recortada ao monitor) e a posição do clique dentro dela.
@@ -1918,7 +1931,7 @@ fn capture_step(c: steps::Click, allow_own: bool) -> Option<StepShot> {
         return None;
     }
     let img = image::imageops::crop_imm(&full, x0 as u32, y0 as u32, (x1 - x0) as u32, (y1 - y0) as u32).to_image();
-    Some(StepShot { img, at: (c.x - mx - x0, c.y - my - y0), note: String::new() })
+    Some(StepShot { img, at: (c.x - mx - x0, c.y - my - y0), note: String::new(), cursor: None })
 }
 
 /// Captura periódica (CAP-05): a mesma zona a cada `repeat_sec` s, até `repeat_count` capturas; Esc pára
@@ -1991,9 +2004,15 @@ fn interval_loop(
     Ok(())
 }
 
-/// Documento com uma página por passo e o marcador numerado no ponto do clique (STP-02).
+/// Documento com uma página por passo e o marcador numerado no ponto do clique (STP-02). Com o cursor
+/// (capturado só se o preset o pede), o marcador fica acima e à esquerda, para não tapar a ponta.
 fn build_steps_doc(shots: &[StepShot], source: Source) -> Result<Document, String> {
-    let marker = |n: usize, (x, y): (i32, i32)| {
+    let marker = |n: usize, s: &StepShot| {
+        let (mut x, mut y) = s.at;
+        if s.cursor.is_some() {
+            x = (x - 26).clamp(18, (s.img.width() as i32 - 18).max(18));
+            y = (y - 26).clamp(18, (s.img.height() as i32 - 18).max(18));
+        }
         json!({ "id": uuid::Uuid::new_v4().to_string(), "type": "step", "x": x, "y": y, "r": 18, "label": n.to_string(),
                 "seq": "numeric", "color": "#E5484DFF", "textColor": "#FFFFFFFF", "shadow": true })
     };
@@ -2002,12 +2021,26 @@ fn build_steps_doc(shots: &[StepShot], source: Source) -> Result<Document, Strin
     let (w, h) = rgba(first);
     let mut doc = Document::from_capture(&Rgba { width: w, height: h, data: first.img.as_raw() }, 1.0, None, source, APP_VERSION)?;
     if let Some((_, p)) = doc.pages.first_mut() {
-        p["objects"] = json!([marker(1, first.at)]);
+        p["objects"] = json!([marker(1, first)]);
         p["counters"]["step.numeric"] = json!(2);
     }
     for (i, s) in shots.iter().enumerate().skip(1) {
         let (w, h) = rgba(s);
-        doc.add_page(&Rgba { width: w, height: h, data: s.img.as_raw() }, 1.0, vec![marker(i + 1, s.at)])?;
+        doc.add_page(&Rgba { width: w, height: h, data: s.img.as_raw() }, 1.0, vec![marker(i + 1, s)])?;
+    }
+    // Cursor editável em cada passo (mover, redimensionar, apagar, trocar), com a ponta no clique.
+    for (i, s) in shots.iter().enumerate() {
+        if let Some(c) = &s.cursor {
+            let obj = doc.cursor_object(&document::CursorObject {
+                image: Rgba { width: c.width, height: c.height, data: &c.rgba },
+                x: s.at.0 - c.hotspot.0,
+                y: s.at.1 - c.hotspot.1,
+                hotspot: c.hotspot,
+            })?;
+            if let Some(list) = doc.pages[i].1["objects"].as_array_mut() {
+                list.push(obj);
+            }
+        }
     }
     // Texto de cada passo (P3): editável no Estúdio e usado nas exportações e no guia.
     for ((_, p), s) in doc.pages.iter_mut().zip(shots) {
@@ -2018,16 +2051,19 @@ fn build_steps_doc(shots: &[StepShot], source: Source) -> Result<Document, Strin
     Ok(doc)
 }
 
-/// Recolhe passos até parar/cancelar (ou 100 passos). `allow_own` só no autoteste.
-fn collect_steps(app: &AppHandle, hook: &steps::Hook, allow_own: bool) -> Vec<StepShot> {
+/// Recolhe passos até parar/cancelar (ou 100 passos). `allow_own` só no autoteste; `with_cursor` vem do
+/// «Cursor» do preset.
+fn collect_steps(app: &AppHandle, hook: &steps::Hook, allow_own: bool, with_cursor: bool) -> Vec<StepShot> {
     let st = state(app);
     let mut shots = Vec::new();
     while st.steps_ctl.load(Ordering::SeqCst) == scrollcap::RUNNING && shots.len() < 100 {
         let Ok(c) = hook.clicks.recv_timeout(Duration::from_millis(100)) else { continue };
         // O elemento lê-se antes da captura: logo a seguir ao clique o ecrã pode mudar (um menu fecha…).
         let el = uia::element_at(c.x, c.y);
+        let cur = if with_cursor { cursor::grab() } else { None };
         if let Some(mut s) = capture_step(c, allow_own) {
             s.note = uia::step_text(el, &lang(app));
+            s.cursor = cur;
             shots.push(s);
             st.steps_count.store(shots.len() as u32, Ordering::SeqCst);
             let _ = app.emit_to("steps-hud", "steps:count", shots.len());
@@ -2043,7 +2079,7 @@ fn run_steps(app: &AppHandle, preset: Preset) -> Result<(), String> {
     let hook = steps::start()?;
     st.steps_active.store(true, Ordering::SeqCst);
     show_steps_hud(app);
-    let shots = collect_steps(app, &hook, false);
+    let shots = collect_steps(app, &hook, false, preset.capture_cursor);
     drop(hook);
     st.steps_active.store(false, Ordering::SeqCst);
     if let Some(w) = app.get_webview_window("steps-hud") {
@@ -2140,7 +2176,7 @@ fn selftest_steps(app: &AppHandle) -> Value {
             state(&app2).steps_ctl.store(scrollcap::STOP, Ordering::SeqCst);
             clicked
         });
-        let shots = collect_steps(app, &hook, true);
+        let shots = collect_steps(app, &hook, true, false);
         drop(hook);
         let clicked = clicker.join().unwrap_or(false);
         let _ = win.close();
@@ -4534,6 +4570,23 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    /// Passos com e sem cursor: o cursor entra como objeto com a ponta no clique e o número afasta-se.
+    #[test]
+    fn passos_com_cursor_editavel() {
+        let shot = |cursor| super::StepShot { img: image::RgbaImage::new(200, 120), at: (100, 60), note: String::new(), cursor };
+        let cur = || Some(crate::cursor::CursorImage { width: 12, height: 20, rgba: vec![255; 12 * 20 * 4], hotspot: (2, 3), screen_x: 0, screen_y: 0 });
+        let doc = super::build_steps_doc(&[shot(cur()), shot(None), shot(cur())], super::Source::default()).unwrap();
+        let objs = |i: usize| doc.pages[i].1["objects"].as_array().unwrap().clone();
+        let a = objs(0);
+        assert_eq!(a.len(), 2);
+        assert_eq!((a[0]["type"].as_str(), a[0]["x"].as_i64(), a[0]["y"].as_i64()), (Some("step"), Some(74), Some(34)));
+        assert_eq!((a[1]["type"].as_str(), a[1]["x"].as_i64(), a[1]["y"].as_i64()), (Some("cursor"), Some(98), Some(57)));
+        assert!(doc.assets.contains_key(a[1]["asset"].as_str().unwrap()));
+        let b = objs(1);
+        assert_eq!((b.len(), b[0]["x"].as_i64()), (1, Some(100)), "sem cursor, o número fica no clique");
+        assert_eq!(objs(2)[1]["type"], "cursor");
+    }
+
     #[test]
     fn nome_livre_na_pasta() {
         let d = tempfile::tempdir().unwrap();

@@ -119,7 +119,26 @@ pub fn thumbnail_png(img: &Rgba, max: u32) -> Result<Vec<u8>, String> {
     encode_png(&Rgba { width: tw, height: th, data: small.as_raw() })
 }
 
+/// Objeto `cursor` editável (CAP-04b), com a imagem guardada nos recursos.
+fn cursor_json(assets: &mut BTreeMap<String, Vec<u8>>, c: &CursorObject) -> Result<Value, String> {
+    let png = encode_png(&c.image)?;
+    let name = asset_name(&png);
+    assets.insert(name.clone(), png);
+    Ok(json!({
+        "id": uuid::Uuid::new_v4().to_string(),
+        "type": "cursor",
+        "asset": name,
+        "x": c.x, "y": c.y, "w": c.image.width, "h": c.image.height,
+        "hotspot": [c.hotspot.0, c.hotspot.1],
+    }))
+}
+
 impl Document {
+    /// Objeto cursor para uma página já existente (passos do guia); guarda a imagem nos recursos.
+    pub fn cursor_object(&mut self, c: &CursorObject) -> Result<Value, String> {
+        cursor_json(&mut self.assets, c)
+    }
+
     /// Cria um documento a partir de uma captura (fundo + cursor opcional como objeto editável, CAP-04b).
     pub fn from_capture(
         img: &Rgba,
@@ -135,16 +154,7 @@ impl Document {
 
         let mut objects = Vec::new();
         if let Some(c) = cursor {
-            let png = encode_png(&c.image)?;
-            let name = asset_name(&png);
-            assets.insert(name.clone(), png);
-            objects.push(json!({
-                "id": uuid::Uuid::new_v4().to_string(),
-                "type": "cursor",
-                "asset": name,
-                "x": c.x, "y": c.y, "w": c.image.width, "h": c.image.height,
-                "hotspot": [c.hotspot.0, c.hotspot.1],
-            }));
+            objects.push(cursor_json(&mut assets, &c)?);
         }
         let page_id = format!("p-{}", uuid::Uuid::new_v4());
         let page = json!({

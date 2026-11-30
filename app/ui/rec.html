@@ -35,6 +35,8 @@
     .count { position: fixed; inset: 0; display: none; place-items: center; background: #151f1dee; border-radius: 12px; font: 700 34px system-ui; }
     .count.show { display: grid; }
     [hidden] { display: none !important; }
+    .grp input[type=color] { width: 26px; height: 26px; padding: 0; border: 1px solid #273733; border-radius: 6px; background: none; cursor: pointer; }
+    .grp input[type=range] { width: 56px; }
   </style>
 </head>
 <body>
@@ -64,6 +66,8 @@
       <button id="cam-shape" title="Forma: retângulo ou círculo" data-i18n-title="rec.cam.shape">◯</button>
       <button data-cam="small" title="Pequena" data-i18n-title="rec.cam.small">P</button><button data-cam="medium" title="Média" data-i18n-title="rec.cam.medium">M</button><button data-cam="large" title="Grande" data-i18n-title="rec.cam.large">G</button>
       <button id="cam-full" title="Alternar entre o ecrã e a câmara em toda a região" data-i18n="rec.cam.full" data-i18n-title="rec.cam.full.title">⇄</button>
+      <input type="color" id="cam-bc" title="Cor da moldura" data-i18n-title="rec.cam.borderColor" />
+      <input type="range" id="cam-bw" min="0" max="12" step="1" title="Espessura da moldura (0 = sem moldura)" data-i18n-title="rec.cam.borderWidth" />
     </span>
     <span class="sep"></span>
     <button id="draw" title="Desenhar por cima da gravação (Esc para sair)" data-i18n="rec.draw" data-i18n-title="rec.draw.title">✏ Desenhar</button>
@@ -148,6 +152,14 @@
       const next = localStorage.getItem('recorte.cam.shape') === 'circle' ? 'rect' : 'circle';
       localStorage.setItem('recorte.cam.shape', next); emitTo('rec-cam', 'cam:shape', next); sync();
     });
+    // Moldura da câmara (P9): cor e espessura, guardadas e aplicadas na hora.
+    $('cam-bc').value = localStorage.getItem('recorte.cam.borderColor') || '#ffffff';
+    $('cam-bw').value = localStorage.getItem('recorte.cam.borderWidth') ?? '3';
+    const border = () => {
+      localStorage.setItem('recorte.cam.borderColor', $('cam-bc').value); localStorage.setItem('recorte.cam.borderWidth', $('cam-bw').value);
+      emitTo('rec-cam', 'cam:border', { color: $('cam-bc').value, width: Number($('cam-bw').value) });
+    };
+    $('cam-bc').addEventListener('input', border); $('cam-bw').addEventListener('input', border);
     // Desenho no ecrã (VID-05).
     $('draw').addEventListener('click', async () => { drawing = !drawing; await invoke('rec_draw', { on: drawing }); if (drawing) emitTo('rec-draw', 'draw:tool', tool); sync(); });
     root.querySelectorAll('[data-tool]').forEach((b) => b.addEventListener('click', () => { tool = b.dataset.tool; emitTo('rec-draw', 'draw:tool', tool); sync(); }));

@@ -148,13 +148,13 @@
     mt_info: (a) => (a.id !== 'vid0' ? null : { version: 1, width: 640, height: 360, durationMs: 4000, mic: true, system: false,
       camera: { file: 'camara.mp4', startMs: 500 },
       edit: { cursorVisible: true, cursorScale: 1, smooth: 0, dx: 0, dy: 0, hideIdle: false, highlight: false, clicks: true,
-        micVolume: 1, systemVolume: 1, cameraVisible: true, camera: [0.74, 0.7, 0.24], cameraShape: 'rect' } }),
+        micVolume: 1, systemVolume: 1, cameraVisible: true, camera: [0.74, 0.7, 0.24], cameraShape: 'rect', cameraBorderColor: '#FFFFFF', cameraBorderWidth: 3 } }),
     mt_preview: async (a) => {
       window.__mtPreview = (window.__mtPreview || []).concat([a]);
       const c = new OffscreenCanvas(640, 360), g = c.getContext('2d');
       g.fillStyle = '#556'; g.fillRect(0, 0, 640, 360);
       const e = a.edit;
-      if (e.cameraVisible) { g.fillStyle = '#2a5bd7'; const w = e.camera[2] * 640; g.fillRect(e.camera[0] * 640, e.camera[1] * 360, w, e.cameraShape === 'circle' ? w : w * 0.75); }
+      if (e.cameraVisible) { g.fillStyle = '#2a5bd7'; const w = e.camera[2] * 640; g.fillRect(e.camera[0] * 640, e.camera[1] * 360, w, e.cameraShape === 'circle' ? w : w * 0.75); if (e.cameraBorderWidth) { g.strokeStyle = e.cameraBorderColor; g.lineWidth = e.cameraBorderWidth; g.strokeRect(e.camera[0] * 640, e.camera[1] * 360, w, e.cameraShape === 'circle' ? w : w * 0.75); } }
       if (e.cursorVisible) { g.fillStyle = '#e33'; g.fillRect(200 + e.dx, 150 + e.dy, 12 * e.cursorScale, 12 * e.cursorScale); }
       return new Uint8Array(await (await c.convertToBlob({ type: 'image/png' })).arrayBuffer()).buffer;
     },

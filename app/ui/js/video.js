@@ -158,7 +158,7 @@ function createTracksPanel(el, prevImg, { toast, openById, now, pause }) {
   const range = (k, min, max, step, dis = false) =>
     `<input type="range" data-m="${k}" min="${min}" max="${max}" step="${step}" value="${edit[k]}" ${dis ? 'disabled' : ''}><output data-o="${k}"></output>`;
   const pct = (v) => Math.round(v * 100) + ' %';
-  const OUT = { cursorScale: (v) => v.toFixed(1) + '×', smooth: pct, micVolume: pct, systemVolume: pct, camX: pct, camY: pct, camW: pct };
+  const OUT = { cursorScale: (v) => v.toFixed(1) + '×', smooth: pct, micVolume: pct, systemVolume: pct, camX: pct, camY: pct, camW: pct, cameraBorderWidth: (v) => v + ' px' };
 
   // Composição em curso (também a do fim da gravação): progresso no aviso, de 5 em 5 %.
   listen('video:composing', ({ payload }) => {
@@ -194,6 +194,8 @@ function createTracksPanel(el, prevImg, { toast, openById, now, pause }) {
         <label>${t('video.mt.shape')}</label><select data-m="cameraShape">
           <option value="rect" ${edit.cameraShape === 'rect' ? 'selected' : ''}>${t('video.mt.rect')}</option>
           <option value="circle" ${edit.cameraShape === 'circle' ? 'selected' : ''}>${t('video.mt.circle')}</option></select>
+        <label>${t('video.mt.borderColor')}</label><input type="color" data-m="cameraBorderColor" value="${edit.cameraBorderColor}">
+        <label>${t('video.mt.borderWidth')}</label>${range('cameraBorderWidth', 0, 20, 1)}
       </fieldset>
       <footer>
         <button data-mt="reset" title="${t('video.mt.reset.title')}">${t('video.mt.reset')}</button>

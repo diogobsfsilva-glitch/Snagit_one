@@ -78,6 +78,9 @@ pub struct Edit {
     pub camera: [f32; 3],
     /// "rect" ou "circle".
     pub camera_shape: String,
+    /// Moldura da câmara (P9): cor `#RRGGBB` e espessura em píxeis do vídeo (0 = sem moldura).
+    pub camera_border_color: String,
+    pub camera_border_width: f32,
 }
 
 impl Default for Edit {
@@ -96,6 +99,8 @@ impl Default for Edit {
             camera_visible: true,
             camera: [0.74, 0.70, 0.24],
             camera_shape: "rect".into(),
+            camera_border_color: "#FFFFFF".into(),
+            camera_border_width: 3.0,
         }
     }
 }
@@ -115,6 +120,10 @@ impl Edit {
         if self.camera_shape != "circle" {
             self.camera_shape = "rect".into();
         }
+        if hex_rgb(&self.camera_border_color).is_none() {
+            self.camera_border_color = "#FFFFFF".into();
+        }
+        self.camera_border_width = self.camera_border_width.clamp(0.0, 40.0);
         self
     }
 }
@@ -318,13 +327,23 @@ pub fn blit(frame: &mut [u8], fw: u32, fh: u32, img: &image::RgbaImage, ox: i32,
     }
 }
 
-/// Câmara num retângulo, com cantos arredondados ou em círculo, e uma orla branca.
-pub fn draw_camera(frame: &mut [u8], fw: u32, fh: u32, cam: &image::RgbaImage, x: i32, y: i32, w: u32, h: u32, circle: bool) {
+/// `#RRGGBB` → [r, g, b].
+pub fn hex_rgb(s: &str) -> Option<[u8; 3]> {
+    let h = s.strip_prefix('#')?;
+    if h.len() != 6 {
+        return None;
+    }
+    let v = u32::from_str_radix(h, 16).ok()?;
+    Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
+}
+
+/// Câmara num retângulo, com cantos arredondados ou em círculo, e uma orla `border` px da cor `color`.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_camera(frame: &mut [u8], fw: u32, fh: u32, cam: &image::RgbaImage, x: i32, y: i32, w: u32, h: u32, circle: bool, border: f32, color: [u8; 3]) {
     let scaled = image::imageops::resize(cam, w.max(1), h.max(1), image::imageops::FilterType::Triangle);
     let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
     let r = cx.min(cy);
     let radius = if circle { r } else { (w.min(h) as f32 * 0.08).max(4.0) };
-    let border = 3.0f32;
     for (px, py, p) in scaled.enumerate_pixels() {
         let (dx, dy) = (x + px as i32, y + py as i32);
         if dx < 0 || dy < 0 || dx >= fw as i32 || dy >= fh as i32 {
@@ -343,7 +362,7 @@ pub fn draw_camera(frame: &mut [u8], fw: u32, fh: u32, cam: &image::RgbaImage, x
             continue;
         }
         let cover = inside.min(1.0);
-        let c: [u8; 3] = if inside < border { [255, 255, 255] } else { [p[0], p[1], p[2]] };
+        let c: [u8; 3] = if inside < border { color } else { [p[0], p[1], p[2]] };
         let i = ((dy as u32 * fw + dx as u32) * 4) as usize;
         for k in 0..3 {
             frame[i + k] = (frame[i + k] as f32 * (1.0 - cover) + c[k] as f32 * cover).round() as u8;
@@ -469,7 +488,8 @@ fn place_camera(frame: &mut [u8], w: u32, h: u32, cam: &image::RgbaImage, e: &Ed
     };
     let x = (e.camera[0] * w as f32).round() as i32;
     let y = (e.camera[1] * h as f32).round().min((h as f32 - ch as f32).max(0.0)) as i32;
-    draw_camera(frame, w, h, &src, x, y, cw, ch, e.camera_shape == "circle");
+    let color = hex_rgb(&e.camera_border_color).unwrap_or([255, 255, 255]);
+    draw_camera(frame, w, h, &src, x, y, cw, ch, e.camera_shape == "circle", e.camera_border_width, color);
 }
 
 /// Compõe o vídeo final das pistas com a `edit` dada. Devolve (largura, altura, duração em 100 ns).
@@ -631,11 +651,20 @@ mod tests {
         let (w, h) = (200u32, 120u32);
         let mut f = vec![0u8; (w * h * 4) as usize];
         let cam = image::RgbaImage::from_pixel(64, 48, image::Rgba([200, 30, 30, 255]));
-        draw_camera(&mut f, w, h, &cam, 100, 20, 60, 60, true);
-        let px = |x: u32, y: u32| &f[((y * w + x) * 4) as usize..((y * w + x) * 4 + 3) as usize];
-        assert_eq!(px(130, 50), &[200, 30, 30], "centro");
-        assert_eq!(px(101, 21), &[0, 0, 0], "canto fora do círculo");
-        assert!(px(130, 21).iter().all(|&c| c > 200), "orla branca em cima");
+        draw_camera(&mut f, w, h, &cam, 100, 20, 60, 60, true, 3.0, [255, 255, 255]);
+        let px = |f: &[u8], x: u32, y: u32| f[((y * w + x) * 4) as usize..((y * w + x) * 4 + 3) as usize].to_vec();
+        assert_eq!(px(&f, 130, 50), [200, 30, 30], "centro");
+        assert_eq!(px(&f, 101, 21), [0, 0, 0], "canto fora do círculo");
+        assert!(px(&f, 130, 21).iter().all(|&c| c > 200), "orla branca em cima");
+        // Moldura personalizada (P9): mais grossa e verde; com 0 não há moldura.
+        let mut g = vec![0u8; (w * h * 4) as usize];
+        draw_camera(&mut g, w, h, &cam, 100, 20, 60, 60, true, 8.0, [0, 200, 0]);
+        assert_eq!(px(&g, 130, 26), [0, 200, 0], "orla verde a 6 px da borda");
+        let mut z = vec![0u8; (w * h * 4) as usize];
+        draw_camera(&mut z, w, h, &cam, 100, 20, 60, 60, true, 0.0, [0, 200, 0]);
+        assert_eq!(px(&z, 130, 23), [200, 30, 30], "sem moldura");
+        assert_eq!(hex_rgb("#00C800"), Some([0, 200, 0]));
+        assert_eq!(Edit { camera_border_color: "verde".into(), camera_border_width: 99.0, ..Edit::default() }.clamped().camera_border_color, "#FFFFFF");
     }
 
     /// Pistas sintéticas → composição real: o cursor aparece onde a pista manda (e onde a edição o

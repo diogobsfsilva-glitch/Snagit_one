@@ -5,7 +5,7 @@
   <title data-i18n="cam.title">Recorte — câmara</title>
   <style>
     html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; user-select: none; }
-    .cam { position: fixed; inset: 4px; overflow: hidden; border-radius: 14px; background: #0b100f; border: 3px solid #fff; box-shadow: 0 2px 10px rgba(0,0,0,.45); cursor: grab; }
+    .cam { position: fixed; inset: 4px; overflow: hidden; border-radius: 14px; background: #0b100f; border: var(--bw, 3px) solid var(--bc, #fff); box-shadow: 0 2px 10px rgba(0,0,0,.45); cursor: grab; }
     body.circle .cam { border-radius: 50%; aspect-ratio: 1; height: auto; width: auto; inset: auto; top: 4px; bottom: 4px; left: 50%; transform: translateX(-50%); }
     body.full .cam { inset: 0; border: 0; border-radius: 0; box-shadow: none; transform: none; aspect-ratio: auto; left: 0; width: 100%; height: 100%; }
     video { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -28,6 +28,10 @@
     const v = document.querySelector('video'), msg = document.querySelector('.msg');
     const shape = localStorage.getItem('recorte.cam.shape') || 'rect';
     document.body.classList.toggle('circle', shape === 'circle');
+    // Moldura (P9): cor e espessura escolhidas na barra de gravação.
+    const border = () => ({ color: localStorage.getItem('recorte.cam.borderColor') || '#ffffff', width: Number(localStorage.getItem('recorte.cam.borderWidth') ?? 3) });
+    const applyBorder = ({ color, width }) => { document.body.style.setProperty('--bc', color); document.body.style.setProperty('--bw', width + 'px'); };
+    applyBorder(border());
     let stream = null, rec = null, sending = Promise.resolve();
     // Formato da pista: MP4 (H.264) primeiro, que o Media Foundation lê sem extensões; WebM em último caso.
     const TYPES = [['video/mp4;codecs=avc1', 'mp4'], ['video/mp4', 'mp4'], ['video/webm;codecs=vp9', 'webm'], ['video/webm', 'webm']];
@@ -35,7 +39,7 @@
       if (!stream || rec || typeof MediaRecorder === 'undefined') return;
       const [mime, ext] = TYPES.find(([m]) => MediaRecorder.isTypeSupported(m)) || [];
       if (!mime) return;
-      const ok = await invoke('rec_cam_begin', { ext, shape: localStorage.getItem('recorte.cam.shape') || 'rect' }).catch(() => false);
+      const ok = await invoke('rec_cam_begin', { ext, shape: localStorage.getItem('recorte.cam.shape') || 'rect', border: border() }).catch(() => false);
       if (!ok) return;
       rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: 4_000_000 });
       // Os blocos vão em sequência (o ficheiro é escrito por ordem de chegada).
@@ -59,6 +63,7 @@
     }
     document.querySelector('.cam').addEventListener('mousedown', (e) => { if (e.button === 0 && !document.body.classList.contains('full')) win.startDragging(); });
     await listen('cam:shape', ({ payload }) => { localStorage.setItem('recorte.cam.shape', payload); document.body.classList.toggle('circle', payload === 'circle'); });
+    await listen('cam:border', ({ payload }) => applyBorder(payload));
     await listen('cam:full', ({ payload }) => document.body.classList.toggle('full', !!payload));
     await listen('cam:record', ({ payload }) => (payload ? startTrack() : stopTrack()));
     await listen('cam:pause', ({ payload }) => {

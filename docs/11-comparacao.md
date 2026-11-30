@@ -78,7 +78,7 @@ Legenda: ✅ igual ou melhor · 🟡 parcial · ⬜ em falta · ⛔ fora de âmb
 |---|---|---|
 | Um passo por clique, numerado | ✅ | ✅ |
 | Texto do passo preenchido automaticamente | sim (o modelo aceita textos longos) | ✅ (P3) a partir do elemento clicado; editável |
-| Cursor editável dentro do guia | sim (2025.3) | 🟡 o marcador do clique é editável; o cursor nos passos está por confirmar |
+| Cursor editável dentro do guia | sim (2025.3) | ✅ com «Cursor» ligado no preset, o ponteiro entra em cada passo como objeto editável (o número afasta-se da ponta); desligado, os passos ficam sem cursor |
 | Anotações presas à secção, acompanham reordenar/apagar | sim (2025.2, Windows) | 🟡 cada passo é uma página; as anotações ficam na página, não há reordenação entre secções do guia |
 | Exportar PDF | sim | ✅ (também pesquisável) |
 | Exportar HTML | sim | ✅ autónomo, imagens embutidas |
@@ -111,7 +111,7 @@ Legenda: ✅ igual ou melhor · 🟡 parcial · ⬜ em falta · ⛔ fora de âmb
 |---|---|---|
 | Ecrã, microfone, som do sistema | ✅ | ✅ (macOS: microfone 15+, som por ensaiar à mão) |
 | Webcam em picture-in-picture, forma, trocar ecrã/câmara | ✅ | ✅ |
-| Moldura da webcam personalizável | macOS (2025.4) | 🟡 círculo com orla fixa (P9) |
+| Moldura da webcam personalizável | macOS (2025.4) | ✅ cor e espessura (0 a 12 px) na barra de gravação; também na multipista (P9) |
 | Desfocar / substituir o fundo da webcam | macOS, com IA | ⛔ adiado (VID-10) |
 | Realce do cursor, cliques animados, desenhar a gravar | ✅ | ✅ |
 | Redução de ruído | ✅ (IA, em tempo real) | ✅ processamento de sinal clássico |
@@ -158,8 +158,8 @@ cursor» desligado, falhas com monitores HDR e o cursor capturado com um bocado 
 Feito na P6: a pasta sincronizada (acima); sair a meio (o «Sair», o Cmd+Q e o fim da sessão param e
 guardam a gravação, os passos e a captura periódica antes de fechar; ensaio `quit_while_recording` no
 autoteste); HDR (infinito, NaN e negativos no FP16 sem píxeis pretos; teste `valores_extremos`). Os passos
-não têm este risco: as capturas dos passos nunca levam o cursor (o ScreenCaptureKit captura sem ele e o
-clique fica marcado pelo número).
+não têm este risco: a imagem do passo é capturada sem cursor (o ScreenCaptureKit captura sem ele) e o
+ponteiro só entra como objeto à parte quando o preset tem «Cursor» ligado.
 
 ### Anotações (página de funcionalidades da original, novembro de 2026)
 
@@ -264,7 +264,7 @@ por menu e atalhos de vista (biblioteca/editor), procura (⌘F) e revelar na bib
 | ✅ P6 | **Ensaios de robustez** sugeridos pelas correções da original: biblioteca em pasta sincronizada (OneDrive, Dropbox, iCloud), sair durante a gravação automática, passos sem cursor, monitores HDR | médio | baixo | Acrescentar ao autoteste onde der |
 | ✅ P7 | **Definições geridas para empresas**: um ficheiro de política (desligar vídeo, partilhas, OCR automático; fixar a pasta da biblioteca) lido no arranque | médio | médio | Útil antes de distribuir numa organização |
 | ✅ P8 | **Acessibilidade e ajuda local**: nomes acessíveis em todos os botões e separadores, navegação por teclado e uma ajuda em HTML local | médio | baixo–médio | |
-| P9 | **Moldura da webcam** (cor e espessura) na gravação e na multipista | baixo | baixo | |
+| ✅ P9 | **Moldura da webcam** (cor e espessura) na gravação e na multipista | baixo | baixo | |
 | P10 | Formatos ICO e PSD (uma camada) | baixo | baixo | só se alguém pedir |
 | ✅ P11 | **Destino automático por preset**: além de abrir no Estúdio e copiar, gravar logo num ficheiro (pasta, padrão do nome com data/app, formato PNG/JPG/MP4) ou enviar para um destino FTP/SFTP | médio | médio | respeita `disableSharing` |
 | ✅ P12 | **Opções rápidas na barra de captura**: cursor, copiar, abrir no Estúdio e atraso de 5 s alteráveis antes de capturar, sem abrir as definições | médio | baixo | aplicam-se ao preset escolhido |
@@ -287,3 +287,10 @@ ao editor de vídeo do fabricante.
 
 **Ordem sugerida:** P1 → P2 → P3 (o guia de passos completo nos dois sistemas), depois P5 e P4, e P6
 antes de cada versão.
+
+### Revisão de 30 de novembro de 2026
+
+As páginas de funcionalidades e de novidades não mudaram desde 28/11 (a novidade mais recente continua a
+ser a 2026.1). Feitos nesta revisão: moldura da webcam (P9) e cursor editável nos passos do guia.
+Continuam parciais: anotações presas aos passos do guia, atalho do guia para vídeo, remover fundo de
+fotografias (sem IA, por decisão) e partilha para Outlook/Teams/OneDrive; ICO e PSD (P10) por fazer.
