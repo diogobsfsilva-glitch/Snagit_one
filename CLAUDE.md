@@ -62,6 +62,9 @@ OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
 - A barra de gravação (`ui/rec.html`) tem largura fixa em dois sítios: `show_rec_windows` no `lib.rs` e
   `harness/rec-harness.html`. Ao acrescentar controlos, medir no `rec-harness` com a câmara e o desenho
   abertos ao mesmo tempo (`scrollWidth` da `.row2` ≤ `clientWidth`).
+- Com imagens grandes (p. ex. um guia de 2400 × 4800 px), a gravação simulada demora vários segundos: esperar
+  4–6 s antes de ler `window.__savedPage`, senão a leitura está desatualizada. O `doc_create_from_png` do
+  simulador abre o documento criado (como o núcleo) e emite `studio:open`.
 
 ## macOS: o que falta (M6-B, ver `docs/08` §9)
 

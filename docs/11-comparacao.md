@@ -295,6 +295,6 @@ ser a 2026.1). Feitos nesta revisão: moldura da webcam (P9) e cursor editável 
 à mão pelo titular no macOS e a funcionar: a moldura na gravação e na multipista e o cursor nos passos
 (com «Cursor» ligado e desligado).
 Depois: anotações presas às secções do guia (guia editável, `templatecore.remapShifts`), ensaiadas à mão e a funcionar.
-Depois: atalho do guia para vídeo (`templatecore.guideBands`).
+Depois: atalho do guia para vídeo (`templatecore.guideBands`), ensaiado à mão e a funcionar.
 Continuam parciais: remover fundo de
 fotografias (sem IA, por decisão) e partilha para Outlook/Teams/OneDrive; ICO e PSD (P10) por fazer.
