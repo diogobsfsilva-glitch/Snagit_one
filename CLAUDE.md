@@ -71,6 +71,11 @@ OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
 - Com imagens grandes (p. ex. um guia de 2400 × 4800 px), a gravação simulada demora vários segundos: esperar
   4–6 s antes de ler `window.__savedPage`, senão a leitura está desatualizada. O `doc_create_from_png` do
   simulador abre o documento criado (como o núcleo) e emite `studio:open`.
+- Trocar o fundo da página (`page.background.asset`) não limpa os ajustes que se aplicam por cima
+  (`page.background.adjust`, p. ex. o remover fundo por cor): ver se continuam a fazer sentido com o fundo novo.
+- Para ver a interface da app instalada (problemas que só o WebKit do macOS mostra), fotografar só a janela do
+  Recorte: número da janela por `CGWindowListCopyWindowInfo` e `screencapture -x -o -l<número>`. Nunca
+  outras janelas.
 
 ## macOS: o que falta (M6-B, ver `docs/08` §9)
 

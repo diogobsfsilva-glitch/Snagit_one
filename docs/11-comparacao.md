@@ -302,5 +302,7 @@ com a chave no cofre do sistema e desligável pela organização (`disableAi`). 
 lado das etiquetas). Remover o fundo de fotografias: no macOS pelo Vision do sistema («Recortar o motivo»,
 `ocr::subject_cutout`, ensaio `remover_fundo_real` com `-- --ignored`); no Windows fica para um serviço
 externo de imagem (proposta: Stability AI — apagar objeto, preencher, remover fundo, aumentar resolução).
+Ensaiados à mão pelo titular no macOS e a funcionar: o Claude pela API (texto dos passos, título e
+etiquetas) e «Recortar o motivo» (depois de corrigido: desliga o remover fundo por cor).
 Continuam parciais: remover fundo de
 fotografias (sem IA, por decisão) e partilha para Outlook/Teams/OneDrive; ICO e PSD (P10) por fazer.
