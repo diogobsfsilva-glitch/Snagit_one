@@ -29,7 +29,7 @@
 <article lang="pt-PT" id="pt-PT" hidden>
   <h1>Ajuda do Recorte</h1>
   <p>Capturar, anotar e partilhar o ecrã. Esta ajuda está dentro da app e não precisa de internet. Nos atalhos, <kbd>⌘</kbd> é no macOS e <kbd>Ctrl</kbd> no Windows.</p>
-  <nav aria-label="Secções"><a href="#pt-capturar">Capturar</a><a href="#pt-selecionar">Selecionar a área</a><a href="#pt-editor">Editor</a><a href="#pt-biblioteca">Biblioteca</a><a href="#pt-video">Vídeo</a><a href="#pt-passos">Passos</a><a href="#pt-ocultar">Dados pessoais</a><a href="#pt-partilhar">Partilhar e exportar</a><a href="#pt-presets">Presets</a><a href="#pt-permissoes">Permissões (macOS)</a><a href="#pt-empresa">Definições geridas</a></nav>
+  <nav aria-label="Secções"><a href="#pt-capturar">Capturar</a><a href="#pt-selecionar">Selecionar a área</a><a href="#pt-editor">Editor</a><a href="#pt-biblioteca">Biblioteca</a><a href="#pt-video">Vídeo</a><a href="#pt-passos">Passos</a><a href="#pt-ocultar">Dados pessoais</a><a href="#pt-partilhar">Partilhar e exportar</a><a href="#pt-presets">Presets</a><a href="#pt-permissoes">Permissões (macOS)</a><a href="#pt-claude">Claude (API)</a><a href="#pt-empresa">Definições geridas</a></nav>
 
   <h2 id="pt-capturar">Capturar</h2>
   <p>Use a <b>barra de captura</b>, o menu do ícone do Recorte (bandeja ou barra de menus) ou um atalho. O botão principal da barra é o <b>Tudo-em-um</b>: seleciona a área e só depois escolhe Imagem, Vídeo ou Rolagem. Ao lado ficam as opções rápidas desse botão: <i>Cursor</i>, <i>Copiar</i>, <i>Estúdio</i> (abrir no editor) e <i>5 s</i> (atraso).</p>
@@ -90,14 +90,16 @@
   <h2 id="pt-permissoes">Permissões (macOS)</h2>
   <p>Em Definições do Sistema → Privacidade e segurança, dê ao Recorte a <b>Gravação do ecrã</b> (capturas e vídeo), a <b>Acessibilidade</b> (passos, menus, elementos e rolagem), a <b>Câmara</b> e o <b>Microfone</b>. Depois de dar a Gravação do ecrã, feche e volte a abrir o Recorte.</p>
 
+  <h2 id="pt-claude">Claude (API)</h2>
+  <p>Opcional e desligado por omissão. Em Definições → Geral, ligue «Usar o Claude», guarde a chave da API da Anthropic (fica no Porta-chaves do macOS ou no Gestor de Credenciais do Windows) e teste a ligação. Aparecem então dois botões ✨: «✨ Textos», nas páginas de um guia de passos, escreve o texto de cada passo a partir das imagens; ✨ ao lado das etiquetas sugere um título e etiquetas para a captura. Nada é enviado sem confirmar; cada pedido envia as imagens à API da Anthropic e é cobrado na sua conta.</p>
   <h2 id="pt-empresa">Definições geridas</h2>
-  <p>Numa organização, o administrador pode fixar regras num <code>policy.json</code> (Windows: <code>%ProgramData%\Recorte\</code>; macOS: <code>/Library/Application Support/Recorte/</code>): desligar o vídeo ou o envio, fixar o OCR automático e a pasta da biblioteca. As opções fixadas aparecem como «Definido pela sua organização».</p>
+  <p>Numa organização, o administrador pode fixar regras num <code>policy.json</code> (Windows: <code>%ProgramData%\Recorte\</code>; macOS: <code>/Library/Application Support/Recorte/</code>): desligar o vídeo, o envio ou o Claude (<code>disableAi</code>), fixar o OCR automático e a pasta da biblioteca. As opções fixadas aparecem como «Definido pela sua organização».</p>
 </article>
 
 <article lang="en-US" id="en-US" hidden>
   <h1>Recorte help</h1>
   <p>Capture, annotate and share your screen. This help is built into the app and works offline. In shortcuts, <kbd>⌘</kbd> is on macOS and <kbd>Ctrl</kbd> on Windows.</p>
-  <nav aria-label="Sections"><a href="#en-capture">Capture</a><a href="#en-select">Selecting the area</a><a href="#en-editor">Editor</a><a href="#en-library">Library</a><a href="#en-video">Video</a><a href="#en-steps">Steps</a><a href="#en-redact">Personal data</a><a href="#en-share">Share and export</a><a href="#en-presets">Presets</a><a href="#en-permissions">Permissions (macOS)</a><a href="#en-managed">Managed settings</a></nav>
+  <nav aria-label="Sections"><a href="#en-capture">Capture</a><a href="#en-select">Selecting the area</a><a href="#en-editor">Editor</a><a href="#en-library">Library</a><a href="#en-video">Video</a><a href="#en-steps">Steps</a><a href="#en-redact">Personal data</a><a href="#en-share">Share and export</a><a href="#en-presets">Presets</a><a href="#en-permissions">Permissions (macOS)</a><a href="#en-claude">Claude (API)</a><a href="#en-managed">Managed settings</a></nav>
 
   <h2 id="en-capture">Capture</h2>
   <p>Use the <b>capture bar</b>, the Recorte icon menu (tray or menu bar) or a shortcut. The bar's main button is <b>All-in-one</b>: select the area first, then choose Image, Video or Scrolling. Next to it are that button's quick options: <i>Cursor</i>, <i>Copy</i>, <i>Studio</i> (open in the editor) and <i>5 s</i> (delay).</p>
@@ -158,8 +160,10 @@
   <h2 id="en-permissions">Permissions (macOS)</h2>
   <p>In System Settings → Privacy &amp; Security, give Recorte <b>Screen Recording</b> (captures and video), <b>Accessibility</b> (steps, menus, elements and scrolling), <b>Camera</b> and <b>Microphone</b>. After granting Screen Recording, quit and reopen Recorte.</p>
 
+  <h2 id="en-claude">Claude (API)</h2>
+  <p>Optional and off by default. In Settings → General, turn on “Use Claude”, save the Anthropic API key (kept in the macOS Keychain or the Windows Credential Manager) and test the connection. Two ✨ buttons then appear: “✨ Texts”, on the pages of a steps guide, writes each step's text from the images; ✨ next to the tags suggests a title and tags for the capture. Nothing is sent without confirming; each request sends the images to the Anthropic API and is billed to your account.</p>
   <h2 id="en-managed">Managed settings</h2>
-  <p>In an organization, the administrator can set rules in a <code>policy.json</code> (Windows: <code>%ProgramData%\Recorte\</code>; macOS: <code>/Library/Application Support/Recorte/</code>): turn off video or sending, fix automatic OCR and the library folder. Fixed options show as “Set by your organization”.</p>
+  <p>In an organization, the administrator can set rules in a <code>policy.json</code> (Windows: <code>%ProgramData%\Recorte\</code>; macOS: <code>/Library/Application Support/Recorte/</code>): turn off video, sending or Claude (<code>disableAi</code>), fix automatic OCR and the library folder. Fixed options show as “Set by your organization”.</p>
 </article>
 <script>
   // Língua da janela que abriu a ajuda (`?lang=`); por omissão a do sistema.

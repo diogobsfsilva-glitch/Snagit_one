@@ -99,6 +99,9 @@ pub struct CaptureMetadata {
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub library_dir: PathBuf,
+    /// Pedidos ao Claude (API da Anthropic) permitidos; desligado por omissão. A chave fica no cofre.
+    #[serde(default)]
+    pub ai_enabled: bool,
     /// Privacidade por omissão (NF-03): só o nome da app; título e URL desligados.
     pub capture_metadata: CaptureMetadata,
     pub tray_max_items: u32,
@@ -147,6 +150,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             library_dir: dirs::document_dir().unwrap_or_else(std::env::temp_dir).join("Recorte"),
+            ai_enabled: false,
             capture_metadata: CaptureMetadata { app: true, window_title: false, url: false },
             tray_max_items: 25,
             show_capture_bar: true,

@@ -6,6 +6,7 @@
 //! * `studio`  — Estúdio: biblioteca + editor (pré-criado e oculto).
 
 mod capture;
+mod claude;
 #[cfg(target_os = "macos")]
 mod sck;
 #[cfg(target_os = "macos")]
@@ -2392,6 +2393,8 @@ fn studio_shown(app: AppHandle) -> RunTimings {
 #[serde(rename_all = "camelCase")]
 struct DocView {
     path: PathBuf,
+    /// Id na biblioteca (para mudar o nome do documento aberto).
+    id: String,
     name: String,
     page: Value,
     /// Todas as páginas (STP-02); `page` é a primeira, por compatibilidade.
@@ -2402,6 +2405,7 @@ struct DocView {
 fn doc_view(o: &OpenDoc) -> Result<DocView, String> {
     Ok(DocView {
         path: o.path.clone(),
+        id: library::item_id(&o.path),
         name: o.path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(),
         page: o.doc.first_page().cloned().ok_or("documento sem páginas")?,
         pages: o.doc.pages.iter().map(|(_, p)| p.clone()).collect(),
@@ -3885,6 +3889,94 @@ fn presets_get(app: AppHandle) -> Vec<Preset> {
     allowed_presets(&app)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Claude pela API (opcional): texto dos passos, título e etiquetas
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AiStatus {
+    enabled: bool,
+    has_key: bool,
+    /// Desligado pela organização (`disableAi`).
+    managed: bool,
+    model: &'static str,
+}
+
+#[tauri::command]
+fn ai_status(app: AppHandle) -> AiStatus {
+    let st = state(&app);
+    let enabled = st.settings.lock().ai_enabled;
+    AiStatus { enabled, has_key: claude::key().is_some(), managed: st.policy.ai().is_err(), model: claude::MODEL }
+}
+
+/// Guarda a chave no cofre do sistema (vazia: apaga).
+#[tauri::command]
+fn ai_set_key(app: AppHandle, key: String) -> Result<(), String> {
+    state(&app).policy.ai().map_err(|e| loc(&app, &e))?;
+    claude::set_key(Some(&key)).map_err(|e| loc(&app, &e))
+}
+
+/// Antes de cada pedido: a organização permite, a opção está ligada e há chave.
+fn ai_allowed(app: &AppHandle) -> Result<(), String> {
+    let st = state(app);
+    st.policy.ai().map_err(|e| loc(app, &e))?;
+    if !st.settings.lock().ai_enabled {
+        return Err(loc(app, "O Claude está desligado nas Definições."));
+    }
+    Ok(())
+}
+
+async fn ai_call(app: &AppHandle, body: Value) -> Result<Value, String> {
+    ai_allowed(app)?;
+    let r = tauri::async_runtime::spawn_blocking(move || claude::call(&body)).await.map_err(|e| e.to_string())?;
+    r.map_err(|e| loc(app, &e))
+}
+
+/// «Testar ligação»: não exige a opção ligada (para se poder testar antes de a ligar).
+#[tauri::command]
+async fn ai_test(app: AppHandle) -> Result<String, String> {
+    state(&app).policy.ai().map_err(|e| loc(&app, &e))?;
+    let r = tauri::async_runtime::spawn_blocking(|| claude::call(&claude::test_body())).await.map_err(|e| e.to_string())?;
+    r.map(|_| claude::MODEL.to_string()).map_err(|e| loc(&app, &e))
+}
+
+/// Texto dos passos (corpo: PNG de cada página, `pack_blobs`; `x-notes`: textos atuais em JSON). Devolve
+/// um texto por página (vazio onde o Claude não respondeu). Guias grandes vão em vários pedidos.
+#[tauri::command]
+async fn ai_step_texts(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Vec<String>, String> {
+    let InvokeBody::Raw(body) = request.body() else { return Err("corpo binário esperado".into()) };
+    let notes: Vec<String> = request.headers().get("x-notes").and_then(|v| v.to_str().ok()).map(percent_decode).and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let pngs = unpack_pngs(body)?;
+    ai_allowed(&app)?;
+    let lang = lang(&app);
+    let mut out = Vec::new();
+    for (k, chunk) in pngs.chunks(claude::STEPS_PER_REQUEST).enumerate() {
+        let images = chunk.iter().map(|p| claude::image_block(p)).collect::<Result<Vec<_>, _>>()?;
+        let hints: Vec<String> = (0..chunk.len()).map(|i| notes.get(k * claude::STEPS_PER_REQUEST + i).cloned().unwrap_or_default()).collect();
+        let v = ai_call(&app, claude::steps_body(images, &hints, &lang)).await?;
+        out.extend(claude::steps_from(&v, chunk.len()));
+    }
+    Ok(out)
+}
+
+#[derive(Serialize)]
+struct AiDescription {
+    title: String,
+    tags: Vec<String>,
+}
+
+/// Título e etiquetas sugeridos para a imagem (corpo: PNG; `x-app`: aplicação de origem).
+#[tauri::command]
+async fn ai_describe(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<AiDescription, String> {
+    let InvokeBody::Raw(png) = request.body() else { return Err("corpo binário esperado".into()) };
+    let hint = request.headers().get("x-app").and_then(|v| v.to_str().ok()).map(percent_decode).unwrap_or_default();
+    ai_allowed(&app)?;
+    let body = claude::describe_body(claude::image_block(png)?, &hint, &lang(&app));
+    let (title, tags) = claude::describe_from(&ai_call(&app, body).await?);
+    Ok(AiDescription { title, tags })
+}
+
 /// Regras da organização, para a interface fixar as opções e esconder o que não está disponível.
 #[tauri::command]
 fn policy_get(app: AppHandle) -> policy::Policy {
@@ -4386,6 +4478,11 @@ pub fn run() {
             printer_setup,
             rec_cam_should_record,
             rec_cam_begin,
+            ai_status,
+            ai_set_key,
+            ai_test,
+            ai_step_texts,
+            ai_describe,
             rec_cam_chunk,
             rec_cam_end,
             mt_info,

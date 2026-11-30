@@ -25,6 +25,9 @@ pub struct Policy {
     /// Pasta da biblioteca fixada.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub library_dir: Option<PathBuf>,
+    /// Sem pedidos ao Claude (API da Anthropic): os botões desaparecem e o núcleo recusa-os.
+    #[serde(default)]
+    pub disable_ai: bool,
 }
 
 /// Onde o administrador põe o ficheiro.
@@ -64,6 +67,10 @@ impl Policy {
         if self.disable_video { Err("A gravação de vídeo foi desligada pela sua organização.".into()) } else { Ok(()) }
     }
 
+    pub fn ai(&self) -> Result<(), String> {
+        if self.disable_ai { Err("O Claude foi desligado pela sua organização.".into()) } else { Ok(()) }
+    }
+
     pub fn sharing(&self) -> Result<(), String> {
         if self.disable_sharing { Err("O envio foi desligado pela sua organização.".into()) } else { Ok(()) }
     }
@@ -85,7 +92,9 @@ mod tests {
         s.destinations.push(serde_json::from_value(serde_json::json!({ "id": "d1", "name": "Servidor", "kind": "sftp", "host": "exemplo.test", "user": "utilizador" })).unwrap());
         pol.apply(&mut s);
         assert_eq!((s.auto_ocr, s.library_dir.as_path(), s.destinations.len()), (false, Path::new("/srv/capturas"), 1));
-        assert!(pol.video().is_err() && pol.sharing().is_err());
+        assert!(pol.video().is_err() && pol.sharing().is_err() && pol.ai().is_ok());
+        std::fs::write(&p, br#"{ "disableAi": true }"#).unwrap();
+        assert!(load(&p).unwrap().ai().is_err());
 
         std::fs::write(&p, br#"{ "autoOcr": true }"#).unwrap();
         let pol = load(&p).unwrap();

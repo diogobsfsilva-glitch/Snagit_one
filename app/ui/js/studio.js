@@ -16,7 +16,7 @@ applyI18n();
 const $ = (s) => document.querySelector(s);
 const FORMATS = [['png', 'PNG'], ['jpg', 'JPEG'], ['webp', 'WebP'], ['pdf', 'PDF'], ['pdfs', t('studio.export.searchablePdf')], ['html', t('studio.export.htmlDoc')], ['docx', 'Word (.docx)'], ['pptx', 'PowerPoint (.pptx)'], ['md', 'Markdown (.md)'], ['heif', 'HEIF'], ['svg', 'SVG'], ['tiff', 'TIFF'], ['bmp', 'BMP'], ['gif', 'GIF']];
 
-let view = 'library', currentPath = null, settings = null, policy = {};
+let view = 'library', currentPath = null, currentId = null, settings = null, policy = {};
 
 function toast(msg, kind = '') {
   const el = $('#toast');
@@ -43,6 +43,7 @@ const status = { left: $('#status-left'), right: $('#status-right') };
 const editor = createEditor($('#editor'), {
   onGuide: () => templates.openFromSteps(),
   onEditGuide: (g) => templates.openGuide(g, (p) => editor.updateGuide(p)),
+  onAiSteps: () => aiSteps(),
   onGuideVideo: async () => { const sl = await editor.guideSlides(); if (sl.length) slides.openBlobs(sl.map((x) => x.blob), editor.name, sl.map((x) => x.name)); },
   onVideo: async () => slides.openBlobs(await editor.renderAllPng(), editor.name),
   onStatus(s) {
@@ -88,7 +89,7 @@ async function openDoc(docView, opts = {}) {
 }
 async function openDocNow(docView, { quiet = false } = {}) {
   forgetAssets();
-  currentPath = docView.path;
+  currentPath = docView.path; currentId = docView.id;
   setView('editor'); // primeiro mostrar, para o «ajustar ao ecrã» medir a vista visível
   await editor.load(docView);
   $('#doc-name').textContent = docView.name;
@@ -112,7 +113,43 @@ async function openItem(id, kind) {
 // ---------- barra superior ----------
 document.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => setView(b.dataset.view)));
 $('#settings-btn').addEventListener('click', () => settingsDialog.open());
-const settingsDialog = openSettings($('#settings'), { ask, onSaved: async () => { await loadPresets(); settings = await invoke('settings_get'); tray.setMax(settings.trayMaxItems); library.refresh(); toast(t('studio.settings.saved')); } });
+const settingsDialog = openSettings($('#settings'), { ask, onSaved: async () => { await loadPresets(); settings = await invoke('settings_get'); tray.setMax(settings.trayMaxItems); library.refresh(); refreshAi(); toast(t('studio.settings.saved')); } });
+
+// ---------- Claude pela API (opcional): botões ✨ só com a opção ligada, chave e sem regra da organização ----------
+async function refreshAi() {
+  const a = await invoke('ai_status').catch(() => null);
+  const ready = !!(a && a.enabled && a.hasKey && !a.managed);
+  editor.setAi(ready); $('#ai-describe').hidden = !ready;
+}
+refreshAi();
+async function aiSteps() {
+  const n = editor.pageCount;
+  if (!(await ask(t('studio.ai.steps.ask', { n }), t('studio.ai.steps.detail', { n })))) return;
+  toast(t('studio.ai.working'));
+  try {
+    const texts = await invokeRaw('ai_step_texts', await packBlobs(await editor.renderAllPng()), { 'x-notes': encodeURIComponent(JSON.stringify(editor.pageNotes)) });
+    toast(t('studio.ai.steps.done', { n: await editor.setPageNotes(texts) }));
+  } catch (e) { toast(String(e), 'err'); }
+}
+$('#ai-describe').addEventListener('click', async () => {
+  if (!editor.page || !(await ask(t('studio.ai.describe.ask'), t('studio.ai.describe.detail')))) return;
+  toast(t('studio.ai.working'));
+  try {
+    const png = new Uint8Array(await (await editor.renderBlob()).arrayBuffer());
+    const r = await invokeRaw('ai_describe', png, { 'x-app': encodeURIComponent(editor.meta?.source?.app || '') });
+    // O texto vem de um serviço externo: sempre escapado antes de ir para o HTML.
+    const detail = `${t('studio.ai.describe.title')}: <b>${escHtml(r.title)}</b><br>${t('studio.tags')}: ${escHtml(r.tags.join(', '))}`;
+    if (!(await ask(t('studio.ai.describe.apply'), detail))) return;
+    const tags = [...new Set([...$('#tags').value.split(',').map((x) => x.trim()).filter(Boolean), ...r.tags])];
+    $('#tags').value = tags.join(', '); editor.setTags(tags);
+    if (r.title && r.title !== $('#doc-name').textContent) {
+      await editor.save();
+      await invoke('library_rename', { id: currentId, name: r.title });
+      const v = await invoke('doc_current');
+      currentPath = v.path; currentId = v.id; $('#doc-name').textContent = v.name; tray.refresh(currentPath);
+    }
+  } catch (e) { toast(String(e), 'err'); }
+});
 
 async function loadPresets() {
   const presets = await invoke('presets_get');

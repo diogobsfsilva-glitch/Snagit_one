@@ -296,5 +296,9 @@ ser a 2026.1). Feitos nesta revisão: moldura da webcam (P9) e cursor editável 
 (com «Cursor» ligado e desligado).
 Depois: anotações presas às secções do guia (guia editável, `templatecore.remapShifts`), ensaiadas à mão e a funcionar.
 Depois: atalho do guia para vídeo (`templatecore.guideBands`), ensaiado à mão e a funcionar.
+Depois, por decisão do titular: **Claude pela API** (`src/claude.rs`), opcional e desligado por omissão,
+com a chave no cofre do sistema e desligável pela organização (`disableAi`). Usado no texto dos passos
+(«✨ Textos», a partir das imagens e do texto automático) e no título e etiquetas de uma captura (✨ ao
+lado das etiquetas). Remover o fundo de fotografias continua de fora: o Claude não devolve máscaras.
 Continuam parciais: remover fundo de
 fotografias (sem IA, por decisão) e partilha para Outlook/Teams/OneDrive; ICO e PSD (P10) por fazer.

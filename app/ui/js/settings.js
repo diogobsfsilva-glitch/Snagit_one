@@ -31,10 +31,10 @@ export function shortcutFromEvent(e) {
 }
 
 export function openSettings(dialog, { onSaved, ask = async (title, detail) => window.confirm(`${title}\n\n${detail}`) }) {
-  let presets = [], settings = null, info = null, policy = {};
+  let presets = [], settings = null, info = null, policy = {}, ai = { managed: true };
 
   async function load() {
-    [presets, settings, info, policy] = await Promise.all([invoke('presets_get'), invoke('settings_get'), invoke('app_info'), invoke('policy_get').catch(() => ({}))]);
+    [presets, settings, info, policy, ai] = await Promise.all([invoke('presets_get'), invoke('settings_get'), invoke('app_info'), invoke('policy_get').catch(() => ({})), invoke('ai_status').catch(() => ({ managed: true }))]);
     render();
     dialog.showModal();
   }
@@ -85,6 +85,13 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
         <label class="check"><input data-m="app" type="checkbox" ${settings.captureMetadata.app ? 'checked' : ''}> ${t('settings.metadata.app')}</label>
         <label class="check"><input data-m="windowTitle" type="checkbox" ${settings.captureMetadata.windowTitle ? 'checked' : ''}> ${t('settings.metadata.windowTitle')} <small>${t('settings.metadata.windowTitle.detail')}</small></label>
         <label class="check"><input data-m="url" type="checkbox" ${settings.captureMetadata.url ? 'checked' : ''} ${['windows', 'macos'].includes(info.platform) ? '' : 'disabled'}> ${t('settings.metadata.url')} <small>${t('settings.metadata.url.detail')}</small></label>
+        <h3>${t('settings.ai')}</h3>
+        ${ai.managed ? `<p class="hint">${t('settings.ai.managed')}</p>` : `
+        <label class="check"><input data-s="aiEnabled" type="checkbox" ${settings.aiEnabled ? 'checked' : ''}> ${t('settings.ai.on')}</label>
+        <p class="hint">${t('settings.ai.hint', { model: esc(ai.model) })}</p>
+        <label>${t('settings.ai.key')}</label>
+        <div class="row"><input type="password" data-ai-key autocomplete="off" spellcheck="false" placeholder="${ai.hasKey ? t('settings.ai.keySaved') : 'sk-ant-…'}"><button type="button" data-ai-save>${t('settings.ai.keySave')}</button><button type="button" data-ai-del ${ai.hasKey ? '' : 'hidden'}>${t('settings.ai.keyDelete')}</button></div>
+        <div class="row"><button type="button" data-ai-test>${t('settings.ai.test')}</button><small class="hint" data-ai-msg></small></div>`}
         <h3>${t('settings.tutorials')}</h3>
         <button type="button" data-tutorials>${t('settings.tutorials.reset')}</button> <small data-tutorials-msg></small>
         <p class="hint">${t('settings.about', { version: esc(info.version), platform: esc(info.platform), dir: esc(info.configDir) })}</p>
@@ -211,6 +218,23 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
         dialog.querySelector('[data-err]').textContent = t('settings.presets.imported', { n: added.length });
       } catch (x) { err.textContent = t('settings.presets.invalidFile', { error: x.message || x }); }
     }
+    // Claude (API): a chave vai logo para o cofre do sistema; nunca fica no formulário nem nas definições.
+    if (b.dataset.aiSave !== undefined || b.dataset.aiDel !== undefined || b.dataset.aiTest !== undefined) {
+      const msg = dialog.querySelector('[data-ai-msg]'), input = dialog.querySelector('[data-ai-key]');
+      msg.textContent = t('common.working');
+      try {
+        if (b.dataset.aiTest !== undefined) msg.textContent = t('settings.ai.testOk', { model: await invoke('ai_test') });
+        else {
+          await invoke('ai_set_key', { key: b.dataset.aiSave !== undefined ? input.value : '' });
+          input.value = '';
+          ai = await invoke('ai_status');
+          input.placeholder = ai.hasKey ? t('settings.ai.keySaved') : 'sk-ant-…';
+          dialog.querySelector('[data-ai-del]').hidden = !ai.hasKey;
+          msg.textContent = ai.hasKey ? t('settings.ai.keyStored') : t('settings.ai.keyRemoved');
+        }
+      } catch (x) { msg.textContent = String(x); }
+      return;
+    }
     if (b.dataset.tutorials !== undefined) {
       // CAP-01b: voltar a mostrar os tutoriais de cada modo de captura.
       Object.keys(localStorage).filter((k) => k.startsWith('recorte.tutorial.')).forEach((k) => localStorage.removeItem(k));
@@ -279,6 +303,7 @@ export function openSettings(dialog, { onSaved, ask = async (title, detail) => w
       settings.trayMaxItems = Math.max(5, Math.min(100, Number(s('trayMaxItems').value) || 25));
       settings.showCaptureBar = s('showCaptureBar').checked;
       settings.autoOcr = s('autoOcr').checked;
+      if (s('aiEnabled')) settings.aiEnabled = s('aiEnabled').checked;
       settings.programs = s('programs').value.split('\n').map((l) => l.split('=')).filter((p) => p.length >= 2)
         .map(([n, ...r]) => ({ name: n.trim(), path: r.join('=').trim() })).filter((p) => p.name && p.path);
       settings.captureMetadata.app = dialog.querySelector('[data-m="app"]').checked;

@@ -18,7 +18,13 @@ A especificação está em `docs/03`. O estado de cada versão está em `docs/06
   sistema ou a câmara. Os testes e o autoteste usam só janelas da própria app. O banco de ensaio da
   interface está em `app/harness/` (simulador do núcleo em `mock-tauri.js`).
 - **Dependências.** Perguntar antes de acrescentar dependências ou descarregar ferramentas. Sem
-  modelos de IA. Já aprovados para a paridade macOS: os bindings `objc2` (incluindo `objc2-vision` e
+  modelos de IA locais.
+- **Claude pela API (decisão do titular, 30/11/2026).** A única IA é o Claude pela API da Anthropic
+  (`src/claude.rs`, modelo `claude-opus-5-5`): opcional e desligado por omissão, só a pedido (botões ✨,
+  com confirmação que diz o que é enviado), chave no cofre do sistema (`upload::secret`), pedidos pelo
+  `curl` do sistema com a chave pela entrada, desligável pela organização (`disableAi`). Funções: texto
+  dos passos, título e etiquetas. Os ensaios e o autoteste nunca fazem pedidos reais (o simulador
+  responde com dados inventados; `#ia` liga os botões). Já aprovados para a paridade macOS: os bindings `objc2` (incluindo `objc2-vision` e
   `objc2-pdf-kit`) e o ImageIO.
 - **Adiados por decisão do titular:**
   - nuvem (OUT-07);

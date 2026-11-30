@@ -45,7 +45,7 @@
   const stepPage = (n) => ({ ...JSON.parse(JSON.stringify(page)), id: 'p-' + n, effects: [],
     objects: [{ id: 's' + n, type: 'step', x: 200 + n * 250, y: 200 + n * 120, r: 18, label: String(n), seq: 'numeric', color: '#E5484DFF', textColor: '#FFFFFFFF', shadow: true }] });
   let pages = location.hash.includes('paginas') ? [stepPage(1), stepPage(2), stepPage(3)] : [page];
-  const doc = { path: 'C:\\exemplo\\demo.rcx', name: 'demo', page: pages[0], pages, meta: { kind: 'image', createdAt: new Date().toISOString(), source: { app: 'Navegador' }, tags: ['demo'] } };
+  const doc = { path: 'C:\\exemplo\\demo.rcx', id: 'doc0', name: 'demo', page: pages[0], pages, meta: { kind: 'image', createdAt: new Date().toISOString(), source: { app: 'Navegador' }, tags: ['demo'] } };
   const log = (...a) => console.log('[mock]', ...a);
   // Câmara falsa (CAP-14): uma tela animada em vez da webcam; o ensaio nunca liga a câmara real.
   if (navigator.mediaDevices) {
@@ -79,7 +79,13 @@
       if (a.query.sort === 'name') list.sort((x, y) => x.name.localeCompare(y.name)); else if (a.query.sort === 'oldest') list.reverse();
       return list.slice(0, a.query.limit || 999);
     },
-    library_rename: (a) => { const it = items.find((i) => i.id === a.id); if (it) it.name = a.name; window.__renamed = a; return a.id; },
+    library_rename: (a) => { const it = items.find((i) => i.id === a.id); if (it) it.name = a.name; window.__renamed = a; if (a.id === doc.id) { doc.name = a.name; doc.path = 'C:\\exemplo\\' + a.name + '.rcx'; } return a.id; },
+    // Claude (API): `#ia` simula a opção ligada com chave; nunca há pedidos reais no banco de ensaio.
+    ai_status: () => ({ enabled: location.hash.includes('ia'), hasKey: location.hash.includes('ia'), managed: location.hash.includes('politica'), model: 'claude-opus-5-5' }),
+    ai_set_key: (a) => { window.__aiKey = a.key ? 'definida' : 'apagada'; },
+    ai_test: () => 'claude-opus-5-5',
+    ai_step_texts: (b, o) => { const notes = JSON.parse(decodeURIComponent(o.headers['x-notes'])); window.__aiSteps = { bytes: b.length, notes }; return notes.map((_, i) => (i === 1 ? '' : `Passo ensaiado ${i + 1}`)); },
+    ai_describe: (b, o) => { window.__aiDescribe = { bytes: b.length, app: decodeURIComponent(o.headers['x-app']) }; return { title: 'Relatório <b>de</b> vendas', tags: ['vendas', 'demo'] }; },
     library_duplicate: (a) => { const it = items.find((i) => i.id === a.id); const c = { ...it, id: it.id + '-c', name: it.name + ' (cópia)' }; items.splice(items.indexOf(it) + 1, 0, c); return c.id; },
     library_facets: () => ({ apps: [['Navegador', 3], ['Folha de cálculo', 1], ['Editor de texto', 1], ['Correio', 1]], tags: [['fatura', 3]], sites: [['exemplo.pt', 2], ['outro.test', 1]], total: items.length }),
     library_scan: () => 0, library_trash: () => null, export_image: (b, o) => { window.__lastExport = { bytes: b, headers: o?.headers }; return 'C:\\exemplo\\export.' + (o?.headers?.['x-format'] || 'png'); }, clipboard_copy: () => null,

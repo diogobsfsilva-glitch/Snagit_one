@@ -63,7 +63,8 @@ const ICONS = {
 };
 const svg = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 
-export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, onGuide = () => {}, onEditGuide = () => {}, onGuideVideo = () => {}, onVideo = () => {} } = {}) {
+export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, onGuide = () => {}, onEditGuide = () => {}, onGuideVideo = () => {}, onAiSteps = () => {}, onVideo = () => {} } = {}) {
+  let aiReady = false; // Claude (API) ligado e com chave: mostra os botões ✨
   root.innerHTML = `
     <nav class="tools" role="toolbar" aria-label="${t('editor.tools')}">${TOOLS.map(([id, label, key]) =>
       `<button class="tool" data-tool="${id}" title="${label} (${key})" aria-label="${label}">${svg(ICONS[id])}<span>${label}</span></button>`).join('')}
@@ -289,6 +290,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       + `<span class="page-acts"><button type="button" data-pg="left" title="${t('editor.page.left')}" ${pageIndex === 0 ? 'disabled' : ''}>◀</button>`
       + `<button type="button" data-pg="right" title="${t('editor.page.right')}" ${pageIndex === pages.length - 1 ? 'disabled' : ''}>▶</button>`
       + `<button type="button" data-pg="delete" title="${t('editor.page.delete')}">✕</button>`
+      + (aiReady ? `<button type="button" data-pg="aitext" title="${t('editor.ai.steps.title')}">${t('editor.ai.steps')}</button>` : '')
       + `<button type="button" data-pg="guide" title="${t('editor.page.guide.title')}">${t('editor.page.guide')}</button>`
       + `<button type="button" data-pg="video" title="${t('editor.page.video.title')}">${t('editor.page.video')}</button></span>`;
     pages.forEach((_, i) => refreshPageThumb(i));
@@ -324,6 +326,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (b.dataset.pg === 'left' && pageIndex > 0) { [idx[pageIndex - 1], idx[pageIndex]] = [idx[pageIndex], idx[pageIndex - 1]]; await reorderPages(idx); }
     if (b.dataset.pg === 'right' && pageIndex < pages.length - 1) { [idx[pageIndex + 1], idx[pageIndex]] = [idx[pageIndex], idx[pageIndex + 1]]; await reorderPages(idx); }
     if (b.dataset.pg === 'guide') return onGuide();
+    if (b.dataset.pg === 'aitext') return onAiSteps();
     if (b.dataset.pg === 'video') return onVideo();
     if (b.dataset.pg === 'delete' && pages.length > 1) await reorderPages(idx.filter((i) => i !== pageIndex));
   });
@@ -1997,6 +2000,21 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     get pageIndex() { return pageIndex; },
     goPage,
     attachGuide, updateGuide, guideSlides,
+    setAi(v) { if (aiReady !== !!v) { aiReady = !!v; renderPages(); } },
+    /** Texto de cada página (P3) vindo do Claude; vazio mantém o atual. Devolve quantos mudaram. */
+    async setPageNotes(texts) {
+      await save();
+      let n = 0;
+      for (const [i, text] of texts.entries()) {
+        if (!text || !pages[i] || (i === pageIndex ? page : pages[i]).note === text) continue;
+        n++;
+        if (i === pageIndex) { page.note = text; dirty = true; continue; }
+        pages[i] = { ...pages[i], note: text };
+        await invoke('doc_save', { page: pages[i], tags: meta?.tags || [], index: i });
+      }
+      await save(); renderProps();
+      return n;
+    },
     /** Todas as páginas em PNG, pela ordem do documento (STP-02). */
     async renderAllPng() {
       await save();
