@@ -1,6 +1,6 @@
 // Testes dos modelos (correr com `node app/ui/js/templatecore.test.mjs`).
 import assert from 'node:assert/strict';
-import { BUILTIN, CATEGORIES, instantiate, addStep, fromSteps, stepNumbers, layoutBlocks, wrapText, toTemplate, exportTemplate, importTemplate, filterTemplates } from './templatecore.js';
+import { BUILTIN, CATEGORIES, instantiate, addStep, fromSteps, stepNumbers, layoutBlocks, wrapText, toTemplate, exportTemplate, importTemplate, filterTemplates, moveStep, sectionsOf, remapShifts } from './templatecore.js';
 
 // Largura aproximada: 0,5 em por carácter.
 const measure = (text, size, maxW) => wrapText(text, maxW, (s) => s.length * size * 0.5);
@@ -64,5 +64,28 @@ assert.equal(importTemplate('{"recorteTemplate":1,"width":99999,"accent":"red","
 const names = { guide: 'Guia passo a passo', bug: 'Relatório de erro' };
 assert.deepEqual(filterTemplates(BUILTIN, { query: 'relatorio' }, (t) => names[t.id] || t.id).map((t) => t.id), ['bug']);
 assert.ok(filterTemplates(BUILTIN, { category: 'tpl.cat.compare' }).every((t) => t.category === 'tpl.cat.compare'));
+
+// Guia editável: chaves únicas, mover passos, secções e anotações presas à secção.
+const ge = fromSteps(3, 'Guia', ['um', 'dois', 'três']);
+assert.equal(new Set(ge.blocks.map((b) => b.key)).size, ge.blocks.length);
+const [k1, k2, k3] = ge.blocks.slice(2).map((b) => b.key);
+assert.equal(moveStep(ge, 2, -1), 2, 'o primeiro passo não sobe acima do texto');
+assert.equal(moveStep(ge, 2, 1), 3);
+assert.deepEqual(ge.blocks.slice(2).map((b) => b.key), [k2, k1, k3]);
+const lay = (dd) => layoutBlocks(dd, { measure, imageSize: () => [1600, 900] });
+const before = fromSteps(3, 'Guia', ['um', 'dois', 'três']);
+const old = sectionsOf(lay(before), 2);
+assert.ok(old.every((s, i) => s.y1 > s.y0 && (i === 0 || s.y0 >= old[i - 1].y1)), 'faixas em coluna');
+const after = structuredClone(before);
+moveStep(after, 4, -1); // o passo 3 passa para antes do 2
+after.blocks.splice(2, 1); // o passo 1 é apagado
+const nw = sectionsOf(lay(after), 2);
+const s1 = old[2], s2 = old[3], s3 = old[4];
+const shifts = remapShifts(old, nw, [s1.y0 + 10, s2.y0 + 10, s3.y0 + 10, s3.y1 + 5, old[0].y0 + 1]);
+assert.equal(shifts[0], null, 'secção apagada');
+assert.equal(s2.y0 + shifts[1], nw.find((s) => s.key === s2.key).y0, 'passo 2 acompanha a secção');
+assert.equal(s3.y0 + shifts[2], nw[2].y0, 'passo 3 sobe para o lugar do 1');
+assert.equal(shifts[3], shifts[2], 'abaixo da última secção: fica com a mais próxima');
+assert.equal(shifts[4], 0, 'título não mexe');
 
 console.log('templatecore: ok');

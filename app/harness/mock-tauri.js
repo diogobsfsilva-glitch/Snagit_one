@@ -116,7 +116,20 @@
       return { id, name: 'captura-' + id.slice(2), page: p };
     }),
     combine_release: () => log('combinar: libertado'),
-    doc_create_from_png: (b, o) => { window.__combined = { bytes: b.length, headers: o?.headers }; log('combinação criada', b.length, 'bytes'); return 'C:\\exemplo\\combinada.rcx'; },
+    // Como no núcleo: o documento novo passa a ser o aberto e o Estúdio recebe `studio:open`.
+    doc_create_from_png: async (b, o) => {
+      window.__combined = { bytes: b.length, headers: o?.headers }; log('combinação criada', b.length, 'bytes');
+      const bmp = await createImageBitmap(new Blob([b], { type: 'image/png' }));
+      const id = (++putCount).toString(16).padStart(64, '0');
+      putAssets.set(id + '.png', URL.createObjectURL(new Blob([b], { type: 'image/png' })));
+      const k = Number(o?.headers?.['x-scale']) || 1;
+      const p = { id: 'p-novo' + putCount, size: [bmp.width, bmp.height], pixelScale: k, dpi: 96 * k, background: { asset: 'assets/' + id + '.png', size: [bmp.width, bmp.height], at: [0, 0] },
+        crop: null, objects: [], effects: [], counters: { 'step.numeric': 1, 'step.lower': 1, 'step.upper': 1 } };
+      pages = [p]; Object.assign(doc, { path: 'C:\\exemplo\\combinada.rcx', name: 'combinada', page: p, pages });
+      setTimeout(() => window.__mockEmit('studio:open', { path: doc.path, seq: putCount, fromCapture: false, selftest: false }), 0);
+      return doc.path;
+    },
+    studio_shown: () => ({ image: [0, 0], overlayVisibleMs: 0, studioVisibleMs: 0, cursorCaptured: false }),
     rec_info: () => ({ width: 1280, height: 720, mic: true, system: false, hotkey: 'CommandOrControl+Shift+6', platformOk: true, highlight: false, clicks: true, denoise: false, multitrack: false }),
     rec_cam: (a) => { window.__cam = (window.__cam || []).concat(a.action); window.__camFull = a.action === 'full' ? !window.__camFull : (a.action === 'show' ? false : window.__camFull); return !!window.__camFull; },
     rec_draw: (a) => { window.__draw = (window.__draw || []).concat(a.on); },

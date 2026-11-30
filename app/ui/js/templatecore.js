@@ -28,7 +28,9 @@ export const BUILTIN = [
 
 export const CATEGORIES = [...new Set(BUILTIN.map((t) => t.category))];
 
-const newBlock = (b) => ({ kind: b.kind, text: '', ...(b.kind === 'pair' ? { slots: [null, null], captions: ['', ''] } : b.kind === 'title' || b.kind === 'text' ? {} : { slot: null }) });
+/** Chave fixa de cada bloco: as anotações do guia ficam presas à secção pela chave, não pela posição. */
+export const blockKey = () => Math.random().toString(36).slice(2, 10);
+const newBlock = (b) => ({ kind: b.kind, key: blockKey(), text: '', ...(b.kind === 'pair' ? { slots: [null, null], captions: ['', ''] } : b.kind === 'title' || b.kind === 'text' ? {} : { slot: null }) });
 
 /** Documento novo a partir de um modelo: blocos vazios, prontos a preencher. */
 export function instantiate(tpl, title = '') {
@@ -49,8 +51,40 @@ export function addStep(doc) {
 /** Guia a partir de um documento de passos (STP-02 → TPL-02): um passo por página. */
 export function fromSteps(n, title = '', notes = []) {
   const doc = instantiate({ id: 'guide', accent: '#E5484D', blocks: [{ kind: 'title' }, { kind: 'text' }] }, title);
-  for (let i = 0; i < n; i++) doc.blocks.push({ kind: 'step', text: notes[i] || '', slot: `page:${i}` });
+  for (let i = 0; i < n; i++) doc.blocks.push({ kind: 'step', key: blockKey(), text: notes[i] || '', slot: `page:${i}` });
   return doc;
+}
+
+/** Troca o passo `i` com o passo anterior (`dir` = -1) ou seguinte (+1). Devolve o novo índice, ou `i`. */
+export function moveStep(doc, i, dir) {
+  let j = i + dir;
+  while (j >= 0 && j < doc.blocks.length && doc.blocks[j].kind !== 'step') j += dir;
+  if (j < 0 || j >= doc.blocks.length) return i;
+  [doc.blocks[i], doc.blocks[j]] = [doc.blocks[j], doc.blocks[i]];
+  return j;
+}
+
+/** Secções do guia na imagem final (escala `k`): chave do bloco e faixa vertical [y0, y1). */
+export function sectionsOf(layout, k = 1) {
+  return layout.items.map((it) => ({ key: it.block.key, y0: Math.round(it.rect.y * k), y1: Math.round((it.rect.y + it.rect.h) * k) }));
+}
+
+/**
+ * Anotações presas às secções (guia editável): para cada `y` (centro de uma anotação na imagem antiga)
+ * devolve o deslocamento vertical na imagem nova, ou `null` se a secção dela desapareceu. A secção de
+ * um `y` é a que o contém ou, nos intervalos e margens, a mais próxima.
+ */
+export function remapShifts(oldSecs, newSecs, ys) {
+  const byKey = new Map(newSecs.map((s) => [s.key, s]));
+  return ys.map((y) => {
+    let best = null, dist = Infinity;
+    for (const s of oldSecs) {
+      const d = y < s.y0 ? s.y0 - y : y >= s.y1 ? y - s.y1 + 1 : 0;
+      if (d < dist) { dist = d; best = s; }
+    }
+    const n = best && byKey.get(best.key);
+    return n ? n.y0 - best.y0 : null;
+  });
 }
 
 /** Número de cada passo (1, 2, 3…), pela ordem em que aparecem. */

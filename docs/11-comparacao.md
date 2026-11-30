@@ -79,7 +79,7 @@ Legenda: ✅ igual ou melhor · 🟡 parcial · ⬜ em falta · ⛔ fora de âmb
 | Um passo por clique, numerado | ✅ | ✅ |
 | Texto do passo preenchido automaticamente | sim (o modelo aceita textos longos) | ✅ (P3) a partir do elemento clicado; editável |
 | Cursor editável dentro do guia | sim (2025.3) | ✅ com «Cursor» ligado no preset, o ponteiro entra em cada passo como objeto editável (o número afasta-se da ponta); desligado, os passos ficam sem cursor |
-| Anotações presas à secção, acompanham reordenar/apagar | sim (2025.2, Windows) | 🟡 cada passo é uma página; as anotações ficam na página, não há reordenação entre secções do guia |
+| Anotações presas à secção, acompanham reordenar/apagar | sim (2025.2, Windows) | ✅ no documento de passos cada passo é uma página; o guia criado a partir dele guarda a estrutura e «Editar guia…» reabre-o (textos, imagens, ↑ ↓, apagar): as anotações feitas sobre o guia seguem a secção onde estão e as de uma secção apagada saem |
 | Exportar PDF | sim | ✅ (também pesquisável) |
 | Exportar HTML | sim | ✅ autónomo, imagens embutidas |
 | Exportar Markdown | sim | ✅ (P2) |
@@ -294,5 +294,6 @@ As páginas de funcionalidades e de novidades não mudaram desde 28/11 (a novida
 ser a 2026.1). Feitos nesta revisão: moldura da webcam (P9) e cursor editável nos passos do guia. Ensaiados
 à mão pelo titular no macOS e a funcionar: a moldura na gravação e na multipista e o cursor nos passos
 (com «Cursor» ligado e desligado).
-Continuam parciais: anotações presas aos passos do guia, atalho do guia para vídeo, remover fundo de
+Depois: anotações presas às secções do guia (guia editável, `templatecore.remapShifts`).
+Continuam parciais: atalho do guia para vídeo, remover fundo de
 fotografias (sem IA, por decisão) e partilha para Outlook/Teams/OneDrive; ICO e PSD (P10) por fazer.

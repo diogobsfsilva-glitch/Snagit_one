@@ -1,11 +1,11 @@
 // Modelos (TPL-02/03): galeria com categorias e pesquisa, preenchimento por secções (título, texto,
 // imagens, passos repetíveis), pré-visualização ao vivo e criação de uma captura nova. As imagens
 // vêm da bandeja (arrastar), de ficheiros ou das páginas do documento de passos aberto.
-import { invoke, invokeRaw } from './api.js';
+import { invoke, invokeRaw, loadAsset } from './api.js';
 import { renderItem } from './combine.js';
 import {
   BUILTIN, CATEGORIES, instantiate, addStep, fromSteps, layoutBlocks, wrapText, toTemplate, exportTemplate, importTemplate,
-  filterTemplates, stepNumbers, clampText,
+  filterTemplates, stepNumbers, clampText, moveStep, sectionsOf,
 } from './templatecore.js';
 import { t } from './i18n.js';
 
@@ -70,10 +70,12 @@ export function drawTemplate(canvas, doc, sources, k = 1, { placeholders = true 
   return L;
 }
 
-export function createTemplates(dialog, { toast, getSteps = () => null }) {
+export function createTemplates(dialog, { toast, getSteps = () => null, onCreated = () => {} }) {
   let mine = JSON.parse(localStorage.getItem(MINE) || '[]');
   let filter = { category: '', query: '' };
   let doc = null, sources = new Map(), fileN = 0, busy = false;
+  // Guia editável: `onUpdate` quando se reabre um guia já criado («Editar guia…»).
+  let onUpdate = null;
 
   const all = () => [...BUILTIN, ...mine];
   const saveMine = () => localStorage.setItem(MINE, JSON.stringify(mine));
@@ -121,7 +123,7 @@ export function createTemplates(dialog, { toast, getSteps = () => null }) {
     if (b.kind === 'step') inner = `${area(b.text, i, t('tpl.placeholder.step'))}${zone(b.slot, i)}`;
     if (b.kind === 'pair') inner = `<div class="tpl-pair">${[0, 1].map((k) => `<div>${zone(b.slots[k], `${i}:${k}`)}<input data-caption="${i}:${k}" value="${esc(b.captions[k])}" placeholder="${t('tpl.placeholder.caption')}"></div>`).join('')}</div>`;
     const label = b.kind === 'step' ? t('tpl.step', { n }) : { title: t('tpl.block.title'), text: t('tpl.block.text'), image: t('tpl.block.image'), pair: t('tpl.block.pair') }[b.kind];
-    const del = b.kind === 'step' ? `<button type="button" data-remove="${i}" title="${t('tpl.removeStep')}">✕</button>` : '';
+    const del = b.kind === 'step' ? `<button type="button" data-up="${i}" title="${t('tpl.stepUp')}">↑</button><button type="button" data-down="${i}" title="${t('tpl.stepDown')}">↓</button><button type="button" data-remove="${i}" title="${t('tpl.removeStep')}">✕</button>` : '';
     return `<fieldset class="tpl-block" data-i="${i}"><legend>${esc(label)} ${del}</legend>${inner}</fieldset>`;
   }
   function editor() {
@@ -133,8 +135,8 @@ export function createTemplates(dialog, { toast, getSteps = () => null }) {
         <div class="props tpl-form">${doc.blocks.map((b, i) => blockHtml(b, i, nums[i])).join('')}
           <button type="button" data-add-step>${t('tpl.addStep')}</button></div>
       </div>
-      <footer><button type="button" data-back>${t('tpl.back')}</button><button type="button" data-save-as>${t('tpl.saveAs')}</button>
-        <span class="grow"></span><button value="close">${t('common.cancel')}</button><button type="button" class="primary" data-create>${t('tpl.create')}</button></footer>
+      <footer>${onUpdate ? '' : `<button type="button" data-back>${t('tpl.back')}</button>`}<button type="button" data-save-as>${t('tpl.saveAs')}</button>
+        <span class="grow"></span><button value="close">${t('common.cancel')}</button><button type="button" class="primary" data-create>${onUpdate ? t('tpl.update') : t('tpl.create')}</button></footer>
       <input type="file" accept="image/*" class="tpl-file" hidden>
     </form>`;
     paintZones();
@@ -221,6 +223,7 @@ export function createTemplates(dialog, { toast, getSteps = () => null }) {
     if (el.dataset.back !== undefined) return gallery();
     if (el.dataset.addStep !== undefined) { addStep(doc); return editor(); }
     if (el.dataset.remove) { doc.blocks.splice(+el.dataset.remove, 1); return editor(); }
+    if (el.dataset.up || el.dataset.down) { moveStep(doc, +(el.dataset.up || el.dataset.down), el.dataset.up ? -1 : 1); return editor(); }
     if (el.dataset.zone) { pendingZone = el.dataset.zone; return dialog.querySelector('.tpl-file').click(); }
     if (el.dataset.saveAs !== undefined) {
       const name = doc.blocks.find((b) => b.kind === 'title')?.text || t('tpl.cat.mine');
@@ -254,21 +257,41 @@ export function createTemplates(dialog, { toast, getSteps = () => null }) {
     const f = [...(e.clipboardData?.files || [])].find((x) => x.type.startsWith('image/'));
     if (f) { e.preventDefault(); fromFile(z.dataset.zone, f); }
   });
-  dialog.addEventListener('close', () => { sources = new Map(); doc = null; });
+  dialog.addEventListener('close', () => { sources = new Map(); doc = null; onUpdate = null; });
 
+  const pngOf = async (src) => {
+    const c = document.createElement('canvas'); c.width = src.width; c.height = src.height;
+    c.getContext('2d').drawImage(src, 0, 0);
+    return new Uint8Array(await (await new Promise((ok) => c.toBlob(ok, 'image/png'))).arrayBuffer());
+  };
+  /**
+   * Imagem final e estrutura do guia (para o voltar a editar): o modelo preenchido, as faixas de cada
+   * secção e o PNG das imagens que ainda não estão no documento (as `asset:` já lá estão).
+   */
+  async function guidePayload() {
+    const c = document.createElement('canvas');
+    const L = drawTemplate(c, doc, sources, 2, { placeholders: false });
+    const slots = [...new Set(doc.blocks.flatMap((b) => (b.slots || [b.slot])).filter((x) => x && !x.startsWith('asset:') && sources.has(x)))];
+    return {
+      png: await pngOf(c), doc: structuredClone(doc), sections: sectionsOf(L, 2),
+      slotPngs: await Promise.all(slots.map(async (x) => [x, await pngOf(sources.get(x))])),
+    };
+  }
   async function create(btn) {
     if (busy) return;
     busy = true; btn.disabled = true; btn.textContent = t('tpl.creating');
     try {
-      const c = document.createElement('canvas');
-      drawTemplate(c, doc, sources, 2, { placeholders: false });
-      const blob = await new Promise((ok) => c.toBlob(ok, 'image/png'));
-      await invokeRaw('doc_create_from_png', new Uint8Array(await blob.arrayBuffer()), { 'x-app': encodeURIComponent(t('tpl.appName')), 'x-scale': '2' });
+      const g = await guidePayload();
+      if (onUpdate) await onUpdate(g);
+      else {
+        const path = await invokeRaw('doc_create_from_png', g.png, { 'x-app': encodeURIComponent(t('tpl.appName')), 'x-scale': '2' });
+        onCreated(path, g);
+      }
       dialog.close();
       toast(t('tpl.done'));
     } catch (x) {
       toast(t('tpl.error', { error: x.message || x }), 'err');
-      btn.disabled = false; btn.textContent = t('tpl.create');
+      btn.disabled = false; btn.textContent = onUpdate ? t('tpl.update') : t('tpl.create');
     } finally { busy = false; }
   }
 
@@ -276,5 +299,12 @@ export function createTemplates(dialog, { toast, getSteps = () => null }) {
     open() { filter = { category: '', query: '' }; gallery(); dialog.showModal(); },
     /** Abre diretamente o preenchimento a partir dos passos do documento aberto. */
     openFromSteps() { this.open(); dialog.querySelector('[data-from-steps]')?.click(); },
+    /** Reabre um guia criado (`page.guide`) para o mudar; `update(payload)` aplica-o no documento. */
+    async openGuide(guide, update) {
+      doc = structuredClone(guide.doc); sources = new Map(); onUpdate = update;
+      const names = [...new Set(doc.blocks.flatMap((b) => (b.slots || [b.slot])).filter((x) => x?.startsWith('asset:')))];
+      try { await Promise.all(names.map(async (x) => sources.set(x, await loadAsset(x.slice(6))))); } catch (x) { toast(t('tpl.error', { error: x.message || x }), 'err'); }
+      editor(); dialog.showModal();
+    },
   };
 }

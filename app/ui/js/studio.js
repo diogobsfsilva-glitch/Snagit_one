@@ -42,6 +42,7 @@ function setView(v) {
 const status = { left: $('#status-left'), right: $('#status-right') };
 const editor = createEditor($('#editor'), {
   onGuide: () => templates.openFromSteps(),
+  onEditGuide: (g) => templates.openGuide(g, (p) => editor.updateGuide(p)),
   onVideo: async () => slides.openBlobs(await editor.renderAllPng(), editor.name),
   onStatus(s) {
     if (s.error) return toast(s.error, 'err');
@@ -55,7 +56,17 @@ const batch = createBatch($('#batch'), { toast: (m, k) => toast(m, k) });
 const templates = createTemplates($('#templates'), {
   toast: (m, k) => toast(m, k),
   getSteps: () => (editor.page && editor.pageCount > 1 ? { n: editor.pageCount, name: editor.name, notes: editor.pageNotes, render: () => editor.renderAllPng() } : null),
+  // O guia novo abre no Estúdio pelo `studio:open`; a estrutura junta-se quando ele estiver aberto.
+  onCreated: (path, g) => { pendingGuide = { path, g }; applyPendingGuide(); },
 });
+let pendingGuide = null, opening = Promise.resolve();
+async function applyPendingGuide() {
+  await opening;
+  const p = pendingGuide;
+  if (!p || p.path !== currentPath) return;
+  pendingGuide = null;
+  try { await editor.attachGuide(p.g); } catch (e) { toast(String(e), 'err'); }
+}
 $('#templates-btn').addEventListener('click', () => templates.open());
 const webcam = createWebcam($('#webcam'), { toast: (m, k) => toast(m, k) });
 const slides = createSlides($('#slides'), { toast: (m, k) => toast(m, k), onDone: (id) => openItem(id, 'video') });
@@ -69,7 +80,12 @@ const library = createLibrary($('#library'), {
 });
 const tray = createTray($('#tray'), { onOpen: openItem });
 
-async function openDoc(docView, { quiet = false } = {}) {
+async function openDoc(docView, opts = {}) {
+  opening = openDocNow(docView, opts);
+  await opening;
+  applyPendingGuide();
+}
+async function openDocNow(docView, { quiet = false } = {}) {
   forgetAssets();
   currentPath = docView.path;
   setView('editor'); // primeiro mostrar, para o «ajustar ao ecrã» medir a vista visível
