@@ -876,7 +876,9 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
       await save();
       const asset = await invoke('subject_cutout_current', { index: pageIndex });
       snapshot();
-      page.background = { ...page.background, asset };
+      // O método por cor (ajuste removeBg) aplicava-se por cima do recorte e comia partes do motivo: desliga-se.
+      const adjust = page.background.adjust?.removeBg ? { ...page.background.adjust, removeBg: null } : page.background.adjust;
+      page.background = { ...page.background, asset, adjust };
       await reloadAssets(); change();
       onStatus({ info: t('editor.rmbg.subject.done') });
     } catch (e) { onStatus({ error: String(e) }); }
