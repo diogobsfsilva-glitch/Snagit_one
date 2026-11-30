@@ -291,6 +291,8 @@ antes de cada versão.
 ### Revisão de 30 de novembro de 2026
 
 As páginas de funcionalidades e de novidades não mudaram desde 28/11 (a novidade mais recente continua a
-ser a 2026.1). Feitos nesta revisão: moldura da webcam (P9) e cursor editável nos passos do guia.
+ser a 2026.1). Feitos nesta revisão: moldura da webcam (P9) e cursor editável nos passos do guia. Ensaiados
+à mão pelo titular no macOS e a funcionar: a moldura na gravação e na multipista e o cursor nos passos
+(com «Cursor» ligado e desligado).
 Continuam parciais: anotações presas aos passos do guia, atalho do guia para vídeo, remover fundo de
 fotografias (sem IA, por decisão) e partilha para Outlook/Teams/OneDrive; ICO e PSD (P10) por fazer.

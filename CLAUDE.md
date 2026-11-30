@@ -59,6 +59,9 @@ OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
 - Os textos usados com `t()` têm de ter chaves estáticas (o `locales/check.mjs` não segue chaves compostas).
 - Cada opção nova de um objeto desenha-se em dois sítios: `render.js` (ecrã) e `svg.js` (exportação). A
   geometria comum vai para o `model.js` (p. ex. `arrowGeom`).
+- A barra de gravação (`ui/rec.html`) tem largura fixa em dois sítios: `show_rec_windows` no `lib.rs` e
+  `harness/rec-harness.html`. Ao acrescentar controlos, medir no `rec-harness` com a câmara e o desenho
+  abertos ao mesmo tempo (`scrollWidth` da `.row2` ≤ `clientWidth`).
 
 ## macOS: o que falta (M6-B, ver `docs/08` §9)
 
