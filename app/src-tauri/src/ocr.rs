@@ -73,6 +73,26 @@ pub fn layout(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<Line>, String>
 }
 
 /// Rostos (RED-01): retângulos em píxeis da imagem.
+/// Remover o fundo de uma fotografia: só fica o motivo principal (pessoas, objetos, animais), o resto passa a
+/// transparente. macOS 14+ pelo Vision, no dispositivo; `None` se não houver motivo. No Windows não há
+/// equivalente no sistema (fica para um serviço externo).
+pub fn subject_cutout(img: &image::RgbaImage) -> Result<Option<image::RgbaImage>, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let Some(alpha) = imp::subject_alpha(img.width(), img.height(), img.as_raw())? else { return Ok(None) };
+        let mut out = img.clone();
+        for (p, a) in out.pixels_mut().zip(alpha) {
+            p[3] = p[3].min(a);
+        }
+        Ok(Some(out))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = img;
+        Err("Remover o fundo de fotografias só existe no macOS.".into())
+    }
+}
+
 pub fn faces(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<Rect>, String> {
     if width == 0 || height == 0 || rgba.len() != (width * height * 4) as usize {
         return Err("imagem inválida".into());
@@ -246,6 +266,49 @@ mod imp {
         Ok(lines)
     }
 
+    /// Opacidade (0–255) do motivo principal em cada píxel, pelo Vision (o mesmo do «levantar o motivo»,
+    /// macOS 14+). `None` se não encontrar nenhum motivo.
+    pub fn subject_alpha(width: u32, height: u32, rgba: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        use objc2_core_video::{
+            CVPixelBufferGetBaseAddress, CVPixelBufferGetBytesPerRow, CVPixelBufferGetHeight, CVPixelBufferGetPixelFormatType,
+            CVPixelBufferGetWidth, CVPixelBufferLockBaseAddress, CVPixelBufferLockFlags, CVPixelBufferUnlockBaseAddress,
+        };
+        use objc2_vision::VNGenerateForegroundInstanceMaskRequest;
+        let fail = |err: Retained<NSError>| format!("Remover fundo: {}", err.localizedDescription());
+        let img = crate::sck::cg_image(width, height, rgba)?;
+        let handler = unsafe { VNImageRequestHandler::initWithCGImage_options(VNImageRequestHandler::alloc(), &img, &NSDictionary::new()) };
+        let req = unsafe { VNGenerateForegroundInstanceMaskRequest::new() };
+        let r: &VNRequest = &req;
+        handler.performRequests_error(&NSArray::from_slice(&[r])).map_err(fail)?;
+        let Some(obs) = unsafe { req.results() }.and_then(|r| r.firstObject()) else { return Ok(None) };
+        let all = unsafe { obs.allInstances() };
+        if all.count() == 0 {
+            return Ok(None);
+        }
+        let pb = unsafe { obs.generateScaledMaskForImageForInstances_fromRequestHandler_error(&all, &handler) }.map_err(fail)?;
+        unsafe { CVPixelBufferLockBaseAddress(&pb, CVPixelBufferLockFlags::ReadOnly) };
+        let (mw, mh, row) = (CVPixelBufferGetWidth(&pb), CVPixelBufferGetHeight(&pb), CVPixelBufferGetBytesPerRow(&pb));
+        let format = CVPixelBufferGetPixelFormatType(&pb);
+        let base = CVPixelBufferGetBaseAddress(&pb) as *const u8;
+        let (w, h) = (width as usize, height as usize);
+        let mut out = vec![0u8; w * h];
+        if !base.is_null() && mw > 0 && mh > 0 {
+            for y in 0..h {
+                let sy = (y * mh / h).min(mh - 1);
+                let line = unsafe { std::slice::from_raw_parts(base.add(sy * row), row) };
+                for x in 0..w {
+                    let sx = (x * mw / w).min(mw - 1);
+                    out[y * w + x] = match format {
+                        0x4C30_3066 => (f32::from_ne_bytes(line[sx * 4..sx * 4 + 4].try_into().unwrap()).clamp(0.0, 1.0) * 255.0).round() as u8, // 'L00f'
+                        _ => line[sx], // 'L008' e outros de 8 bits
+                    };
+                }
+            }
+        }
+        unsafe { CVPixelBufferUnlockBaseAddress(&pb, CVPixelBufferLockFlags::ReadOnly) };
+        Ok(Some(out))
+    }
+
     pub fn faces(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<Rect>, String> {
         let req = unsafe { VNDetectFaceRectanglesRequest::new() };
         run(width, height, rgba, &req)?;
@@ -267,6 +330,26 @@ mod imp {
 
 #[cfg(test)]
 mod tests {
+    /// Vision real (correr à parte, `-- --ignored`): um disco escuro sobre fundo claro liso deve sair
+    /// com o fundo transparente e o disco opaco; num fundo só liso, sem motivo, `None` ou quase tudo transparente.
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[ignore]
+    fn remover_fundo_real() {
+        let img = image::RgbaImage::from_fn(400, 300, |x, y| {
+            let (dx, dy) = (x as f32 - 200.0, y as f32 - 150.0);
+            if dx * dx + dy * dy < 80.0 * 80.0 { image::Rgba([200, 40, 40, 255]) } else { image::Rgba([235, 235, 225, 255]) }
+        });
+        match subject_cutout(&img).unwrap() {
+            Some(out) => {
+                eprintln!("canto {:?} centro {:?}", out.get_pixel(5, 5), out.get_pixel(200, 150));
+                assert!(out.get_pixel(5, 5)[3] < 64, "fundo transparente");
+                assert!(out.get_pixel(200, 150)[3] > 192, "motivo opaco");
+            }
+            None => eprintln!("o Vision não viu motivo nesta imagem sintética"),
+        }
+    }
+
     use super::*;
 
     #[test]

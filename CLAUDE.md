@@ -77,7 +77,8 @@ OCR, deteção de dados pessoais) e correm-se à parte, com `-- --ignored`.
 - ~~Captura com ScreenCaptureKit e cursor~~ (feitos: `src/sck.rs`, `src/cursor.rs`; sRGB, mínimo macOS 14;
   ver `docs/08` §9). O cursor usa o `NSCursor.currentSystemCursor`, obsoleto; se passar a devolver
   `nil`, recorre à seta (alternativa: duas capturas SCK, com e sem `showsCursor`).
-- ~~OCR com o Vision~~ (feito, também os rostos; `src/ocr.rs`).
+- ~~OCR com o Vision~~ (feito, também os rostos e o recorte do motivo para remover o fundo de fotografias;
+  `src/ocr.rs`, `VNGenerateForegroundInstanceMaskRequest`).
 - ~~Rolagem pela Acessibilidade~~ (feita: `src/scroll.rs`, AX e, em recurso, a roda em píxeis).
 - ~~Vídeo com o AVFoundation~~ (feito: `src/mf.rs` tem as duas implementações, com a mesma API).
 - ~~Áudio da gravação~~ (feito: `src/wasapi.rs` com `SCStream`; microfone só no macOS 15+). **Falta o

@@ -135,6 +135,15 @@
       setTimeout(() => window.__mockEmit('studio:open', { path: doc.path, seq: putCount, fromCapture: false, selftest: false }), 0);
       return doc.path;
     },
+    // Remover fundo (Vision): o simulador devolve a própria imagem de fundo, com a metade de cima transparente.
+    subject_cutout_current: async () => {
+      const bmp = await createImageBitmap(await (await fetch('/harness/assets/sample.png')).blob());
+      const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height; const x = c.getContext('2d');
+      x.drawImage(bmp, 0, 0); x.clearRect(0, 0, c.width, c.height / 2);
+      const b = new Uint8Array(await (await new Promise((ok) => c.toBlob(ok, 'image/png'))).arrayBuffer());
+      const id = (++putCount).toString(16).padStart(64, '0'); putAssets.set(id + '.png', URL.createObjectURL(new Blob([b], { type: 'image/png' })));
+      window.__cutout = true; return 'assets/' + id + '.png';
+    },
     studio_shown: () => ({ image: [0, 0], overlayVisibleMs: 0, studioVisibleMs: 0, cursorCaptured: false }),
     rec_info: () => ({ width: 1280, height: 720, mic: true, system: false, hotkey: 'CommandOrControl+Shift+6', platformOk: true, highlight: false, clicks: true, denoise: false, multitrack: false }),
     rec_cam: (a) => { window.__cam = (window.__cam || []).concat(a.action); window.__camFull = a.action === 'full' ? !window.__camFull : (a.action === 'show' ? false : window.__camFull); return !!window.__camFull; },

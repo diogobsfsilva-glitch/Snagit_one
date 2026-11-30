@@ -102,7 +102,7 @@ Legenda: ✅ igual ou melhor · 🟡 parcial · ⬜ em falta · ⛔ fora de âmb
 | Simplificar | ✅ | ✅ |
 | Cortar fora com junção | ✅ | ✅ (P5) |
 | Bordas e arestas | ✅ | ✅ |
-| Remover fundo | ✅ (com IA no macOS) | 🟡 só em interfaces, sem IA |
+| Remover fundo | ✅ (com IA no macOS) | ✅ no macOS, «Recortar o motivo» pelo Vision no dispositivo (macOS 14+, nada é enviado); no Windows só o de interfaces (cor ligada às margens) |
 | Lote | ✅ | ✅ |
 
 ### Vídeo
@@ -299,6 +299,8 @@ Depois: atalho do guia para vídeo (`templatecore.guideBands`), ensaiado à mão
 Depois, por decisão do titular: **Claude pela API** (`src/claude.rs`), opcional e desligado por omissão,
 com a chave no cofre do sistema e desligável pela organização (`disableAi`). Usado no texto dos passos
 («✨ Textos», a partir das imagens e do texto automático) e no título e etiquetas de uma captura (✨ ao
-lado das etiquetas). Remover o fundo de fotografias continua de fora: o Claude não devolve máscaras.
+lado das etiquetas). Remover o fundo de fotografias: no macOS pelo Vision do sistema («Recortar o motivo»,
+`ocr::subject_cutout`, ensaio `remover_fundo_real` com `-- --ignored`); no Windows fica para um serviço
+externo de imagem (proposta: Stability AI — apagar objeto, preencher, remover fundo, aumentar resolução).
 Continuam parciais: remover fundo de
 fotografias (sem IA, por decisão) e partilha para Outlook/Teams/OneDrive; ICO e PSD (P10) por fazer.

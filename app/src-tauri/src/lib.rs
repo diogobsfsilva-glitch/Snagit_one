@@ -2935,6 +2935,25 @@ fn current_background(app: &AppHandle, index: Option<usize>) -> Result<Vec<u8>, 
     o.doc.assets.get(&name).cloned().ok_or_else(|| "fundo em falta".into())
 }
 
+/// Remover o fundo de uma fotografia (só macOS, Vision no dispositivo): guarda o recorte como recurso do
+/// documento aberto e devolve o nome; o editor troca o fundo (e o desfazer repõe o anterior).
+#[tauri::command]
+async fn subject_cutout_current(app: AppHandle, index: Option<usize>) -> Result<String, String> {
+    let png = current_background(&app, index)?;
+    let out = tauri::async_runtime::spawn_blocking(move || -> Result<Option<Vec<u8>>, String> {
+        let img = image::load_from_memory(&png).map_err(|e| e.to_string())?.to_rgba8();
+        let Some(cut) = ocr::subject_cutout(&img)? else { return Ok(None) };
+        document::encode_png(&Rgba { width: cut.width(), height: cut.height(), data: cut.as_raw() }).map(Some)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| loc(&app, &e))?;
+    let png = out.ok_or_else(|| loc(&app, "Não encontrei nenhum motivo nesta imagem."))?;
+    let name = document::asset_name(&png);
+    state(&app).open_doc.lock().as_mut().ok_or("nenhum documento aberto")?.doc.assets.insert(name.clone(), png);
+    Ok(name)
+}
+
 /// Linhas e palavras do fundo com posição, em píxeis do fundo (OCR-02/05).
 #[tauri::command]
 async fn ocr_layout_current(app: AppHandle, index: Option<usize>) -> Result<Vec<ocr::Line>, String> {
@@ -4478,6 +4497,7 @@ pub fn run() {
             printer_setup,
             rec_cam_should_record,
             rec_cam_begin,
+            subject_cutout_current,
             ai_status,
             ai_set_key,
             ai_test,

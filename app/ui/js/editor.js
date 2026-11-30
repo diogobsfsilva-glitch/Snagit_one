@@ -1,7 +1,7 @@
 // Editor do Estúdio: tela, ferramentas, seleção, propriedades e autosave.
 import { isNeutral, floodMask, colorMask } from './pixels.js';
 import { renderSvg } from './svg.js';
-import { invoke, invokeRaw, modKey } from './api.js';
+import { invoke, invokeRaw, modKey, isMac } from './api.js';
 import {
   History, bbox, contentSize, defaultsFor, hitTest, moveBy, normRect, normalizePage, renumberSteps, stepLabel, uid, SHAPE_PTS, polygonFrom,
   currentTheme, allThemes, contrastOn, themeName,
@@ -869,6 +869,18 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (u.prev) page.unflatten = u.prev; else delete page.unflatten;
     await reloadAssets(); change();
   }
+  /** Remover o fundo de uma fotografia (macOS, Vision no dispositivo): o fundo passa a ser só o motivo. */
+  async function cutOutSubject() {
+    onStatus({ info: t('editor.rmbg.subject.working') });
+    try {
+      await save();
+      const asset = await invoke('subject_cutout_current', { index: pageIndex });
+      snapshot();
+      page.background = { ...page.background, asset };
+      await reloadAssets(); change();
+      onStatus({ info: t('editor.rmbg.subject.done') });
+    } catch (e) { onStatus({ error: String(e) }); }
+  }
   // ---------- guia editável: anotações presas às secções ----------
   /** Guarda no documento as imagens novas do guia e troca as referências por `asset:`. */
   async function guideAssets(g) {
@@ -1677,6 +1689,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
           <label>${t('editor.rmbg.feather')} <output>${adj.removeBg.feather} px</output></label><input type="range" min="0" max="6" value="${adj.removeBg.feather}" data-c="rmbg:feather">
           <label class="check"><input type="checkbox" data-c="rmbg:solid" ${adj.removeBg.fill ? 'checked' : ''}> ${t('editor.rmbg.solid')}</label>
           ${adj.removeBg.fill ? `<input type="color" data-c="rmbg:fill" value="${adj.removeBg.fill}">` : ''}` : `<p class="hint">${t('editor.rmbg.hint')}</p>`}
+        ${isMac ? `<button data-a="subject" title="${t('editor.rmbg.subject.title')}">${t('editor.rmbg.subject')}</button>` : ''}
       </details>
       <details ${page.simplify ? 'open' : ''}><summary>${t('editor.simplify')}</summary>${simplifyPanel()}</details>
       <details><summary>${t('editor.icons')}</summary>${iconGallery()}</details>
@@ -1784,6 +1797,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (a === 'addmargin') { snapshot(); const m = marginDraft, [cw, ch] = contentSize(page); return cropTo({ x: -m, y: -m, w: cw + 2 * m, h: ch + 2 * m }); }
     if (a === 'unflatten') return unflatten();
     if (a === 'revert') return revertToOriginal();
+    if (a === 'subject') return cutOutSubject();
     if (a === 'editguide') return onEditGuide(structuredClone(page.guide));
     if (a === 'guidevideo') return onGuideVideo();
     if (b.dataset.sshape) { if (poly) finishPolygon(true); selShape = b.dataset.sshape; pixSel = null; drawUi(); return renderProps(); }
