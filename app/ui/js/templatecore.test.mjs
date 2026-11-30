@@ -1,6 +1,6 @@
 // Testes dos modelos (correr com `node app/ui/js/templatecore.test.mjs`).
 import assert from 'node:assert/strict';
-import { BUILTIN, CATEGORIES, instantiate, addStep, fromSteps, stepNumbers, layoutBlocks, wrapText, toTemplate, exportTemplate, importTemplate, filterTemplates, moveStep, sectionsOf, remapShifts } from './templatecore.js';
+import { BUILTIN, CATEGORIES, instantiate, addStep, fromSteps, stepNumbers, layoutBlocks, wrapText, toTemplate, exportTemplate, importTemplate, filterTemplates, moveStep, sectionsOf, remapShifts, guideBands } from './templatecore.js';
 
 // Largura aproximada: 0,5 em por carácter.
 const measure = (text, size, maxW) => wrapText(text, maxW, (s) => s.length * size * 0.5);
@@ -87,5 +87,12 @@ assert.equal(s2.y0 + shifts[1], nw.find((s) => s.key === s2.key).y0, 'passo 2 ac
 assert.equal(s3.y0 + shifts[2], nw[2].y0, 'passo 3 sobe para o lugar do 1');
 assert.equal(shifts[3], shifts[2], 'abaixo da última secção: fica com a mais próxima');
 assert.equal(shifts[4], 0, 'título não mexe');
+
+// Guia → vídeo: abertura (título + texto) e um diapositivo por passo, sem sobreposição.
+const bands = guideBands({ doc: before, sections: old }, 24);
+assert.deepEqual(bands.map((b) => [b.step, b.text]), [[0, 'Guia'], [1, 'um'], [2, 'dois'], [3, 'três']]);
+assert.equal(bands[0].y0, old[0].y0 - 24);
+assert.ok(bands.every((b, i) => b.y1 > b.y0 && (!i || b.y0 >= bands[i - 1].y1)), 'faixas seguidas sem sobreposição');
+assert.ok(bands[1].y0 <= old[2].y0 && bands[1].y1 >= old[2].y1, 'o passo cabe inteiro');
 
 console.log('templatecore: ok');

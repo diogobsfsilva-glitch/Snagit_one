@@ -148,12 +148,12 @@ export function createSlides(dialog, { toast, onDone }) {
         return out;
       });
     },
-    /** A partir das páginas do documento aberto (PNG). */
-    openBlobs(blobs, name) {
+    /** A partir das páginas do documento aberto (PNG); `names` dá o nome de cada diapositivo (guia). */
+    openBlobs(blobs, name, names = null) {
       return start(async () => Promise.all(blobs.map(async (b, i) => {
         const bmp = await createImageBitmap(b);
         const c = document.createElement('canvas'); c.width = bmp.width; c.height = bmp.height; c.getContext('2d').drawImage(bmp, 0, 0);
-        return { canvas: c, name: t('editor.page', { n: i + 1 }) + (name ? ` · ${name}` : '') };
+        return { canvas: c, name: names?.[i] || t('editor.page', { n: i + 1 }) + (name ? ` · ${name}` : '') };
       })));
     },
   };

@@ -43,6 +43,7 @@ const status = { left: $('#status-left'), right: $('#status-right') };
 const editor = createEditor($('#editor'), {
   onGuide: () => templates.openFromSteps(),
   onEditGuide: (g) => templates.openGuide(g, (p) => editor.updateGuide(p)),
+  onGuideVideo: async () => { const sl = await editor.guideSlides(); if (sl.length) slides.openBlobs(sl.map((x) => x.blob), editor.name, sl.map((x) => x.name)); },
   onVideo: async () => slides.openBlobs(await editor.renderAllPng(), editor.name),
   onStatus(s) {
     if (s.error) return toast(s.error, 'err');

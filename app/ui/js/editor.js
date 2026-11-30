@@ -9,7 +9,7 @@ import {
 import { compose, ensureAssets, ensureDerived, renderPng, renderThumbnail, rotatePoint, unrotatePoint, layoutText, trimBounds, backgroundOf, drawObject } from './render.js';
 import { t, lang } from './i18n.js';
 import { simplify as simplifyImage, toEditorObjects, toHex, fromHex } from './simplify.js';
-import { remapShifts } from './templatecore.js';
+import { remapShifts, guideBands } from './templatecore.js';
 
 const TOOLS = [
   ['select', t('editor.tool.select'), 'V'], ['arrow', t('editor.tool.arrow'), 'A'], ['line', t('editor.tool.line'), 'L'], ['rect', t('editor.tool.rect'), 'R'],
@@ -63,7 +63,7 @@ const ICONS = {
 };
 const svg = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 
-export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, onGuide = () => {}, onEditGuide = () => {}, onVideo = () => {} } = {}) {
+export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, onGuide = () => {}, onEditGuide = () => {}, onGuideVideo = () => {}, onVideo = () => {} } = {}) {
   root.innerHTML = `
     <nav class="tools" role="toolbar" aria-label="${t('editor.tools')}">${TOOLS.map(([id, label, key]) =>
       `<button class="tool" data-tool="${id}" title="${label} (${key})" aria-label="${label}">${svg(ICONS[id])}<span>${label}</span></button>`).join('')}
@@ -904,6 +904,23 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     page.guide = next; selected = null; multi = [];
     await reloadAssets(); change();
   }
+  /** Guia → vídeo: a imagem do guia (com as anotações, sem os efeitos) cortada num diapositivo por faixa. */
+  async function guideSlides() {
+    if (!page.guide) return [];
+    const { canvas } = compose({ ...page, rotation: 0, effects: [] }, images, { effects: false });
+    const ay = page.background.at[1], out = [];
+    for (const b of guideBands(page.guide)) {
+      const y0 = Math.max(0, Math.round(b.y0 + ay)), y1 = Math.min(canvas.height, Math.round(b.y1 + ay));
+      if (y1 - y0 < 8) continue;
+      // Pelo menos 16:9, com fundo branco e a faixa ao centro (a abertura é baixa e ficaria uma tira no vídeo).
+      const h = y1 - y0, c = document.createElement('canvas'); c.width = canvas.width; c.height = Math.max(h, Math.round(canvas.width * 9 / 16));
+      const cx = c.getContext('2d'); cx.fillStyle = '#FFFFFF'; cx.fillRect(0, 0, c.width, c.height);
+      cx.drawImage(canvas, 0, y0, canvas.width, h, 0, Math.round((c.height - h) / 2), c.width, h);
+      const text = b.text.split('\n')[0].slice(0, 60);
+      out.push({ blob: await new Promise((ok) => c.toBlob(ok, 'image/png')), name: b.step ? t('editor.guide.slide.step', { n: b.step }) + (text ? ` · ${text}` : '') : text || t('editor.guide.slide.intro') });
+    }
+    return out;
+  }
   /** Voltar à captura original: sem anotações, efeitos, recorte, rotação, espelho nem ajustes (Ctrl+Z repõe). */
   async function revertToOriginal() {
     snapshot();
@@ -1618,7 +1635,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     h += `<h3>${t('editor.section.objects')}</h3>
       <div class="row"><button data-a="selall" title="${t('editor.obj.selectAll.title')}">${t('editor.obj.selectAll')}</button>${objClip ? `<button data-a="pasteinplace" title="${t('editor.obj.pasteInPlace.title')}">${t('editor.obj.pasteInPlace')}</button><button data-a="pastestyle" title="${t('editor.obj.pasteStyle.title')}">${t('editor.obj.pasteStyle')}</button>` : ''}</div>
       <div class="row"><button data-a="flatten" title="${t('editor.obj.flatten.title')}" ${page.objects.length ? '' : 'disabled'}>${t('editor.obj.flatten')}</button>${page.unflatten ? `<button data-a="unflatten">${t('editor.obj.unflatten')}</button>` : ''}${nLocked ? `<button data-a="unlockall">${t('editor.obj.unlockAll', { n: nLocked })}</button>` : ''}</div>
-      <div class="row"><button data-a="revert" title="${t('editor.obj.revert.title')}">${t('editor.obj.revert')}</button>${page.guide ? `<button data-a="editguide" title="${t('editor.guide.edit.title')}">${t('editor.guide.edit')}</button>` : ''}</div>`;
+      <div class="row"><button data-a="revert" title="${t('editor.obj.revert.title')}">${t('editor.obj.revert')}</button>${page.guide ? `<button data-a="editguide" title="${t('editor.guide.edit.title')}">${t('editor.guide.edit')}</button><button data-a="guidevideo" title="${t('editor.guide.video.title')}">${t('editor.guide.video')}</button>` : ''}</div>`;
     h += `<h3>${t('editor.section.image')}</h3>
       <div class="row"><button data-a="rotl" title="${t('editor.image.rotateLeft')}">⟲ 90°</button><button data-a="rotr" title="${t('editor.image.rotateRight')}">⟳ 90°</button><button data-a="croptool">${t('editor.tool.crop')}</button></div>
       <div class="row"><button data-a="fliph" class="${page.background.flip?.h ? 'on' : ''}" title="${t('editor.image.flipH.title')}">${t('editor.image.flipH')}</button><button data-a="flipv" class="${page.background.flip?.v ? 'on' : ''}" title="${t('editor.image.flipV.title')}">${t('editor.image.flipV')}</button></div>
@@ -1765,6 +1782,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (a === 'unflatten') return unflatten();
     if (a === 'revert') return revertToOriginal();
     if (a === 'editguide') return onEditGuide(structuredClone(page.guide));
+    if (a === 'guidevideo') return onGuideVideo();
     if (b.dataset.sshape) { if (poly) finishPolygon(true); selShape = b.dataset.sshape; pixSel = null; drawUi(); return renderProps(); }
     if (a === 'selmove') return liftSel(false);
     if (a === 'seldup') return liftSel(true);
@@ -1978,7 +1996,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     get pageNotes() { return pages.map((p, i) => ((i === pageIndex ? page : p)?.note || '').trim()); },
     get pageIndex() { return pageIndex; },
     goPage,
-    attachGuide, updateGuide,
+    attachGuide, updateGuide, guideSlides,
     /** Todas as páginas em PNG, pela ordem do documento (STP-02). */
     async renderAllPng() {
       await save();

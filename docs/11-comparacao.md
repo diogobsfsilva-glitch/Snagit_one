@@ -85,7 +85,7 @@ Legenda: ✅ igual ou melhor · 🟡 parcial · ⬜ em falta · ⛔ fora de âmb
 | Exportar Markdown | sim | ✅ (P2) |
 | Exportar Word / Pages editável | sim | ✅ Word (P2); o Pages abre o mesmo ficheiro (não ensaiado) |
 | Exportar PowerPoint / Keynote, um diapositivo por passo | sim (2026.1) | ✅ PowerPoint (P2); o Keynote abre o mesmo ficheiro (não ensaiado) |
-| Guia → vídeo | sim (editor de vídeo do fabricante) | 🟡 «vídeo a partir de imagens» existe; falta o atalho a partir do guia |
+| Guia → vídeo | sim (editor de vídeo do fabricante) | ✅ «Vídeo do guia» corta o guia criado numa abertura e num diapositivo por passo (16:9 no mínimo, com as anotações) e abre o «vídeo a partir de imagens» (durações, transição, narração) |
 
 ### Edição e anotação
 
@@ -294,6 +294,7 @@ As páginas de funcionalidades e de novidades não mudaram desde 28/11 (a novida
 ser a 2026.1). Feitos nesta revisão: moldura da webcam (P9) e cursor editável nos passos do guia. Ensaiados
 à mão pelo titular no macOS e a funcionar: a moldura na gravação e na multipista e o cursor nos passos
 (com «Cursor» ligado e desligado).
-Depois: anotações presas às secções do guia (guia editável, `templatecore.remapShifts`).
-Continuam parciais: atalho do guia para vídeo, remover fundo de
+Depois: anotações presas às secções do guia (guia editável, `templatecore.remapShifts`), ensaiadas à mão e a funcionar.
+Depois: atalho do guia para vídeo (`templatecore.guideBands`).
+Continuam parciais: remover fundo de
 fotografias (sem IA, por decisão) e partilha para Outlook/Teams/OneDrive; ICO e PSD (P10) por fazer.

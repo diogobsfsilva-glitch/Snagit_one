@@ -87,6 +87,29 @@ export function remapShifts(oldSecs, newSecs, ys) {
   });
 }
 
+/**
+ * Guia → vídeo: faixas da imagem do guia, uma por passo e uma por cada grupo seguido de outros blocos
+ * (título e texto de abertura, notas finais). `step` é o número do passo (0 nos outros); `text` é o
+ * texto do passo ou o primeiro texto do grupo. `pad` alarga cada faixa sem passar o meio do intervalo.
+ */
+export function guideBands(guide, pad = 24) {
+  const byKey = new Map(guide.doc.blocks.map((b) => [b.key, b]));
+  const nums = stepNumbers(guide.doc.blocks);
+  const stepOf = new Map(guide.doc.blocks.map((b, i) => [b.key, nums[i]]));
+  const out = [];
+  for (const s of guide.sections) {
+    const b = byKey.get(s.key); if (!b) continue;
+    const last = out[out.length - 1];
+    if (b.kind !== 'step' && last && !last.step) { last.y1 = s.y1; if (!last.text) last.text = b.text || ''; continue; }
+    out.push({ y0: s.y0, y1: s.y1, step: stepOf.get(s.key) || 0, text: b.text || '' });
+  }
+  return out.map((r, i) => ({
+    ...r,
+    y0: Math.max(0, i ? Math.max(r.y0 - pad, Math.round((out[i - 1].y1 + r.y0) / 2)) : r.y0 - pad),
+    y1: i < out.length - 1 ? Math.min(r.y1 + pad, Math.round((r.y1 + out[i + 1].y0) / 2)) : r.y1 + pad,
+  }));
+}
+
 /** Número de cada passo (1, 2, 3…), pela ordem em que aparecem. */
 export function stepNumbers(blocks) {
   let n = 0;
