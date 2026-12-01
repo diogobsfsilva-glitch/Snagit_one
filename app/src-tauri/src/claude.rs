@@ -189,6 +189,82 @@ pub fn describe_from(v: &Value) -> (String, Vec<String>) {
     (title, tags)
 }
 
+/// Tipos de anotação que o Claude pode pedir (o editor desenha-os com o estilo atual).
+pub const ANNOTATION_KINDS: [&str; 6] = ["arrow", "callout", "step", "highlight", "box", "blur"];
+const MAX_LINES: usize = 300;
+
+/// Pedido de anotação por frase: a imagem, a frase e as linhas do OCR numeradas, com a posição em % da
+/// imagem. O Claude escolhe os alvos entre as linhas (posição exata); sem texto, uma caixa aproximada.
+pub fn annotate_body(image: Value, lines: &[(String, [f64; 4])], instruction: &str, lang: &str) -> Value {
+    let list: String = lines
+        .iter()
+        .take(MAX_LINES)
+        .enumerate()
+        .map(|(i, (t, r))| format!("\n{i}: «{}» em ({:.0}%, {:.0}%, {:.0}%×{:.0}%)", t.chars().take(80).collect::<String>(), r[0] * 100.0, r[1] * 100.0, r[2] * 100.0, r[3] * 100.0))
+        .collect();
+    let prompt = if en(lang) {
+        format!("Annotate this screenshot as the user asks: «{instruction}».\nReturn the annotations to draw. kind: arrow (point at something), callout (a box with a short explanatory text pointing at something), step (numbered marker, in order), highlight (yellow marker over text), box (outline rectangle), blur (hide sensitive content). Prefer targets from the text lines below: set line to the line number and, to point at a single word, word to that word (otherwise empty). Only for things without text (icons, pictures) set line to -1 and box to the area as fractions 0-1 of the image (x, y, w, h). text: the callout text, short, in English (empty for the other kinds). At most 20 annotations.\nText lines (number: text, position as % x, y, w×h):{list}")
+    } else {
+        format!("Anota esta captura de ecrã como a pessoa pede: «{instruction}».\nDevolve as anotações a desenhar. kind: arrow (apontar para algo), callout (caixa com um texto curto de explicação a apontar para algo), step (marcador numerado, pela ordem), highlight (marcador amarelo sobre texto), box (retângulo de contorno), blur (ocultar conteúdo sensível). Prefere alvos entre as linhas de texto abaixo: line = número da linha e, para apontar uma só palavra, word = essa palavra (senão vazio). Só para coisas sem texto (ícones, imagens) usa line = -1 e box = a zona em frações 0–1 da imagem (x, y, w, h). text: o texto do balão, curto, em português europeu (vazio nos outros tipos). No máximo 20 anotações.\nLinhas de texto (número: texto, posição em % x, y, l×a):{list}")
+    };
+    let num = json!({ "type": "number" });
+    let schema = json!({
+        "type": "object",
+        "properties": { "annotations": { "type": "array", "items": {
+            "type": "object",
+            "properties": {
+                "kind": { "type": "string", "enum": ANNOTATION_KINDS },
+                "line": { "type": "integer" },
+                "word": { "type": "string" },
+                "box": { "type": "object", "properties": { "x": num, "y": num, "w": num, "h": num }, "required": ["x", "y", "w", "h"], "additionalProperties": false },
+                "text": { "type": "string" }
+            },
+            "required": ["kind", "line", "word", "box", "text"],
+            "additionalProperties": false
+        } } },
+        "required": ["annotations"],
+        "additionalProperties": false
+    });
+    body(vec![image, json!({ "type": "text", "text": prompt })], schema, 8000)
+}
+
+/// Uma anotação já com o alvo em píxeis da imagem.
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct Annotation {
+    pub kind: String,
+    pub rect: [f64; 4],
+    pub text: String,
+}
+
+/// Alvos da resposta → retângulos em píxeis: a linha do OCR (ou a palavra dentro dela) ou a caixa aproximada.
+pub fn annotations_from(v: &Value, lines: &[crate::ocr::Line], w: f64, h: f64) -> Vec<Annotation> {
+    let norm = |s: &str| s.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    let mut out = Vec::new();
+    for a in v["annotations"].as_array().into_iter().flatten().take(20) {
+        let kind = a["kind"].as_str().unwrap_or("");
+        if !ANNOTATION_KINDS.contains(&kind) {
+            continue;
+        }
+        let line = a["line"].as_i64().unwrap_or(-1);
+        let rect = if line >= 0 && (line as usize) < lines.len().min(MAX_LINES) {
+            let l = &lines[line as usize];
+            let word = norm(a["word"].as_str().unwrap_or(""));
+            l.words.iter().find(|x| !word.is_empty() && norm(&x.text) == word).or_else(|| l.words.iter().find(|x| !word.is_empty() && norm(&x.text).contains(&word))).map(|x| x.rect).unwrap_or(l.rect)
+        } else {
+            let b = &a["box"];
+            let f = |k: &str| b[k].as_f64().unwrap_or(0.0).clamp(0.0, 1.0);
+            let (x, y) = (f("x") * w, f("y") * h);
+            [x, y, (f("w") * w).min(w - x).max(4.0), (f("h") * h).min(h - y).max(4.0)]
+        };
+        let text: String = a["text"].as_str().unwrap_or("").trim().chars().take(200).collect();
+        if kind == "callout" && text.is_empty() {
+            continue;
+        }
+        out.push(Annotation { kind: kind.to_string(), rect, text });
+    }
+    out
+}
+
 /// Pedido mínimo para «Testar ligação».
 pub fn test_body() -> Value {
     body(vec![json!({ "type": "text", "text": "Responde com ok = true." })], json!({ "type": "object", "properties": { "ok": { "type": "boolean" } }, "required": ["ok"], "additionalProperties": false }), 1000)
@@ -231,6 +307,30 @@ mod tests {
         let (t, tags) = describe_from(&json!({ "title": " Relatório / vendas: março ", "tags": ["Vendas", "vendas", "relatório", "a,b", "", "x", "y", "z"] }));
         assert_eq!(t, "Relatório   vendas  março");
         assert_eq!(tags, vec!["vendas", "relatório", "a b", "x", "y"]);
+        let lines = vec![crate::ocr::Line {
+            text: "Guardar ficheiro".into(),
+            rect: [10.0, 20.0, 200.0, 30.0],
+            words: vec![crate::ocr::Word { text: "Guardar".into(), rect: [10.0, 20.0, 90.0, 30.0] }, crate::ocr::Word { text: "ficheiro,".into(), rect: [110.0, 20.0, 100.0, 30.0] }],
+        }];
+        let ab = annotate_body(json!({}), &[("Guardar ficheiro".into(), [0.01, 0.02, 0.2, 0.03])], "assinala o Guardar", "pt-PT");
+        let t = ab["messages"][0]["content"][1]["text"].as_str().unwrap();
+        assert!(t.contains("«assinala o Guardar»") && t.contains("0: «Guardar ficheiro» em (1%, 2%, 20%×3%)"));
+        assert_eq!(ab["output_config"]["format"]["schema"]["properties"]["annotations"]["items"]["properties"]["kind"]["enum"][5], "blur");
+        let box0 = json!({ "x": 0, "y": 0, "w": 0, "h": 0 });
+        let v = json!({ "annotations": [
+            { "kind": "arrow", "line": 0, "word": "Ficheiro", "box": box0, "text": "" },
+            { "kind": "highlight", "line": 0, "word": "", "box": box0, "text": "" },
+            { "kind": "callout", "line": -1, "word": "", "box": { "x": 0.5, "y": 0.9, "w": 0.8, "h": 0.5 }, "text": " Ícone de definições " },
+            { "kind": "callout", "line": 0, "word": "", "box": box0, "text": "" },
+            { "kind": "script", "line": 0, "word": "", "box": box0, "text": "" },
+            { "kind": "step", "line": 7, "word": "", "box": { "x": 0.1, "y": 0.1, "w": 0.1, "h": 0.1 }, "text": "" }
+        ] });
+        let r = annotations_from(&v, &lines, 1000.0, 500.0);
+        assert_eq!(r.len(), 4, "balão sem texto e tipo desconhecido saem");
+        assert_eq!(r[0].rect, [110.0, 20.0, 100.0, 30.0], "a palavra, sem pontuação nem maiúsculas");
+        assert_eq!(r[1].rect, [10.0, 20.0, 200.0, 30.0], "a linha inteira");
+        assert_eq!((r[2].rect, r[2].text.as_str()), ([500.0, 450.0, 500.0, 50.0], "Ícone de definições"), "caixa aproximada, dentro da imagem");
+        assert_eq!(r[3].rect, [100.0, 50.0, 100.0, 50.0], "linha inexistente: usa a caixa");
         assert_eq!(curl_config("sk\"x\\"), "header = \"x-api-key: sk\\\"x\\\\\"\nheader = \"anthropic-version: 2026-10-21\"\nheader = \"anthropic-beta: server-side-fallback-2026-07-01\"\nheader = \"content-type: application/json\"\n");
     }
 }

@@ -302,6 +302,9 @@ com a chave no cofre do sistema e desligável pela organização (`disableAi`). 
 lado das etiquetas). Remover o fundo de fotografias: no macOS pelo Vision do sistema («Recortar o motivo»,
 `ocr::subject_cutout`, ensaio `remover_fundo_real` com `-- --ignored`); no Windows fica para um serviço
 externo de imagem (proposta: Stability AI — apagar objeto, preencher, remover fundo, aumentar resolução).
+Depois: **anotar por frase** («✨ Anotar…», `ai_annotate` + `ui/js/annotate.js`): o Claude escolhe os alvos
+entre as linhas do OCR (posição exata) ou dá uma caixa aproximada; o Recorte desenha setas, balões, passos,
+realces, retângulos e desfocados com o estilo atual, num só passo de desfazer.
 Ensaiados à mão pelo titular no macOS e a funcionar: o Claude pela API (texto dos passos, título e
 etiquetas) e «Recortar o motivo» (depois de corrigido: desliga o remover fundo por cor).
 Continuam parciais: remover fundo de

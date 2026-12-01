@@ -3996,6 +3996,32 @@ async fn ai_describe(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result
     Ok(AiDescription { title, tags })
 }
 
+/// Anotar por frase: o fundo da página e as linhas do OCR vão ao Claude, que devolve as anotações com o
+/// alvo numa linha (posição exata) ou numa caixa aproximada. Devolve os alvos em píxeis do fundo.
+#[tauri::command]
+async fn ai_annotate(app: AppHandle, index: Option<usize>, instruction: String) -> Result<Vec<claude::Annotation>, String> {
+    ai_allowed(&app)?;
+    let instruction: String = instruction.trim().chars().take(500).collect();
+    if instruction.is_empty() {
+        return Err(loc(&app, "Escreva o que quer anotar."));
+    }
+    let png = current_background(&app, index)?;
+    let (img, lines) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+        let img = image::load_from_memory(&png).map_err(|e| e.to_string())?.to_rgba8();
+        // Sem OCR (p. ex. noutro sistema): as anotações vêm todas por caixa aproximada.
+        let lines = ocr::layout(img.width(), img.height(), img.as_raw()).unwrap_or_default();
+        let block = claude::image_block(&png)?;
+        Ok(((img.width() as f64, img.height() as f64, block), lines))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| loc(&app, &e))?;
+    let (w, h, block) = img;
+    let norm: Vec<(String, [f64; 4])> = lines.iter().map(|l| (l.text.clone(), [l.rect[0] / w, l.rect[1] / h, l.rect[2] / w, l.rect[3] / h])).collect();
+    let v = ai_call(&app, claude::annotate_body(block, &norm, &instruction, &lang(&app))).await?;
+    Ok(claude::annotations_from(&v, &lines, w, h))
+}
+
 /// Regras da organização, para a interface fixar as opções e esconder o que não está disponível.
 #[tauri::command]
 fn policy_get(app: AppHandle) -> policy::Policy {
@@ -4503,6 +4529,7 @@ pub fn run() {
             ai_test,
             ai_step_texts,
             ai_describe,
+            ai_annotate,
             rec_cam_chunk,
             rec_cam_end,
             mt_info,

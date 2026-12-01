@@ -10,6 +10,7 @@ import { compose, ensureAssets, ensureDerived, renderPng, renderThumbnail, rotat
 import { t, lang } from './i18n.js';
 import { simplify as simplifyImage, toEditorObjects, toHex, fromHex } from './simplify.js';
 import { remapShifts, guideBands } from './templatecore.js';
+import { toObjects as annotationObjects } from './annotate.js';
 
 const TOOLS = [
   ['select', t('editor.tool.select'), 'V'], ['arrow', t('editor.tool.arrow'), 'A'], ['line', t('editor.tool.line'), 'L'], ['rect', t('editor.tool.rect'), 'R'],
@@ -63,7 +64,7 @@ const ICONS = {
 };
 const svg = (d) => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${d}"/></svg>`;
 
-export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, onGuide = () => {}, onEditGuide = () => {}, onGuideVideo = () => {}, onAiSteps = () => {}, onVideo = () => {} } = {}) {
+export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, onGuide = () => {}, onEditGuide = () => {}, onGuideVideo = () => {}, onAiSteps = () => {}, onAiAnnotate = () => {}, onVideo = () => {} } = {}) {
   let aiReady = false; // Claude (API) ligado e com chave: mostra os botões ✨
   root.innerHTML = `
     <nav class="tools" role="toolbar" aria-label="${t('editor.tools')}">${TOOLS.map(([id, label, key]) =>
@@ -1650,6 +1651,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     })();
     const nLocked = page.objects.filter((x) => x.locked).length;
     h += `<h3>${t('editor.section.objects')}</h3>
+      ${aiReady ? `<div class="row"><button data-a="aiannotate" title="${t('editor.ai.annotate.title')}">${t('editor.ai.annotate')}</button></div>` : ''}
       <div class="row"><button data-a="selall" title="${t('editor.obj.selectAll.title')}">${t('editor.obj.selectAll')}</button>${objClip ? `<button data-a="pasteinplace" title="${t('editor.obj.pasteInPlace.title')}">${t('editor.obj.pasteInPlace')}</button><button data-a="pastestyle" title="${t('editor.obj.pasteStyle.title')}">${t('editor.obj.pasteStyle')}</button>` : ''}</div>
       <div class="row"><button data-a="flatten" title="${t('editor.obj.flatten.title')}" ${page.objects.length ? '' : 'disabled'}>${t('editor.obj.flatten')}</button>${page.unflatten ? `<button data-a="unflatten">${t('editor.obj.unflatten')}</button>` : ''}${nLocked ? `<button data-a="unlockall">${t('editor.obj.unlockAll', { n: nLocked })}</button>` : ''}</div>
       <div class="row"><button data-a="revert" title="${t('editor.obj.revert.title')}">${t('editor.obj.revert')}</button>${page.guide ? `<button data-a="editguide" title="${t('editor.guide.edit.title')}">${t('editor.guide.edit')}</button><button data-a="guidevideo" title="${t('editor.guide.video.title')}">${t('editor.guide.video')}</button>` : ''}</div>`;
@@ -1800,6 +1802,7 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     if (a === 'unflatten') return unflatten();
     if (a === 'revert') return revertToOriginal();
     if (a === 'subject') return cutOutSubject();
+    if (a === 'aiannotate') return onAiAnnotate();
     if (a === 'editguide') return onEditGuide(structuredClone(page.guide));
     if (a === 'guidevideo') return onGuideVideo();
     if (b.dataset.sshape) { if (poly) finishPolygon(true); selShape = b.dataset.sshape; pixSel = null; drawUi(); return renderProps(); }
@@ -2016,7 +2019,19 @@ export function createEditor(root, { onStatus = () => {}, onSaved = () => {}, on
     get pageIndex() { return pageIndex; },
     goPage,
     attachGuide, updateGuide, guideSlides,
-    setAi(v) { if (aiReady !== !!v) { aiReady = !!v; renderPages(); } },
+    setAi(v) { if (aiReady !== !!v) { aiReady = !!v; renderPages(); if (page) renderProps(); } },
+    /** Anotar por frase (Claude): pede as anotações ao núcleo e junta-as à página num só passo de desfazer. */
+    async aiAnnotate(instruction) {
+      await save();
+      const anns = await invoke('ai_annotate', { index: pageIndex, instruction });
+      const objs = annotationObjects(anns, { size: contentSize(page), at: page.background.at, make: (tool) => defaultsFor(tool, style.color, style.width), uid });
+      if (!objs.length) return 0;
+      snapshot();
+      page.objects.push(...objs);
+      if (objs.some((o) => o.type === 'step')) renumberSteps(page);
+      selected = null; multi = objs; change();
+      return objs.length;
+    },
     /** Texto de cada página (P3) vindo do Claude; vazio mantém o atual. Devolve quantos mudaram. */
     async setPageNotes(texts) {
       await save();

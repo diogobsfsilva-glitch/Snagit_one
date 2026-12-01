@@ -44,6 +44,7 @@ const editor = createEditor($('#editor'), {
   onGuide: () => templates.openFromSteps(),
   onEditGuide: (g) => templates.openGuide(g, (p) => editor.updateGuide(p)),
   onAiSteps: () => aiSteps(),
+  onAiAnnotate: () => aiAnnotate(),
   onGuideVideo: async () => { const sl = await editor.guideSlides(); if (sl.length) slides.openBlobs(sl.map((x) => x.blob), editor.name, sl.map((x) => x.name)); },
   onVideo: async () => slides.openBlobs(await editor.renderAllPng(), editor.name),
   onStatus(s) {
@@ -122,6 +123,25 @@ async function refreshAi() {
   editor.setAi(ready); $('#ai-describe').hidden = !ready;
 }
 refreshAi();
+/** Anotar por frase: a pessoa escreve o que quer, vê o que vai ser enviado e confirma. */
+async function aiAnnotate() {
+  const d = $('#ask');
+  d.innerHTML = `<form method="dialog" class="ai-annotate"><h3>${t('studio.ai.annotate.ask')}</h3>
+    <textarea rows="3" maxlength="500" placeholder="${escHtml(t('studio.ai.annotate.placeholder'))}" style="width:100%"></textarea>
+    <p class="hint">${t('studio.ai.annotate.detail')}</p>
+    <footer><button value="no">${t('common.cancel')}</button><button value="yes" class="primary">${t('studio.ai.annotate.go')}</button></footer></form>`;
+  const ta = d.querySelector('textarea');
+  ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); d.close('yes'); } });
+  d.showModal(); ta.focus();
+  const ok = await new Promise((r) => d.addEventListener('close', () => r(d.returnValue === 'yes'), { once: true }));
+  const text = ta.value.trim();
+  if (!ok || !text) return;
+  toast(t('studio.ai.working'));
+  try {
+    const n = await editor.aiAnnotate(text);
+    toast(n ? t('studio.ai.annotate.done', { n }) : t('studio.ai.annotate.none'), n ? undefined : 'err');
+  } catch (e) { toast(String(e), 'err'); }
+}
 async function aiSteps() {
   const n = editor.pageCount;
   if (!(await ask(t('studio.ai.steps.ask', { n }), t('studio.ai.steps.detail', { n })))) return;

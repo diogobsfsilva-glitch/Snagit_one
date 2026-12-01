@@ -84,6 +84,13 @@
     ai_status: () => ({ enabled: location.hash.includes('ia'), hasKey: location.hash.includes('ia'), managed: location.hash.includes('politica'), model: 'claude-opus-5-5' }),
     ai_set_key: (a) => { window.__aiKey = a.key ? 'definida' : 'apagada'; },
     ai_test: () => 'claude-opus-5-5',
+    ai_annotate: (a) => { window.__aiAnnotate = a; return [
+      { kind: 'highlight', rect: [270, 95, 240, 40], text: '' },
+      { kind: 'arrow', rect: [1200, 60, 120, 40], text: '' },
+      { kind: 'callout', rect: [420, 615, 380, 60], text: 'Valores do trimestre' },
+      { kind: 'step', rect: [300, 300, 200, 30], text: '' },
+      { kind: 'step', rect: [300, 500, 200, 30], text: '' },
+    ]; },
     ai_step_texts: (b, o) => { const notes = JSON.parse(decodeURIComponent(o.headers['x-notes'])); window.__aiSteps = { bytes: b.length, notes }; return notes.map((_, i) => (i === 1 ? '' : `Passo ensaiado ${i + 1}`)); },
     ai_describe: (b, o) => { window.__aiDescribe = { bytes: b.length, app: decodeURIComponent(o.headers['x-app']) }; return { title: 'Relatório <b>de</b> vendas', tags: ['vendas', 'demo'] }; },
     library_duplicate: (a) => { const it = items.find((i) => i.id === a.id); const c = { ...it, id: it.id + '-c', name: it.name + ' (cópia)' }; items.splice(items.indexOf(it) + 1, 0, c); return c.id; },

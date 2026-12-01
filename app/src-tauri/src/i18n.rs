@@ -67,6 +67,7 @@ const MESSAGES: &[(&str, &str)] = &[
     ("O envio foi desligado pela sua organização.", "Sending was turned off by your organization."),
     ("O Claude foi desligado pela sua organização.", "Claude was turned off by your organization."),
     ("Não encontrei nenhum motivo nesta imagem.", "No subject found in this image."),
+    ("Escreva o que quer anotar.", "Write what you want to annotate."),
     ("Remover o fundo de fotografias só existe no macOS.", "Removing the background from photos is only available on macOS."),
     ("O Claude está desligado nas Definições.", "Claude is turned off in Settings."),
     ("Falta a chave da API do Claude", "The Claude API key is missing (Settings → General → Claude)."),
