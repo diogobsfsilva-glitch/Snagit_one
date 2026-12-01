@@ -23,7 +23,7 @@ A especificação está em `docs/03`. O estado de cada versão está em `docs/06
   (`src/claude.rs`, modelo `claude-opus-5-5`): opcional e desligado por omissão, só a pedido (botões ✨,
   com confirmação que diz o que é enviado), chave no cofre do sistema (`upload::secret`), pedidos pelo
   `curl` do sistema com a chave pela entrada, desligável pela organização (`disableAi`). Funções: texto
-  dos passos, título e etiquetas, anotar por frase (`ai_annotate`, alvos nas linhas do OCR). Os ensaios e o autoteste nunca fazem pedidos reais (o simulador
+  dos passos, título e etiquetas, anotar por frase (`ai_annotate`, alvos nas linhas do OCR), traduzir a captura (`ai_translate`). Os ensaios e o autoteste nunca fazem pedidos reais (o simulador
   responde com dados inventados; `#ia` liga os botões). Já aprovados para a paridade macOS: os bindings `objc2` (incluindo `objc2-vision` e
   `objc2-pdf-kit`) e o ImageIO.
 - **Adiados por decisão do titular:**

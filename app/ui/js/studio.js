@@ -45,6 +45,7 @@ const editor = createEditor($('#editor'), {
   onEditGuide: (g) => templates.openGuide(g, (p) => editor.updateGuide(p)),
   onAiSteps: () => aiSteps(),
   onAiAnnotate: () => aiAnnotate(),
+  onAiTranslate: () => aiTranslate(),
   onGuideVideo: async () => { const sl = await editor.guideSlides(); if (sl.length) slides.openBlobs(sl.map((x) => x.blob), editor.name, sl.map((x) => x.name)); },
   onVideo: async () => slides.openBlobs(await editor.renderAllPng(), editor.name),
   onStatus(s) {
@@ -140,6 +141,28 @@ async function aiAnnotate() {
   try {
     const n = await editor.aiAnnotate(text);
     toast(n ? t('studio.ai.annotate.done', { n }) : t('studio.ai.annotate.none'), n ? undefined : 'err');
+  } catch (e) { toast(String(e), 'err'); }
+}
+// Línguas da tradução, cada uma escrita na própria língua (como na escolha do idioma da interface).
+const AI_LANGS = ['Português (Portugal)', 'English', 'Español', 'Français', 'Deutsch', 'Italiano'];
+/** Traduzir a captura: escolher a língua, ver o que vai ser enviado e confirmar. */
+async function aiTranslate() {
+  const d = $('#ask'), def = lang.startsWith('en') ? AI_LANGS[0] : AI_LANGS[1];
+  d.innerHTML = `<form method="dialog"><h3>${t('studio.ai.translate.ask')}</h3>
+    <select style="width:100%">${AI_LANGS.map((l) => `<option ${l === def ? 'selected' : ''}>${l}</option>`).join('')}<option value="">${t('studio.ai.translate.other')}</option></select>
+    <input type="text" maxlength="60" hidden placeholder="${escHtml(t('studio.ai.translate.otherPlaceholder'))}" style="width:100%;margin-top:6px">
+    <p class="hint">${t('studio.ai.translate.detail')}</p>
+    <footer><button value="no">${t('common.cancel')}</button><button value="yes" class="primary">${t('studio.ai.translate.go')}</button></footer></form>`;
+  const sel = d.querySelector('select'), other = d.querySelector('input');
+  sel.addEventListener('change', () => { other.hidden = sel.value !== ''; if (!other.hidden) other.focus(); });
+  d.showModal();
+  const ok = await new Promise((r) => d.addEventListener('close', () => r(d.returnValue === 'yes'), { once: true }));
+  const target = (sel.value || other.value).trim();
+  if (!ok || !target) return;
+  toast(t('studio.ai.working'));
+  try {
+    const n = await editor.aiTranslate(target);
+    toast(n ? t('studio.ai.translate.done', { n }) : t('studio.ai.translate.none'), n ? undefined : 'err');
   } catch (e) { toast(String(e), 'err'); }
 }
 async function aiSteps() {

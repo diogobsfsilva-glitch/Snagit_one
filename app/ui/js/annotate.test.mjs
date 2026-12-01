@@ -1,6 +1,6 @@
 // Testes da anotação por frase (correr com `node app/ui/js/annotate.test.mjs`).
 import assert from 'node:assert/strict';
-import { toObjects, freeSide } from './annotate.js';
+import { toObjects, freeSide, fitSize } from './annotate.js';
 
 let n = 0;
 const make = (tool) => ({ type: tool === 'box' ? 'rect' : tool, ...(tool === 'step' ? { r: 18 } : {}), ...(tool === 'callout' ? { font: { size: 20 } } : {}) });
@@ -33,5 +33,13 @@ assert.equal(new Set(objs.map((o) => o.id)).size, objs.length);
 // Fundo deslocado na página (recorte, margem): os alvos acompanham.
 const [moved] = toObjects([{ kind: 'highlight', rect: [100, 100, 200, 30], text: '' }], { size, at: [-50, 20], make, uid });
 assert.deepEqual([moved.x, moved.y], [46, 116]);
+
+// Traduzir: a letra encolhe até caber na largura da linha original, com mínimo de 60 %.
+const measure = (t, size) => t.length * size * 0.5;
+assert.equal(fitSize('Save', 100, 20, measure), 21, 'cabe: fica com a altura da linha');
+assert.equal(fitSize('Guardar o documento', 100, 20, measure), 13, 'mais comprida: reduz até caber, sem passar o mínimo');
+assert.ok(measure('Guardar o documento', 13) > 100 * 1.05, 'no mínimo, pode passar um pouco');
+assert.equal(fitSize('Guardar', 70, 20, measure), 21);
+assert.equal(fitSize('Guardar tudo', 70, 20, measure), 13);
 
 console.log('anotar: ok');

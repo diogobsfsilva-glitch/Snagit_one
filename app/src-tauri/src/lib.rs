@@ -4022,6 +4022,32 @@ async fn ai_annotate(app: AppHandle, index: Option<usize>, instruction: String) 
     Ok(claude::annotations_from(&v, &lines, w, h))
 }
 
+/// Traduzir a captura: o fundo e as linhas do OCR vão ao Claude; devolve as linhas que mudam, com a posição
+/// da original em píxeis do fundo (o editor tapa a original e escreve a tradução por cima).
+#[tauri::command]
+async fn ai_translate(app: AppHandle, index: Option<usize>, target: String) -> Result<Vec<claude::Translated>, String> {
+    ai_allowed(&app)?;
+    let target: String = target.trim().chars().take(60).collect();
+    if target.is_empty() {
+        return Err(loc(&app, "Escolha a língua da tradução."));
+    }
+    let png = current_background(&app, index)?;
+    let (block, lines) = tauri::async_runtime::spawn_blocking(move || -> Result<_, String> {
+        let img = image::load_from_memory(&png).map_err(|e| e.to_string())?.to_rgba8();
+        let lines = ocr::layout(img.width(), img.height(), img.as_raw())?;
+        Ok((claude::image_block(&png)?, lines))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map_err(|e| loc(&app, &e))?;
+    if lines.is_empty() {
+        return Err(loc(&app, "Não há texto reconhecido nesta imagem."));
+    }
+    let texts: Vec<String> = lines.iter().map(|l| l.text.clone()).collect();
+    let v = ai_call(&app, claude::translate_body(block, &texts, &target, &lang(&app))).await?;
+    Ok(claude::translations_from(&v, &lines))
+}
+
 /// Regras da organização, para a interface fixar as opções e esconder o que não está disponível.
 #[tauri::command]
 fn policy_get(app: AppHandle) -> policy::Policy {
@@ -4530,6 +4556,7 @@ pub fn run() {
             ai_step_texts,
             ai_describe,
             ai_annotate,
+            ai_translate,
             rec_cam_chunk,
             rec_cam_end,
             mt_info,

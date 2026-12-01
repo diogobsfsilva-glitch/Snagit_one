@@ -265,6 +265,51 @@ pub fn annotations_from(v: &Value, lines: &[crate::ocr::Line], w: f64, h: f64) -
     out
 }
 
+/// Pedido de tradução da captura: a imagem (contexto) e as linhas do OCR numeradas; o Claude devolve só as
+/// linhas que mudam (números, nomes, marcas, URL, e-mails e códigos ficam).
+pub fn translate_body(image: Value, lines: &[String], target: &str, lang: &str) -> Value {
+    let list: String = lines.iter().take(MAX_LINES).enumerate().map(|(i, t)| format!("\n{i}: {}", t.chars().take(200).collect::<String>())).collect();
+    let prompt = if en(lang) {
+        format!("Translate the text of this screenshot into {target}. The recognized text lines are numbered below. Return only the lines whose text changes, with the line number and the translation. Keep numbers, proper names, brands, URLs, e-mail addresses and codes as they are; keep capitalization and punctuation; keep it short, as on an interface (the translation replaces the original in the same place).\nLines:{list}")
+    } else {
+        format!("Traduz o texto desta captura de ecrã para {target}. As linhas de texto reconhecidas estão numeradas abaixo. Devolve só as linhas cujo texto muda, com o número da linha e a tradução. Mantém números, nomes próprios, marcas, URL, e-mails e códigos como estão; respeita maiúsculas e pontuação; sê curto, como numa interface (a tradução substitui o original no mesmo sítio).\nLinhas:{list}")
+    };
+    let schema = json!({
+        "type": "object",
+        "properties": { "translations": { "type": "array", "items": {
+            "type": "object",
+            "properties": { "line": { "type": "integer" }, "text": { "type": "string" } },
+            "required": ["line", "text"],
+            "additionalProperties": false
+        } } },
+        "required": ["translations"],
+        "additionalProperties": false
+    });
+    body(vec![image, json!({ "type": "text", "text": prompt })], schema, 16000)
+}
+
+/// Uma linha traduzida, com a posição da original em píxeis da imagem.
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct Translated {
+    pub rect: [f64; 4],
+    pub text: String,
+}
+
+/// Traduções da resposta: só linhas existentes, com texto novo e diferente do original, sem repetidas.
+pub fn translations_from(v: &Value, lines: &[crate::ocr::Line]) -> Vec<Translated> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for t in v["translations"].as_array().into_iter().flatten() {
+        let Some(i) = t["line"].as_i64().filter(|&i| i >= 0 && (i as usize) < lines.len().min(MAX_LINES)).map(|i| i as usize) else { continue };
+        let text: String = t["text"].as_str().unwrap_or("").trim().chars().take(300).collect();
+        if text.is_empty() || text == lines[i].text.trim() || !seen.insert(i) {
+            continue;
+        }
+        out.push(Translated { rect: lines[i].rect, text });
+    }
+    out
+}
+
 /// Pedido mínimo para «Testar ligação».
 pub fn test_body() -> Value {
     body(vec![json!({ "type": "text", "text": "Responde com ok = true." })], json!({ "type": "object", "properties": { "ok": { "type": "boolean" } }, "required": ["ok"], "additionalProperties": false }), 1000)
@@ -331,6 +376,15 @@ mod tests {
         assert_eq!(r[1].rect, [10.0, 20.0, 200.0, 30.0], "a linha inteira");
         assert_eq!((r[2].rect, r[2].text.as_str()), ([500.0, 450.0, 500.0, 50.0], "Ícone de definições"), "caixa aproximada, dentro da imagem");
         assert_eq!(r[3].rect, [100.0, 50.0, 100.0, 50.0], "linha inexistente: usa a caixa");
+        let tb = translate_body(json!({}), &["Guardar".into(), "NIF 123456789".into()], "English", "pt-PT");
+        let tt = tb["messages"][0]["content"][1]["text"].as_str().unwrap();
+        assert!(tt.contains("para English") && tt.contains("\n0: Guardar\n1: NIF 123456789"));
+        let lines2 = vec![
+            crate::ocr::Line { text: "Guardar".into(), rect: [1.0, 2.0, 3.0, 4.0], words: vec![] },
+            crate::ocr::Line { text: "Total".into(), rect: [5.0, 6.0, 7.0, 8.0], words: vec![] },
+        ];
+        let tv = json!({ "translations": [{ "line": 0, "text": " Save " }, { "line": 1, "text": "Total" }, { "line": 0, "text": "Store" }, { "line": 9, "text": "x" }, { "line": -1, "text": "y" }] });
+        assert_eq!(translations_from(&tv, &lines2), vec![Translated { rect: [1.0, 2.0, 3.0, 4.0], text: "Save".into() }], "iguais, repetidas e fora da lista saem");
         assert_eq!(curl_config("sk\"x\\"), "header = \"x-api-key: sk\\\"x\\\\\"\nheader = \"anthropic-version: 2026-10-21\"\nheader = \"anthropic-beta: server-side-fallback-2026-07-01\"\nheader = \"content-type: application/json\"\n");
     }
 }

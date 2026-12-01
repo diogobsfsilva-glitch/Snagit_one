@@ -305,6 +305,9 @@ externo de imagem (proposta: Stability AI — apagar objeto, preencher, remover 
 Depois: **anotar por frase** («✨ Anotar…», `ai_annotate` + `ui/js/annotate.js`): o Claude escolhe os alvos
 entre as linhas do OCR (posição exata) ou dá uma caixa aproximada; o Recorte desenha setas, balões, passos,
 realces, retângulos e desfocados com o estilo atual, num só passo de desfazer.
+Depois: **traduzir a captura** («✨ Traduzir…», `ai_translate` + `fitSize`): o Claude traduz só as linhas do OCR
+que mudam; cada uma é tapada com o fundo à volta e a tradução escrita por cima, com a cor original e a letra
+reduzida para caber. Fica limpo em fundos lisos; sobre fotografias nota-se o tapa.
 Ensaiados à mão pelo titular no macOS e a funcionar: o Claude pela API (texto dos passos, título e
 etiquetas) e «Recortar o motivo» (depois de corrigido: desliga o remover fundo por cor).
 Continuam parciais: remover fundo de

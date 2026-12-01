@@ -1,4 +1,4 @@
-// Anotar por frase (Claude): as anotações devolvidas pelo núcleo — tipo, alvo em píxeis do fundo e texto —
+// Anotar por frase e traduzir a captura (Claude): as anotações devolvidas pelo núcleo — tipo, alvo em píxeis do fundo e texto —
 // passam a objetos normais do editor. Função pura (testada em `annotate.test.mjs`): `make(tool)` dá as
 // predefinições do estilo atual (`defaultsFor`), `uid()` os ids.
 
@@ -56,4 +56,16 @@ export function toObjects(anns, { size: [W, H], at = [0, 0], make, uid }) {
     }
   }
   return out;
+}
+
+/**
+ * Traduzir a captura: tamanho da letra da tradução numa linha de altura `h` e largura `w`. Começa na altura
+ * da linha e reduz até caber (com 5 % de folga), sem descer abaixo de 60 % (aí a linha passa um pouco).
+ * `measure(text, size)` → largura em píxeis.
+ */
+export function fitSize(text, w, h, measure) {
+  let size = Math.max(8, Math.round(h * 1.05));
+  const min = Math.max(8, Math.round(size * 0.6));
+  while (size > min && measure(text, size) > w * 1.05) size--;
+  return size;
 }

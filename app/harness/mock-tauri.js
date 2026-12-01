@@ -84,6 +84,10 @@
     ai_status: () => ({ enabled: location.hash.includes('ia'), hasKey: location.hash.includes('ia'), managed: location.hash.includes('politica'), model: 'claude-opus-5-5' }),
     ai_set_key: (a) => { window.__aiKey = a.key ? 'definida' : 'apagada'; },
     ai_test: () => 'claude-opus-5-5',
+    ai_translate: (a) => { window.__aiTranslate = a; return [
+      { rect: [300, 100, 160, 30], text: 'Revenue this quarter' },
+      { rect: [40, 60, 120, 22], text: 'Home' },
+    ]; },
     ai_annotate: (a) => { window.__aiAnnotate = a; return [
       { kind: 'highlight', rect: [270, 95, 240, 40], text: '' },
       { kind: 'arrow', rect: [1200, 60, 120, 40], text: '' },
