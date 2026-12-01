@@ -31,9 +31,12 @@ A especificação está em `docs/03`. O estado de cada versão está em `docs/06
   - pesquisa do Windows (PLT-07);
   - fundo da webcam (VID-10);
   - partilha por link (SHR-01).
-- **GitHub.** Sem acesso até 1 de dezembro de 2026: só commits locais, sem push. Depois, enviar a
-  partir de uma só máquina, para os históricos não divergirem. A pessoa costuma enviar diretamente
-  para o `main`.
+- **GitHub.** Repositório **público** (desde 1/12/2026), no remoto `github` (o `origin` é o antigo
+  `Recorte.bundle` local). Envia-se diretamente para o `main`, a partir de uma só máquina, para os
+  históricos não divergirem; antes de enviar, `git fetch github` e confirmar que é avanço direto. Os
+  commits usam o endereço anónimo do GitHub (`user.email` local do repositório); os anteriores a 1/12 têm o
+  e-mail pessoal. Sendo público, a verificação de dados pessoais antes de cada commit é obrigatória. O CI
+  (`.github/workflows/app.yml`) corre em cada envio, no Windows e no macOS.
 
 ## Verificações (as mesmas do CI, em `.github/workflows/app.yml`)
 
